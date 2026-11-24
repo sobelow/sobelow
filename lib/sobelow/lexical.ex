@@ -94,6 +94,28 @@ defmodule Sobelow.Lexical do
 
   def kernel_call?(_), do: false
 
+  # Conservative ownership check for single-module, directly resolvable helpers.
+  # A matching import makes an unqualified call ambiguous to a local tracker.
+  def local_call?(node, extra \\ 0)
+
+  def local_call?({name, _, args} = node, extra)
+      when is_atom(name) and (is_list(args) or (is_nil(args) and extra > 0)) do
+    case resolution(node) do
+      %{imports: imports} ->
+        signature = {name, length(args || []) + extra}
+
+        not Enum.any?(imports, fn
+          {_module, {:only, functions}} -> signature in functions
+          _ -> false
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  def local_call?(_, _), do: false
+
   def index_inline(ast, sigil) do
     case resolution(sigil) do
       %{aliases: _} = env ->
