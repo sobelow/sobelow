@@ -21,20 +21,21 @@ def build(scanner):
     shutil.copyfile(BENCH / "layout_probe.ex", scanner / "lib/layout_probe.ex")
 
     # Replace the whole inventory in a private copy. Both engines must dispatch
-    # only the inert probe. The driver also verifies this before opening inputs.
+    # only inert probes. The driver also verifies this before opening inputs.
     registry = scanner / "lib/sobelow/registry.ex"
     source = registry.read_text()
     index = source.index("  @categories ")
     probe = """
   @groups Enum.map(@groups, fn
     {Sobelow.XSS, _} -> {Sobelow.XSS, [{Sobelow.XSS.LayoutProbe, :render}]}
+    {Sobelow.Config, _} -> {Sobelow.Config, [{Sobelow.Config.FileProbe, :config}]}
     {category, _} -> {category, []}
   end)
 """
     # Preserve input metadata for compiled modules, including helpers which
-    # inspect their own kind at compile time. Only the probe is selectable.
+    # inspect their own kind at compile time. Only probes are selectable.
     inputs = "  @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))"
-    source = source.replace(inputs, "  @inputs Map.put(@inputs, Sobelow.XSS.LayoutProbe, :render)")
+    source = source.replace(inputs, "  @inputs Map.merge(@inputs, Map.new(Enum.flat_map(@groups, &elem(&1, 1))))")
     registry.write_text(source[:index] + inputs + "\n" + probe + source[index:])
     env = dict(os.environ, MIX_ENV="prod", MIX_DEPS_PATH=str(CHECKOUT / "deps"),
                MIX_BUILD_PATH=str(scanner / "_build/prod"))
@@ -60,7 +61,7 @@ def sources(cache, root, repo, revision, subdir, offline):
         git("fetch", "--quiet", "--no-tags", "--depth=1", f"https://github.com/{repo}.git", revision)
     tree = revision if subdir == "." else revision + ":" + subdir
     blobs = []
-    entries = git("ls-tree", "-rz", tree, "--", "lib", "web", "mix.exs")
+    entries = git("ls-tree", "-rz", tree, "--", "lib", "web", "mix.exs", "priv", "scripts", "config")
     for entry in entries.split(b"\0"):
         if not entry:
             continue
@@ -68,11 +69,13 @@ def sources(cache, root, repo, revision, subdir, offline):
         mode, kind, oid = header.split()
         if mode not in ("100644", "100755") or kind != "blob":
             continue
-        if name != "mix.exs" and not name.endswith((".ex", ".html.heex", ".html.eex")):
-            continue
-        if "\\" in name or any(not s or s.startswith(".") for s in name.split("/")):
+        if "\\" in name or any(s in ("", ".", "..") for s in name.split("/")):
             raise ValueError("unexpected source path")
-        blobs.append((root / name, oid))
+        code = name.startswith(("lib/", "web/", "priv/", "scripts/"))
+        template = name.startswith(("lib/", "web/")) and name.endswith((".html.heex", ".html.eex"))
+        config = name.startswith("config/") and name.count("/") == 1 and name.endswith(".exs")
+        if name == "mix.exs" or config or template or (code and name.endswith((".ex", ".exs"))):
+            blobs.append((root / name, oid))
 
     # Read raw blobs. No checkout, submodules, symlinks, filters or project Mix tasks.
     data = git("cat-file", "--batch", input="".join(oid + "\n" for _, oid in blobs).encode())
@@ -104,17 +107,18 @@ def main(work):
         command.extend(["-pa", str(path)])
     command.append(str(BENCH / "corpus.exs"))
     failures = []
+    print("project\trevision\tbase_inputs\tdefinitions\ttemplates\tscripts\t"
+          "script_definitions\tscript_bodies\tconfigs\tignored_configs\thidden_files\tscanned",
+          flush=True)
     for pin in (BENCH / "corpus.lock").read_text().splitlines():
         repo, revision, subdir, group, files, definitions, templates = pin.split()
         if args.group not in (group, "all"):
             continue
         root = work / "inputs" / repo
         count = sources(args.cache, root, repo, revision, subdir, args.offline)
-        if count != int(files) + 1:  # mix.exs supplies project metadata
-            raise ValueError(f"input count changed for {repo}")
         print(f"Comparing {repo} at {revision}", file=os.sys.stderr, flush=True)
         run = subprocess.run(
-            [*command, root, files, revision, definitions, templates], cwd=scanner
+            [*command, root, str(count), revision, files, definitions, templates], cwd=scanner
         )
         if run.returncode:
             failures.append(repo)

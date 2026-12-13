@@ -1,77 +1,138 @@
-# Run only from corpus.py. Each project gets a separate VM and only a
-# source inventory probe. Nothing in the input directory is on the code path.
+# Run only from corpus.py. Each project gets a separate VM. Nothing in
+# the input directory is on the code path.
 Mix.start()
 ExUnit.start(autorun: false)
 
 defmodule Corpus do
   import ExUnit.CaptureIO
   alias Sobelow.{FindingLog, Report}
-  alias Sobelow.XSS.LayoutProbe
+  @probes [Sobelow.XSS.LayoutProbe, Sobelow.Config.FileProbe]
+  @only ["XSS.LayoutProbe", "Config.FileProbe"]
+  @excluded ~w(config/dev.exs config/test.exs config/dev.secret.exs config/test.secret.exs)
 
-  def run([root, size, revision, definitions, templates]) do
-    [LayoutProbe] = Sobelow.finding_modules()
-    name = Path.basename(root)
-    count = String.to_integer(size)
-    expected = inventory(root, count)
-    {legacy, output} = legacy(root, count)
-    request = [root: root, only: ["XSS.LayoutProbe"], include_mix_tasks: true, router: :none]
+  def run([root, size, revision | pins]) do
+    @probes = Sobelow.finding_modules()
+    counts = inventory(root, String.to_integer(size))
+    pinned = Enum.map(pins, &String.to_integer/1)
+    ^pinned = [counts.base, counts.definitions, counts.templates]
+    {legacy, old} = cli(root, counts, ["--engine", "legacy"])
+    {default, _} = cli(root, counts, [])
+
+    request = [
+      root: root,
+      only: @only,
+      include_scripts: true,
+      include_mix_tasks: true,
+      router: :none
+    ]
+
     {:ok, fresh} = Sobelow.scan(request ++ [snapshot: true])
-    verify(fresh, count)
+    verify(fresh, counts)
     {:ok, replay} = Sobelow.scan(request ++ [snapshot: fresh.snapshot])
-    verify(replay, count)
+    verify(replay, counts)
 
     if Map.drop(fresh, [:stats, :snapshot]) != Map.drop(replay, [:stats, :snapshot]),
       do: raise("snapshot changed the report")
 
-    if replay.stats[:snapshot_hits] != count + 1, do: raise("incomplete reuse")
-    expected_count = String.to_integer(definitions) + String.to_integer(templates)
-    {^expected_count, _} = rendered = json(output)
-    if rendered != json(Report.render(fresh, "json")), do: raise("JSON rows differ")
-    if rows(legacy) != rows(fresh.findings), do: raise("probe inputs or fingerprints differ")
+    if replay.stats[:snapshot_hits] != counts.scanned + 1, do: raise("incomplete reuse")
 
-    actual =
-      Enum.sort(for f <- fresh.findings, do: {f.path, f.vuln_line_no, f.vuln_col_no})
+    {extra, common} = Enum.split_with(fresh.findings, &(&1.vuln_line_no == 0))
+    if Enum.sort(Enum.map(extra, & &1.path)) != counts.top, do: raise("script inputs differ")
+    if rows(old) != rows(common), do: raise("probe inputs or fingerprints differ")
 
-    if expected != actual do
-      raise "inventory mismatch: #{length(expected -- actual)} missing, " <>
-              "#{length(actual -- expected)} extra"
+    if legacy != json(Report.render(%{fresh | findings: common}, "json")),
+      do: raise("legacy JSON differs")
+
+    if default != json(Report.render(fresh, "json")), do: raise("default JSON differs")
+    if elem(default, 0) != length(fresh.findings), do: raise("renderer dropped observations")
+
+    actual = Enum.sort(for f <- common, do: {f.path, f.vuln_line_no, f.vuln_col_no})
+
+    if counts.sites != actual do
+      raise "inventory mismatch: #{length(counts.sites -- actual)} missing, " <>
+              "#{length(actual -- counts.sites)} extra"
     end
 
-    template_count = Enum.count(actual, fn {path, _, _} -> String.ends_with?(path, "eex") end)
-
-    unless template_count == String.to_integer(templates) and length(actual) == expected_count,
-      do: raise("pinned counts changed for #{name}")
-
-    IO.puts(Enum.join([name, revision, count, definitions, templates], "\t"))
+    IO.puts(
+      Enum.join(
+        [
+          Path.basename(root),
+          revision,
+          counts.base,
+          counts.definitions,
+          counts.templates,
+          counts.scripts,
+          counts.script_definitions,
+          length(extra),
+          counts.configs,
+          counts.ignored,
+          counts.hidden,
+          counts.scanned
+        ],
+        "\t"
+      )
+    )
   end
 
-  defp verify(report, count) do
+  defp verify(report, counts) do
     unless report.status == :complete and report.exit_status == 0 and
-             report.counts.scanned == count and report.counts.discovered == count and
-             report.diagnostics == [] and report.rules == [LayoutProbe] and
-             report.stats[:checks_run] == length(report.findings) and report.suppressed == [] do
+             report.counts.scanned == counts.scanned and report.counts.ignored == counts.ignored and
+             report.counts.discovered == counts.discovered and report.diagnostics == [] and
+             report.rules == @probes and report.stats[:checks_run] == length(report.findings) and
+             report.suppressed == [] do
       issues = Enum.frequencies_by(report.diagnostics, &{&1.status, &1[:limit]})
       raise "bad coverage #{inspect(report.counts)}, diagnostics #{inspect(issues)}"
     end
   end
 
   # Enumerate independently of the scanner's glob, metadata and rule paths.
-  defp inventory(root, count) do
-    files = paths(root)
-    if length(files) != count + 1, do: raise("file count mismatch")
+  defp inventory(root, size) do
+    paths = paths(root)
+    if length(paths) != size, do: raise("file count mismatch")
 
-    files
-    |> Enum.flat_map(fn path ->
-      relative = Path.relative_to(path, root)
+    files = Enum.map(paths, &Path.relative_to(&1, root)) -- ["mix.exs"]
+    {hidden, discovered} = Enum.split_with(files, &String.contains?(&1, "/."))
+    {ignored, scanned} = Enum.split_with(discovered, &(&1 in @excluded))
+    {configs, code} = Enum.split_with(scanned, &String.starts_with?(&1, "config/"))
+    {scripts, base} = Enum.split_with(code, &String.ends_with?(&1, ".exs"))
+    {templates, sources} = Enum.split_with(base, &String.ends_with?(&1, "eex"))
+    definitions = Enum.flat_map(sources, &definitions(parse(root, &1), &1))
+    extra = Enum.map(scripts, &{&1, parse(root, &1)})
+    script_definitions = Enum.flat_map(extra, fn {file, ast} -> definitions(ast, file) end)
+    singletons = for file <- templates ++ configs, do: {file, 1, 1}
 
-      cond do
-        relative == "mix.exs" -> []
-        String.ends_with?(path, "eex") -> [{relative, 1, 1}]
-        true -> definitions(path, relative)
-      end
-    end)
-    |> Enum.sort()
+    %{
+      discovered: length(discovered),
+      scanned: length(scanned),
+      hidden: length(hidden),
+      ignored: length(ignored),
+      base: length(base),
+      templates: length(templates),
+      definitions: length(definitions),
+      configs: length(configs),
+      scripts: length(scripts),
+      script_definitions: length(script_definitions),
+      top: Enum.sort(for {file, ast} <- extra, executable?(ast), do: file),
+      sites: Enum.sort(definitions ++ script_definitions ++ singletons)
+    }
   end
+
+  defp executable?({:__block__, _, forms}), do: Enum.any?(forms, &executable?/1)
+
+  defp executable?({kind, _, _})
+       when kind in [
+              :defmodule,
+              :defprotocol,
+              :defimpl,
+              :def,
+              :defp,
+              :defmacro,
+              :defmacrop,
+              :quote
+            ],
+       do: false
+
+  defp executable?(other), do: not is_nil(other)
 
   defp paths(dir) do
     Enum.flat_map(File.ls!(dir), fn name ->
@@ -80,9 +141,17 @@ defmodule Corpus do
     end)
   end
 
-  defp definitions(path, relative) do
-    {:ok, ast} = Code.string_to_quoted(File.read!(path), columns: true, emit_warnings: false)
+  defp parse(root, file) do
+    {:ok, ast} =
+      Code.string_to_quoted(File.read!(Path.join(root, file)),
+        columns: true,
+        emit_warnings: false
+      )
 
+    ast
+  end
+
+  defp definitions(ast, relative) do
     {_, sites} =
       Macro.prewalk(ast, [], fn
         {kind, loc, [_ | _]} = node, acc when kind in [:def, :defp] ->
@@ -95,36 +164,35 @@ defmodule Corpus do
     sites
   end
 
-  defp legacy(root, count) do
-    args = ~w(--engine legacy --format json --no-config --private --summary --no-router
-              --include-mix-tasks --only XSS.LayoutProbe --root) ++ [root]
+  defp cli(root, counts, engine) do
+    args =
+      engine ++
+        ~w(--format json --no-config --private --summary --no-router
+              --include-mix-tasks --include-scripts --only) ++
+        [Enum.join(@only, ","), "--root", root]
 
     {output, stderr} =
       with_io(:stderr, fn ->
         capture_io(fn -> Mix.Tasks.Sobelow.run(args) end)
       end)
 
-    unless String.contains?(stderr, "Scan summary: discovered: #{count}, scanned: #{count},"),
-      do:
-        raise(
-          "legacy coverage mismatch: #{inspect(Regex.run(~r/Scan summary:.+/, stderr))} for #{count}"
-        )
+    prefix = if engine == [], do: "Scan summary (complete)", else: "Scan summary"
+
+    expected =
+      "#{prefix}: discovered: #{counts.discovered}, scanned: #{counts.scanned}, ignored: #{counts.ignored},"
+
+    unless String.contains?(stderr, expected), do: raise("CLI coverage mismatch for #{prefix}")
 
     findings = for {_, items} <- FindingLog.log(), {_, finding, _} <- items, do: finding
-    {findings, output}
+    {json(output), findings}
   end
 
   defp rows(findings) do
     Enum.sort(
       for f <- findings,
-          do: {
-            f.filename,
-            f.vuln_line_no,
-            f.vuln_col_no,
-            f.vuln_variable,
-            f.fingerprint,
-            f.legacy_fingerprint
-          }
+          do:
+            {f.rule, f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.fingerprint,
+             f.legacy_fingerprint}
     )
   end
 
