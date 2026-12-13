@@ -99,7 +99,10 @@ Use `--format json` on both sides to compare the existing JSON contract.
 The additional `json-v2` format reports coverage, diagnostics, checked
 arguments, evidence paths, stable review IDs, suppressions and the CI decision.
 See `bench/README.md` for the two-executable comparison, including how to
-compare against an independent build of the base revision.
+compare against an independent build of the base revision. To evaluate rule
+authoring, confidence and trace quality, run `bash bench/evolution.sh` in a
+trusted checkout with branch history. The results and review example are in
+`bench/EVOLUTION.md`.
 
 **Try the new engine outside a blocking CI job first.** It can change confidence
 when it follows an argument through helpers. With `--include-scripts` it also

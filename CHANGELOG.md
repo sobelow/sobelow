@@ -9,10 +9,19 @@
     of output. Helper calls can change confidence. `--threshold` filters display
     while `--exit` considers all unsuppressed findings. Strict partial scans
     render available findings before exiting 2. Empty and failed scans exit 2.
+  * On `next`, follow statically selected `Map.fetch!/2` fields and distinguish
+    LiveView event paths from plain expressions in external templates. This
+    can change confidence, review status and CI exits. The refinement keeps
+    the reported source locations and both historical skip hash inputs.
+  * Dispatch template and router checks by registered input. Template check
+    invocations are counted per file, including files without `raw` expressions.
+    Checks can keep their own confidence decisions alongside request traces.
   * Add `--format json-v2`, explicit expiring reviews with `--baseline` and
     `--write-baseline`, and conventional umbrella scans with `--workspace`.
     A review stops suppressing a finding if confidence, evidence basis or
     the observed path changes. The IDs supplement both historical skip formats.
+    V2 signature fields have a fixed order across supported OTP versions.
+    Reviews from an earlier draft with a different order may appear stale.
     `--include-scripts` also covers top-level script expressions on `next`.
   * Support optional caller-owned snapshots for repeated library scans.
     Each scan rechecks bytes, rebuilds links, runs checks and applies the

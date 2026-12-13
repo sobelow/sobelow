@@ -3,7 +3,9 @@
 The decision for this branch is whether to keep developing `next`. The
 CLI still selects `legacy` unless asked. A merge, default change and
 release are separate decisions. [Run the comparison](README.md) from a
-trusted scanner checkout.
+trusted scanner checkout. The [extension and quality comparison](EVOLUTION.md)
+tests whether a rule, an analysis improvement and a reporting integration
+can be developed independently.
 
 ## What is independent
 
@@ -46,7 +48,10 @@ contracts. The new structured format is explicitly versioned.
    can raise a helper finding to high confidence. A private argument seen only
    with literal values can receive low confidence. Ambiguous resolution,
    unsupported branches and unavailable paths retain a conservative result.
-   Rule-specific option and header decisions can limit confidence.
+   A check's `confidence_policy/1` defaults to `:infer`. Checks can cap
+   confidence with `:ceiling` or keep a rule-specific grade with `:rule`.
+   Both preserve the path. The check owns the context that merits this
+   choice, such as response headers or decoder options.
 6. `Report` partitions suppressions, sorts occurrences and evaluates policy.
    `Report.render/3` can be called repeatedly. `CLI` owns output and process
    exit. The library returns `{:error, %Sobelow.ScanError{}}` for an invalid
@@ -82,7 +87,10 @@ can be sensitive even if a renderer omits source snippets.
   TLS filenames can depend on how a root was supplied.
 - The `v2:` SHA-256 input includes rule ID, relative file, enclosing signature
   when available, call descriptor, argument, relevant AST without locations,
-  variable and rule attributes. It includes occurrence count and ordinal
+  variable and rule attributes. Call and enclosing signatures serialize
+  a fixed list of fields in the order used by the draft reference file.
+  New presentation fields on these descriptors cannot partition duplicates.
+  The key includes occurrence count and ordinal
   among identical keys. A new copy invalidates old reviews of that group.
   A rename, an edited expression or a different project scope can require
   review. Two indistinguishable copies can exchange places.
