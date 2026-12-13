@@ -295,14 +295,19 @@ defmodule Sobelow.Lexical do
 
   defp walk({:__block__, _, nodes}, env, acc), do: walk(nodes, env, acc)
 
-  defp walk({kind, _, [name, [do: body]]}, env, acc)
-       when kind in [:defmodule, :defprotocol], do: walk_module(name, body, env, acc)
+  defp walk({kind, _, [name, [do: body]]}, env, acc) when kind in [:defmodule, :defprotocol] do
+    # Local definitions apply throughout their module, including before their
+    # declaration. Nested modules inherit imports and aliases, not local functions.
+    {outer, inner} = module_scope(name, env)
+    {_inner, acc} = walk(body, Map.put(inner, :local_functions, local_functions(body)), acc)
+    {outer, acc}
+  end
 
   defp walk({:defimpl, _, args} = node, env, acc) when is_list(args) do
-    # An implementation has its own local definitions and cannot install
-    # an alias for the protocol in the parent.
     case Metadata.module_body(node) do
       {:ok, body} ->
+        # The implementation's generated module is not the protocol or the
+        # enclosing module. Preserve inherited aliases without guessing a name.
         inner =
           env |> Map.delete(:module_path) |> Map.put(:local_functions, local_functions(body))
 
@@ -310,7 +315,7 @@ defmodule Sobelow.Lexical do
         {env, acc}
 
       :error ->
-        {env, acc}
+        walk(args, env, acc)
     end
   end
 
@@ -411,13 +416,6 @@ defmodule Sobelow.Lexical do
   end
 
   defp walk(_, env, acc), do: {env, acc}
-
-  defp walk_module(name, body, env, acc) do
-    # Nesting inherits aliases and imports, but not local definitions.
-    {outer, inner} = module_scope(name, env)
-    {_inner, acc} = walk(body, Map.put(inner, :local_functions, local_functions(body)), acc)
-    {outer, acc}
-  end
 
   # A nested defmodule A.B installs an alias for A in its enclosing module
   # and inside its own body. Explicit alias declarations can override it later.

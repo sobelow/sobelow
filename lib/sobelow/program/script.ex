@@ -7,8 +7,21 @@ defmodule Sobelow.Program.Script do
   def contexts(ast, calls) do
     body =
       Macro.prewalk(ast, fn
-        {form, _, _} when form in [:defmodule, :def, :defp, :defmacro, :defmacrop, :quote] -> nil
-        node -> node
+        {form, _, _}
+        when form in [
+               :defmodule,
+               :defprotocol,
+               :defimpl,
+               :def,
+               :defp,
+               :defmacro,
+               :defmacrop,
+               :quote
+             ] ->
+          nil
+
+        node ->
+          node
       end)
 
     case body do

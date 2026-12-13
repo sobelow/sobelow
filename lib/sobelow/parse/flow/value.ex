@@ -19,7 +19,10 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp bounded(values) when length(values) > @variants do
     Limits.reached(:variants)
-    Enum.take(values, @variants)
+    # A dropped branch cannot prove that the remaining values are fixed.
+    # Keep an observed input even when it came after the literal branches.
+    {inputs, others} = Enum.split_with(values, &match?(%{[] => {:input, _}}, &1))
+    Enum.take(inputs ++ others, @variants - 1) ++ unknown()
   end
 
   defp bounded(values), do: values
@@ -29,6 +32,8 @@ defmodule Sobelow.Parse.Flow.Value do
   end
 
   def put(values, key, replacements) do
+    replacements = choices(values, replacements)
+
     for container <- values, replacement <- replacements do
       base =
         for {path, entry} <- container, not match?([^key | _], path), into: %{}, do: {path, entry}
@@ -51,34 +56,62 @@ defmodule Sobelow.Parse.Flow.Value do
     |> bounded()
   end
 
+  # A product of independent scalar fields can exceed the branch budget
+  # after just four defaults. Store the new field's alternatives together.
+  # Never merge distinct containers from a case, or a tag in one branch
+  # could select the payload of a different branch.
+  defp choices(values, replacements)
+       when length(values) * length(replacements) > @variants and
+              length(replacements) <= @variants do
+    if Enum.all?(replacements, &scalar?/1) do
+      tag({:choices, Enum.map(replacements, &Map.fetch!(&1, []))})
+    else
+      replacements
+    end
+  end
+
+  defp choices(_, replacements), do: replacements
+
+  defp scalar?(%{[] => tag} = shape) when map_size(shape) == 1,
+    do: tag == :unknown or match?({:literal, _}, tag) or match?({:input, _}, tag)
+
+  defp scalar?(_), do: false
+
   def field(values, key) do
-    Enum.map(values, fn shape ->
+    Enum.flat_map(values, fn shape ->
       fields = for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
 
       case {map_size(fields), Map.get(shape, [])} do
-        {0, {:input, trail}} -> %{[] => {:input, select_param(trail, key)}}
-        {0, _} -> %{[] => :unknown}
-        _ -> fields
+        {0, {:input, trail}} -> tag({:input, select_param(trail, key)})
+        {0, _} -> unknown()
+        _ -> expand(fields)
       end
     end)
     |> Enum.uniq()
+    |> bounded()
   end
+
+  defp expand(%{[] => {:choices, alternatives}}), do: Enum.map(alternatives, &%{[] => &1})
+  defp expand(fields), do: [fields]
 
   def step(values, location) do
     Enum.map(values, fn shape ->
-      Map.new(shape, fn
-        {key, {:input, trail}} when length(trail) < @steps ->
-          {key, {:input, [location | trail]}}
-
-        {key, {:input, _}} ->
-          Limits.reached(:steps)
-          {key, :unknown}
-
-        entry ->
-          entry
-      end)
+      Map.new(shape, fn {key, tag} -> {key, advance(tag, location)} end)
     end)
   end
+
+  defp advance({:choices, alternatives}, location),
+    do: {:choices, Enum.map(alternatives, &advance(&1, location))}
+
+  defp advance({:input, trail}, location) when length(trail) < @steps,
+    do: {:input, [location | trail]}
+
+  defp advance({:input, _}, _) do
+    Limits.reached(:steps)
+    :unknown
+  end
+
+  defp advance(tag, _), do: tag
 
   # The first URL selection can happen in a callback pattern, a later
   # field access, or a helper. Refine the original site instead of adding
@@ -151,7 +184,7 @@ defmodule Sobelow.Parse.Flow.Value do
   def text(values) do
     case Enum.flat_map(values, &trails/1) do
       [] -> unknown()
-      trails -> for trail <- bounded(Enum.uniq(trails)), do: %{[] => {:input, trail}}
+      trails -> bounded(for trail <- Enum.uniq(trails), do: %{[] => {:input, trail}})
     end
   end
 
@@ -194,15 +227,20 @@ defmodule Sobelow.Parse.Flow.Value do
   def literal_entry?({key, _}), do: is_atom(key) or is_binary(key) or is_number(key)
   def literal_entry?(_), do: false
 
+  defp match_field(shape, key, pattern) do
+    case field([shape], key) |> Enum.map(&known?(&1, pattern)) |> Enum.uniq() do
+      [answer] -> answer
+      _ -> :maybe
+    end
+  end
+
   defp match_fields(shape, tag, entries) do
     case Map.get(shape, []) do
       actual when actual == tag or (actual == :open_map and tag == :map) ->
         results =
           Enum.map(entries, fn {key, pattern} ->
-            [sub] = field([shape], key)
-
             cond do
-              Map.has_key?(shape, [key]) -> known?(sub, pattern)
+              Map.has_key?(shape, [key]) -> match_field(shape, key, pattern)
               actual == :open_map -> :maybe
               true -> :no
             end

@@ -38,6 +38,38 @@ defmodule Sobelow.MetadataTest do
     end
   end
 
+  test "each protocol and implementation has its own definitions and imports" do
+    ast =
+      Code.string_to_quoted!("""
+      defmodule Ordinary do
+        use Web, :controller
+        def show(x), do: x
+        defimpl Show do
+          import Other
+          def format(x), do: x
+        end
+      end
+      defprotocol Show do
+        def format(x)
+      end
+      defimpl Show, for: BitString do
+        def format(x), do: clean(x)
+        defp clean(x), do: x
+      end
+      defimpl Show, for: Integer, do: def(format(x), do: x)
+      """)
+
+    {_, contexts} = Parse.file_metadata(ast)
+    assert contexts == Parse.get_module_meta_funs(ast)
+
+    assert Enum.map(contexts, fn context ->
+             for {_, _, [{name, _, _} | _]} <- context.def_funs, do: name
+           end) == [[:show], [:format], [:format], [:clean, :format], [:format]]
+
+    assert Enum.map(contexts, &length(&1.use_funs)) == [1, 0, 0, 0, 0]
+    assert Enum.map(contexts, &length(&1.import_funs)) == [0, 1, 0, 0, 0]
+  end
+
   test "combined metadata matches separate extraction for nested modules and skips" do
     sources = [
       "File.read(path)",
