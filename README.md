@@ -45,7 +45,7 @@ features or security checks, please open an issue!
 ## Table of Contents
 - [Installation](#installation)
   - [To Use](#to-use)
-- [Experimental analysis engine](#experimental-analysis-engine)
+- [Scan engines and migration](#scan-engines-and-migration)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
 - [False Positives](#false-positives)
@@ -84,31 +84,37 @@ following from the project root:
 
     $ mix sobelow
 
-## Experimental analysis engine
+## Scan engines and migration
 
-This branch keeps `legacy` as the default. To try the new engine on the
-same project, run both commands from this checkout after `mix deps.get`.
-Use a trusted scanner build and set `--root` to the directory to inspect.
+The unreleased code on this branch runs the offline `next` engine by default
+in both the Mix task and the escript. `--engine legacy` selects the previous
+pipeline. Both use the same checks and some shared parser fixes. For an
+independent comparison, keep a copy of your previous executable.
+
+Run both commands from a trusted scanner checkout against the same project.
+Set the same rule selection, skips and exit policy on each invocation.
 
 ```sh
 mix sobelow --engine legacy --private --no-config --root test/fixtures/apps/basic --format json
-mix sobelow --engine next --no-config --root test/fixtures/apps/basic --format json-v2
+mix sobelow --no-config --root test/fixtures/apps/basic --format json
 ```
 
-Use `--format json` on both sides to compare the existing JSON contract.
-The additional `json-v2` format reports coverage, diagnostics, checked
-arguments, evidence paths, stable review IDs, suppressions and the CI decision.
-See `bench/README.md` for the two-executable comparison, including how to
-compare against an independent build of the base revision. To evaluate rule
-authoring, confidence and trace quality, run `bash bench/evolution.sh` in a
-trusted checkout with branch history. The results and review example are in
-`bench/EVOLUTION.md`.
+**Check CI policy before upgrading.** A path from request data to a helper
+can change a finding's confidence. `--threshold` controls the display, while
+`--exit` considers every unsuppressed result. A strict partial scan reports
+the available findings and exits 2. Empty and failed scans also exit 2.
+Use `--format json-v2` to inspect coverage, diagnostics, paths, review IDs,
+suppressions and the CI decision together.
 
-**Try the new engine outside a blocking CI job first.** It can change confidence
-when it follows an argument through helpers. With `--include-scripts` it also
-checks top-level expressions. The `--threshold` display filter never hides a
-finding from the `--exit` decision in `next`. A partial strict scan returns the
-available results with status 2. Empty and failed scans always return 2.
+Existing `.sobelow-skips` files work with `--skip`. To try the fallback,
+use `--engine legacy --private --format json` on an individual application
+and omit the workspace and v2 review options. The default requires `--out`
+on the command line for each report file. Move any configured `out:` path
+to the invocation. Review unknown module names in `--ignore` and `--only`.
+
+In the source checkout, `bench/CUTOVER.md` covers the migration and known
+differences. See `bench/README.md` to run the comparison and
+`bench/EVOLUTION.md` for the labeled tests and review example.
 
 The library API works offline and supports concurrent requests. It reads files
 without loading the target Mix project, starting named collectors, writing
@@ -133,7 +139,14 @@ review files and router paths are relative to the application root, or
 can use absolute paths.
 
   * `--engine legacy|next` - Select the scan engine explicitly on the command line.
-  `next` is offline. `--workspace` and the v2 baseline options require `next`.
+  The default is `next`. It runs offline and supports workspaces and v2 reviews.
+
+  * `--workspace` - Combine conventional umbrella applications and shared
+  configuration. See [Umbrella Apps](#umbrella-apps).
+
+  * `--baseline PATH` - Load reviewed v2 entries. `--write-baseline PATH`
+  creates a new review file after a complete scan. See [Usage Rules](usage-rules.md)
+  for ownership, reason and expiry options.
 
   * `--root` or `-r` - Specify the application root directory.
   Accepts a path argument, e.g. `../my_project`.
@@ -162,14 +175,21 @@ can use absolute paths.
 
   * `--all-details` - Get details of all finding-types.
 
-  * `--private` - Skip update checks.
+  * `--private` - Skip update checks on the legacy engine. The default is offline.
+
+  * `--out PATH` - Write a machine-readable report to a file. Specify this
+  on the command line each time. The default engine leaves it out of saved settings.
+
+  * `--diff FILE` - Compare a scan with a saved report in the same format.
+  The default compares the current output. The fallback starts a separate Mix task.
 
   * `--summary` - Print discovered, scanned, ignored, unreadable, unparseable,
   and unselected file counts on stderr. JSON findings keep their existing fields.
   Non-strict scans warn when source or templates cannot be read or parsed;
   SARIF also includes these warnings as invocation notifications.
 
-  * `--strict` - Exit 2 on a source or template parse failure.
+  * `--strict` - Return 2 when coverage is partial, including unreadable inputs,
+  parse failures, rule failures or analysis limits. Available results still print.
 
   * `--router` - Specify router location. This only needs to be
   used if the router location is non-standard. Accepts a path
@@ -182,14 +202,15 @@ can use absolute paths.
   inspect. This is shorthand for `--router :none`, which can also be set in
   `.sobelow-conf` as `router: :none`.
 
-  * `--exit` - Return non-zero exit status at or above a confidence
-  threshold of `low`, `medium`, or `high`. Defaults to `false` which returns a zero exit status
+  * `--exit` - Return 1 when an unsuppressed finding reaches the specified
+  confidence of `low`, `medium` or `high`. Bare `--exit` means `low`. The
+  finding-based exit decision is disabled unless set by the CLI or configuration.
 
-  * `--threshold` - Return findings at or above a confidence level
+  * `--threshold` - Display findings at or above a confidence level
   of `low` (default), `medium`, or `high`.
 
   * `--format` or `-f` - Specify findings output format. Accepts `txt`, `json`,
-  `sarif`, `github`, `quiet`, `compact`, or `flycheck`. The next engine adds `json-v2`.
+  `sarif`, `github`, `quiet`, `compact`, or `flycheck`. The default also supports `json-v2`.
 
       Note that options such as `--verbose` will not work with the `json` format.
       All `json` formatted findings contain a `type`, `file`, and `line` key.
@@ -217,7 +238,9 @@ can use absolute paths.
   * `--[no-]config` - Run Sobelow with or without configuration file. See [Configuration Files](#configuration-files)
   for more information.
 
-  * `--mark-skip-all` - Mark all displayed findings as skippable.
+  * `--mark-skip-all` - Mark displayed findings as skippable. The default
+  requires a complete scan. Edit skips one application at a time without
+  `--workspace` or a v2 baseline.
 
   * `--clear-skip` - Clear configuration created by `--mark-skip-all`.
 
@@ -322,12 +345,13 @@ projects using an AI coding assistant can pull it into their agent's context:
 
 ## Umbrella Apps
 
-The experimental `--engine next --workspace` option scans conventional
+The `--workspace` option scans conventional
 `apps/*/mix.exs` children in isolation and combines the results. It also
 checks shared root configuration and dependency metadata. It reads a single
 root `.sobelow-conf` unless given `--no-config`.
 
-For legacy scans, add an alias to the umbrella's `mix.exs` to run each app separately.
+To use per-app configurations or the fallback engine, run each app
+separately. A Mix alias in the umbrella's `mix.exs` can do this.
 
 ```elixir
 defp aliases do
@@ -337,7 +361,8 @@ defp aliases do
 end
 ```
 
-If you wish to use configuration files in an umbrella app, create a `.sobelow-conf` in each child application.
+The alias reads a `.sobelow-conf` from each child. Pass `--engine legacy`
+explicitly when running the fallback.
 
 ## Development and Coverage
 
@@ -357,10 +382,10 @@ Elixir/OTP entry; other entries run `mix test`. `mix test.all` checks formatting
 compiler warnings, dependencies and Credo, and does not run the tests.
 
 Coverage excludes the test harness, the deprecated documentation-only
-`Misc.FilePath` module, and the developer-only `--diff` command that launches
-external Mix processes. Fixture applications remain regression inputs and are
-explicitly ignored by test discovery; they and benchmark scripts are not in the
-compiled application paths. Modules with no executable lines display as covered
+`Misc.FilePath` module, and the fallback's developer-only `--diff` launcher.
+The default compares the current scan directly without launching another Mix
+project. Test discovery ignores fixture applications. The compiled application
+paths exclude fixtures and benchmark scripts. Modules with no executable lines display as covered
 without adding lines to the coverage total.
 
 Production security checks, CLI handling and defensive error paths stay in the
@@ -372,16 +397,7 @@ can leave a small gap on a single runtime; coverage does not imply every branch
 or supported runtime has been exercised.
 
 ## Updates
-When scanning a project, Sobelow will occasionally check for
-updates, and will print an alert if a new version is available.
-Sobelow keeps track of the last update-check by writing a
-`sobelow-vsn-check` file to `~/.sobelow`.
-
-The location of that directory can be changed with the
-`SOBELOW_HOME` environment variable:
-
-    $ SOBELOW_HOME=/var/cache/sobelow mix sobelow
-
-If this functionality is not desired, the `--private` flag can
-be used with the scan. With `--private`, Sobelow makes no network
-requests and does not write the cache file at all.
+The default engine and `Sobelow.scan/1` run offline. The legacy scanner
+can check for updates and cache the time in `~/.sobelow/sobelow-vsn-check`.
+Pass `--engine legacy --private` to skip both the check and the cache write.
+Set `SOBELOW_HOME` to choose the cache directory for legacy scans.

@@ -1,9 +1,8 @@
-# Evaluating the experimental engine
+# The isolated analysis engine
 
-The decision for this branch is whether to keep developing `next`. The
-CLI still selects `legacy` unless asked. A merge, default change and
-release are separate decisions. [Run the comparison](README.md) from a
-trusted scanner checkout. The [extension and quality comparison](EVOLUTION.md)
+The CLI and escript select `next` by default. `--engine legacy` runs
+the fallback. See the [cutover evidence and migration guide](CUTOVER.md).
+[Run the comparison](README.md) from a trusted scanner checkout. The [extension and quality comparison](EVOLUTION.md)
 tests whether a rule, an analysis improvement and a reporting integration
 can be developed independently.
 
@@ -136,7 +135,7 @@ simpler invalidation. It can cost more to hash and retain data than to
 parse a small project. A snapshot holds source-derived terms for as long
 as the caller keeps it.
 
-## Limits to test before a default change
+## Analysis limits
 
 - The flow pass starts at public two-argument controller functions and
   LiveView event handlers. It follows a supported subset of calls, branches
@@ -144,10 +143,13 @@ as the caller keeps it.
   Dynamic dispatch, macros, multiple clauses and guards can prevent proof.
   Inspect the confidence and location of each change.
 - The current limits are 256 helper calls, depth 12, 8 value alternatives,
-  128 fields, field depth 12 and 48 trail steps. Capture expansion is bounded
-  at 255 arguments. A reported limit makes coverage incomplete. These are
-  analysis budgets. The scanner places no overall limit on process memory,
-  file size or runtime.
+  128 fields, field depth 12 and 48 trail steps. Independent scalar choices
+  in a new field can share one container. Distinct branch containers keep
+  their own tags and payloads. When the alternative limit is reached, an
+  unknown value prevents the remaining literals from proving a fixed input.
+  Capture expansion is bounded at 255 arguments. A reported limit makes
+  coverage incomplete. These are analysis budgets. The scanner places no
+  overall limit on process memory, file size or runtime.
 - The six existing `Vuln` checks read literal package versions. They provide
   no general advisory feed. Missing dependency metadata cannot establish
   that dependencies are up to date. Keep the existing dependency audit.
@@ -155,9 +157,9 @@ as the caller keeps it.
   a disposable, resource-limited process with read-only sources. Use a
   trusted scanner checkout or escript. Avoid loading a target with Mix.
 
-For a decision, run both builds on the same authorized, immutable projects
-with identical selections. Review every lost high-confidence finding,
-new finding, confidence transition, changed hash and changed CI decision.
+When qualifying another project, run both builds on the same authorized,
+immutable inputs with identical selections. Review every lost high-confidence
+finding, new finding, confidence transition, changed hash and CI decision.
 Include projects with skips, malformed inputs, templates, umbrella layouts
 and large source files. Compare elapsed time and memory separately.
 Track confirmed true and false positives, unknowns, coverage failures

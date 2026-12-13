@@ -1,9 +1,9 @@
 # Can we improve Sobelow without changing the whole scanner?
 
-The strongest evidence for continuing the experiment is that a change to
-one piece of analysis improved explanations across four checks. It also
-reopened exactly the seven reviews whose evidence changed. Keep `next`
-opt-in while we establish whether this helps maintainers on their own code.
+One shared analysis change improved explanations across four checks and
+reopened exactly the seven reviews whose evidence changed. The [cutover
+checks](CUTOVER.md) extend this experiment to the default CLI, old skip
+files and source layouts from open-source projects.
 
 ## Reproduce the comparison
 
@@ -144,7 +144,7 @@ alone. A change in evidence still requires review. Earlier draft IDs created
 with a different key order can appear stale. Historical skip files continue
 to use their original inputs and remain sensitive to parser metadata.
 
-## Criteria for the next decision
+## Evaluating future changes
 
 - For a new rule, record which existing production files change and why.
   Exercise positive and clean controls, individual and combined selection,
@@ -157,9 +157,12 @@ to use their original inputs and remain sensitive to parser metadata.
   and ambiguous semantics before adding dependencies on internal ASTs or
   scanner state.
 
-These examples guided the implementation. They are unsuitable for estimating
-accuracy on unseen projects. Before a default change, use independently
-labeled, authorized projects held out from development. Have reviewers
-classify gained and lost findings, confidence changes and reopened reviews.
-Record useful explanations, time to triage and unresolved cases by rule.
-Evaluate build time, elapsed scan time and memory separately.
+These examples guided development. They cannot estimate accuracy on unseen
+projects. The [public replay](README.md#replay-public-source-layouts) tests
+source handling with inert probes. It has no labels for detection accuracy.
+
+To measure accuracy, use independently labeled, authorized projects held
+out from development. Have reviewers classify gained and lost findings,
+confidence changes and reopened reviews. Record useful explanations, time
+to triage and unresolved cases by rule. Evaluate build time, elapsed scan
+time and memory separately.
