@@ -1,0 +1,31 @@
+defmodule Sobelow.Workspace do
+  @moduledoc false
+
+  alias Sobelow.ScanError
+
+  def projects(%{workspace: false} = request), do: [{request, :single, "."}]
+
+  def projects(request) do
+    apps = Path.join(request.root, "apps")
+
+    children =
+      with {:ok, names} <- File.ls(apps) do
+        for name <- Enum.sort(names),
+            root = Path.join(apps, name),
+            match?({:ok, %{type: :directory}}, File.lstat(root)),
+            File.regular?(Path.join(root, "mix.exs")) do
+          ignored = Enum.map(request.ignore_files, &Path.expand(&1, request.root))
+          child = %{request | root: root, ignore_files: ignored}
+          {child, {:child, request.root}, Path.join("apps", name)}
+        end
+      end
+
+    if not is_list(children) or children == [] do
+      raise ScanError, "Expected a workspace with projects under apps/*/mix.exs"
+    end
+
+    # The umbrella's config and dependencies belong to the shared root. A
+    # child never imports another child's definitions or template index.
+    [{request, :shared, "."} | children]
+  end
+end

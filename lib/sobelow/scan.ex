@@ -76,6 +76,7 @@ defmodule Sobelow.Scan do
       engine: :next,
       root: request.root,
       app_name: Map.get(project, :app_name),
+      shared_root: Map.get(project, :shared_root),
       ignored_files: Enum.map(request.ignore_files, &Path.expand(&1, request.root)),
       skip: request.skip,
       include_scripts: request.include_scripts,

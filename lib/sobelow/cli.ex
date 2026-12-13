@@ -9,6 +9,7 @@ defmodule Sobelow.CLI do
     request = %Request{
       root: settings.root,
       baseline: opts[:baseline],
+      workspace: Keyword.get(opts, :workspace, false),
       only: settings.only,
       ignore: settings.ignored,
       ignore_files: settings.ignored_files,

@@ -383,7 +383,7 @@ defmodule Sobelow.Config do
   defp scanned_app?(app) do
     case Sobelow.get_env(:app_name) do
       nil -> true
-      name -> Atom.to_string(app) == name
+      name -> is_atom(app) and Atom.to_string(app) == name
     end
   end
 

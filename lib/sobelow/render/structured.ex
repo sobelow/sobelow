@@ -13,6 +13,7 @@ defmodule Sobelow.Render.Structured do
         engine: "next",
         status: report.status,
         coverage: report.counts,
+        projects: report.projects,
         rules: Enum.map(report.rules, & &1.id()),
         diagnostics: Enum.map(report.diagnostics, &diagnostic(&1, report.root)),
         policy: %{
@@ -79,7 +80,7 @@ defmodule Sobelow.Render.Structured do
   end
 
   defp signature(%{module: parts} = info) when is_list(parts),
-    do: %{info | module: Enum.join(parts, ".")}
+    do: %{info | module: Enum.map_join(parts, ".", &label/1)}
 
   defp signature(info), do: info
 

@@ -108,19 +108,10 @@ defmodule Sobelow.Scan.Discovery do
   end
 
   defp get_phoenix_files(meta_files, router) do
-    phoenix_files =
-      Enum.reduce(meta_files, %{routers: [], endpoints: []}, fn meta_file, acc ->
-        cond do
-          meta_file.router? ->
-            Map.update!(acc, :routers, &[meta_file.file_path | &1])
-
-          meta_file.is_endpoint? ->
-            Map.update!(acc, :endpoints, &[meta_file.file_path | &1])
-
-          true ->
-            acc
-        end
-      end)
+    phoenix_files = %{
+      routers: for(file <- meta_files, file.router?, do: file.file_path),
+      endpoints: for(file <- meta_files, file.is_endpoint?, do: file.file_path)
+    }
 
     uniq_phoenix_files =
       if File.exists?(router) do
