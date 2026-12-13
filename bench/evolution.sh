@@ -39,5 +39,6 @@ flags=(--private --no-config --no-router --root "$repo/test/fixtures/apps/qualit
 ) >&2
 jason="$work/current/_build/prod/lib/jason/ebin"
 elixir -pa "$jason" bench/extension_test.exs --compare "$work/registered" "$work/base/sobelow" >&2
+elixir -pa "$jason" bench/field_matrix.exs "$work/current/sobelow" "$work/draft/sobelow" >&2
 elixir -pa "$jason" bench/quality.exs --verify \
   "$work/base.sarif" "$work/draft.sarif" "$work/legacy.sarif" "$work/next.sarif"
