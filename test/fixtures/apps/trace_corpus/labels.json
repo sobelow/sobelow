@@ -3,6 +3,7 @@
     "file": "lib/reader.ex",
     "line": 3,
     "column": 10,
+    "column_elixir_1_12": 9,
     "argument": 1,
     "call": "File.read(path)",
     "type": "Traversal.FileModule: Directory Traversal in `File.read`",
