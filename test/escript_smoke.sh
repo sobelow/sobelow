@@ -154,4 +154,8 @@ test "$comparison_status" -eq 2
 grep -q '"status": "unavailable"' "$scan_tmp/comparison"
 grep -q '"candidate_status": "partial"' "$scan_tmp/comparison"
 
+# Build a disposable scanner with three extra checks. Keep its registrations
+# out of the shipped build and run both engines against the same project.
+elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
+
 printf 'Escript smoke checks passed\n'

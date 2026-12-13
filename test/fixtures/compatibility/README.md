@@ -37,3 +37,8 @@ modules. It includes traversal callbacks and generated default arities.
 The compatibility test requires these entry points to remain callable; adding
 functions is allowed. Existing behavioral tests exercise them through the
 facades, and the benchmark compares complete findings and output separately.
+
+`e1b5b89_rules.json` records all active SARIF rule names and IDs from the
+independent escript at `e1b5b89`. It was captured from the `basic` scan's
+`runs[0].tool.driver.rules`. The compatibility assertion accepts additional
+rules while keeping every existing pair stable.

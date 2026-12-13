@@ -119,6 +119,8 @@ defmodule Sobelow.Registry do
 
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 
+  def with_input(checks, input), do: Enum.filter(checks, &(input(&1) == input))
+
   def ignored(only, ignore) do
     ignored = Enum.map(ignore, &lookup/1)
 

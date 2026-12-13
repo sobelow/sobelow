@@ -23,6 +23,16 @@ defmodule Sobelow.XSS.Raw do
 
   use Sobelow.Finding
 
+  # Preserve each expression as the original source for historical hashes.
+  # Other render checks may inspect the full template AST instead.
+  @doc false
+  def run(meta_file), do: findings(meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(meta_file) do
+    Enum.flat_map(meta_file.raw, &findings([&1], meta_file, nil, nil))
+  end
+
   def run(fun, meta_file, root, controller) do
     findings(fun, meta_file, root, controller) |> Print.add_findings(__MODULE__)
   end

@@ -34,18 +34,37 @@ defmodule Sobelow.EngineContractTest do
   test "the active registry drives every rule exactly once" do
     alias Sobelow.Registry
     modules = Sobelow.finding_modules()
-    assert length(modules) == 47
+    # This fixture was captured from the frozen escript. Require every
+    # historical pair while allowing new registrations without a count edit.
+    original = "test/fixtures/compatibility/e1b5b89_rules.json" |> File.read!() |> Jason.decode!()
+    current = Map.new(Sobelow.rules(), &{&1.name, &1.id})
+    assert Map.take(current, Map.keys(original)) == original
 
     for module <- modules do
       assert Code.ensure_loaded?(module)
 
-      arity =
-        %{function: 2, render: 4, config: 2, tls: 3, router: 1, endpoint: 1, dependency: 1}[
-          Registry.input(module)
-        ]
+      input = Registry.input(module)
 
-      assert function_exported?(module, :findings, arity)
-      assert function_exported?(module, :run, arity)
+      arities = %{
+        function: [2],
+        render: [1, 4],
+        config: [2],
+        tls: [3],
+        router: [1],
+        endpoint: [1],
+        dependency: [1]
+      }
+
+      for arity <- Map.fetch!(arities, input), name <- [:findings, :run] do
+        assert function_exported?(module, name, arity), "#{inspect(module)}.#{name}/#{arity}"
+      end
+
+      case Registry.category(module) do
+        Sobelow.Config -> assert input in [:config, :tls, :router, :endpoint]
+        Sobelow.Vuln -> assert input == :dependency
+        Sobelow.XSS -> assert input in [:function, :render]
+        _ -> assert input == :function
+      end
     end
 
     assert Enum.flat_map(Registry.categories(), &Registry.checks/1) == modules
@@ -55,19 +74,6 @@ defmodule Sobelow.EngineContractTest do
     assert Registry.active?("Vuln.Plug")
     refute Registry.active?("Misc.FilePath")
     assert Registry.lookup("Misc.FilePath") == Sobelow.Misc.FilePath
-
-    assert Enum.all?(
-             modules,
-             &(Registry.input(&1) in [
-                 :function,
-                 :render,
-                 :dependency,
-                 :tls,
-                 :config,
-                 :router,
-                 :endpoint
-               ])
-           )
   end
 
   defp contracts do

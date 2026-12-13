@@ -23,38 +23,24 @@ defmodule Sobelow.XSS do
 
       $ mix sobelow -i XSS
   """
-  alias Sobelow.XSS.Raw
+  alias Sobelow.{Program, Registry}
   @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
 
   def get_vulns(fun, meta_file, web_root, skip_mods \\ []) do
-    controller =
-      if meta_file.controller? do
-        String.replace_suffix(meta_file.filename, "_controller.ex", "")
-        |> Path.basename()
-      end
-
-    allowed = Sobelow.allowed_checks(__MODULE__, @submodules, skip_mods)
-
-    Enum.each(allowed, fn mod ->
-      if mod === Raw do
-        apply(mod, :run, [fun, meta_file, web_root, controller])
-      else
-        apply(mod, :run, [fun, meta_file])
-      end
+    __MODULE__
+    |> Sobelow.allowed_checks(@submodules, skip_mods)
+    |> Enum.each(fn check ->
+      apply(check, :run, Program.function_arguments(check, fun, meta_file, web_root))
     end)
   end
 
   def get_template_vulns(meta_file) do
-    allowed = Sobelow.allowed_checks(__MODULE__, @submodules)
-    funs = meta_file.raw
-
-    if Enum.member?(allowed, Raw) do
-      Enum.each(funs, fn fun ->
-        apply(Raw, :run, [[fun], meta_file, nil, nil])
-      end)
-    end
+    __MODULE__
+    |> Sobelow.allowed_checks(@submodules)
+    |> Registry.with_input(:render)
+    |> Enum.each(& &1.run(meta_file))
   end
 
   def details do
