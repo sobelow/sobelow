@@ -216,6 +216,8 @@ printf 'def invalid(' > "$scan_tmp/quality/lib/broken.ex"
 expect_status 2 "${reviewed[@]}" --strict
 expect_incomplete_queue
 
+elixir -pa _build/prod/lib/jason/ebin bench/cutover.exs ./sobelow
+
 # Build a disposable scanner with three extra checks. Keep its registrations
 # out of the shipped build and run both engines against the same project.
 elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
