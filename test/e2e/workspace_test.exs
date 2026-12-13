@@ -130,4 +130,67 @@ defmodule Sobelow.WorkspaceTest do
     assert {:error, %ScanError{}} =
              Sobelow.scan(root: Path.join(root, "apps/alpha"), workspace: true)
   end
+
+  test "unreadable children cannot disappear from a strict workspace or its snapshot", %{
+    root: root
+  } do
+    alpha = Path.join(root, "apps/alpha")
+    mixfile = Path.join(alpha, "mix.exs")
+    File.mkdir!(Path.join(root, "apps/unrelated"))
+    File.write!(Path.join(root, "apps/README"), "workspace")
+    opts = [root: root, workspace: true, strict: true]
+    assert {:ok, first} = Sobelow.scan([snapshot: true] ++ opts)
+    assert first.status == :complete
+    assert length(first.projects) == 3
+
+    File.chmod!(alpha, 0o000)
+    on_exit(fn -> File.chmod(alpha, 0o700) end)
+
+    assert {:ok, partial} = Sobelow.scan([snapshot: first.snapshot] ++ opts)
+    assert partial.status == :partial
+    assert partial.exit_status == 2
+    assert Enum.map(partial.projects, & &1.status) == [:complete, :failed, :complete]
+    assert partial.counts.unreadable == 1
+    assert [%{status: :unreadable, file: ^mixfile}] = partial.diagnostics
+    assert Enum.any?(partial.findings, &(&1.path == "apps/beta/lib/shared.ex"))
+    assert {:error, %ScanError{}} = Baseline.export(partial, owner: "team", reason: "test")
+
+    File.chmod!(alpha, 0o700)
+    assert {:ok, restored} = Sobelow.scan([snapshot: partial.snapshot] ++ opts)
+    assert Report.render(restored, "json-v2") == Report.render(first, "json-v2")
+  end
+
+  test "a dangling child descriptor is reported alongside readable siblings", %{root: root} do
+    path = Path.join(root, "apps/beta/mix.exs")
+    File.rm!(path)
+    File.ln_s!("absent.exs", path)
+    assert {:ok, report} = Sobelow.scan(root: root, workspace: true, strict: true)
+    assert report.status == :partial
+    assert [%{status: :unreadable, file: ^path}] = report.diagnostics
+    assert report.exit_status == 2
+    assert Enum.any?(report.findings, &(&1.path == "apps/alpha/lib/shared.ex"))
+  end
+
+  test "a workspace cannot write a report or baseline over a child's config or skips", %{
+    root: root
+  } do
+    cli = ["--root", root, "--no-config", "--workspace", "--format", "json-v2"]
+    skips = Path.join(root, "apps/alpha/.sobelow-skips")
+    File.write!(skips, "reviewed\n")
+    link = Path.join(root, "report")
+    File.ln_s!(skips, link)
+    config = "apps/beta/.sobelow-conf"
+    create = ["--write-baseline", config, "--baseline-owner", "team", "--baseline-reason", "test"]
+
+    for args <- [["--out", skips], ["--out", link], create] do
+      assert_raise Mix.Error, ~r/Reserve/, fn -> Mix.Tasks.Sobelow.run(cli ++ args) end
+    end
+
+    assert File.read!(skips) == "reviewed\n"
+    refute File.exists?(Path.join(root, config))
+
+    output = Path.join(root, "apps/alpha/report.json")
+    assert capture_io(fn -> Mix.Tasks.Sobelow.run(cli ++ ["--out", output]) end) == ""
+    assert Jason.decode!(File.read!(output))["status"] == "complete"
+  end
 end

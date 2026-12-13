@@ -35,13 +35,19 @@ defmodule Sobelow.Engine do
     error in ScanError ->
       if kind == :single, do: reraise(error, __STACKTRACE__)
 
-      Scan.warn(
-        "Could not determine the child application",
-        :analysis_error,
-        Path.join(request.root, "mix.exs")
-      )
-
+      child_error(Path.join(request.root, "mix.exs"))
       Report.segment(nil, path, [], [], MapSet.new())
+  end
+
+  defp child_error(file) do
+    case Scan.source(file) do
+      {:error, reason} ->
+        Scan.discover([file], fn _ -> false end)
+        Scan.record(file, :unreadable, "Could not read #{file}: #{:file.format_error(reason)}")
+
+      {:ok, _} ->
+        Scan.warn("Could not determine the child application in #{file}", :analysis_error, file)
+    end
   end
 
   defp settings(%{settings: settings}) do
