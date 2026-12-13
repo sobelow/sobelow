@@ -282,8 +282,18 @@ defmodule Sobelow.Lexical do
   defp walk({kind, _, [name, [do: body]]}, env, acc)
        when kind in [:defmodule, :defprotocol], do: walk_module(name, body, env, acc)
 
-  defp walk({:defimpl, _, [name, _options, [do: body]]}, env, acc),
-    do: walk_module(name, body, env, acc)
+  defp walk({:defimpl, _, [_protocol | args]}, env, acc) when is_list(args) do
+    # Implementations generate their own module. Never introduce an alias
+    # for the protocol in the parent, even for an inline for: ..., do: ...
+    with options when is_list(options) <- List.last(args),
+         {:ok, body} <- Keyword.fetch(options, :do) do
+      inner = env |> Map.delete(:module_path) |> Map.put(:local_functions, local_functions(body))
+      {_inner, acc} = walk(body, inner, acc)
+      {env, acc}
+    else
+      _ -> {env, acc}
+    end
+  end
 
   defp walk({kind, _, [_head | _] = parts} = node, env, acc) when kind in [:def, :defp] do
     # Qualified checks can see defaults and implicit rescue/else/after clauses.

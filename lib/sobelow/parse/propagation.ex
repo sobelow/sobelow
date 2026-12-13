@@ -33,7 +33,9 @@ defmodule Sobelow.Parse.Propagation do
           Enum.reduce(0..length(defaults), {functions, unresolved}, fn missing,
                                                                        {functions, unresolved} ->
             key = {entry.module, entry.name, entry.arity - missing}
-            selected = Enum.take(defaults, missing)
+            # Elixir supplies optional arguments from the left, even with
+            # required parameters between them.
+            selected = Enum.take(defaults, -missing)
 
             if Enum.all?(selected, fn {:\\, _, [_, value]} -> Macro.quoted_literal?(value) end) do
               call =
