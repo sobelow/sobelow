@@ -20,45 +20,69 @@ defmodule Sobelow.Snapshot do
   @opaque t :: %__MODULE__{}
 
   @doc false
-  def start(%{snapshot: %__MODULE__{version: @version, projects: projects}} = request) do
-    table = Scan.current()
+  def with_previous(
+        %{snapshot: %__MODULE__{version: @version, projects: projects}} = request,
+        fun
+      ) do
+    # The coordinator keeps the original immutable terms. Copying a whole
+    # snapshot into ETS and back can cost more than parsing small files.
+    key = {__MODULE__, Scan.current()}
+    Process.put(key, Map.get(projects, project(request.root, request.skip), %{}))
 
-    for {key, digest, value} <- Map.get(projects, project(request), []) do
-      :ets.insert(table, {{:artifact, key}, digest, value, false})
+    try do
+      fun.()
+    after
+      Process.delete(key)
     end
-
-    :ok
   end
 
-  def start(_), do: :ok
+  def with_previous(_, fun), do: fun.()
 
-  defp project(request), do: {Path.expand(request.root), request.root, request.skip}
+  defp previous, do: Process.get({__MODULE__, Scan.current()}, %{})
+  defp project(root, skip), do: {Path.expand(root), root, skip}
 
   @doc false
   def finish do
     if Scan.env(:snapshot) do
-      for {{:artifact, key}, digest, value, true} <-
-            :ets.match_object(Scan.current(), {{:artifact, :_}, :_, :_, true}),
-          do: {key, digest, value}
+      table = Scan.current()
+      retained = :ets.select(table, [{{{:retained, :"$1"}, true}, [], [:"$1"]}])
+      cached = Map.take(previous(), retained)
+
+      items =
+        for {{:artifact, key}, value} <- :ets.match_object(table, {{:artifact, :_}, :_}),
+            into: cached,
+            do: {key, value}
+
+      {project(Scan.env(:root), Scan.env(:skip)), items}
     end
   end
 
   @doc false
   def collect(%{snapshot: false}, _), do: nil
+  def collect(_, segments), do: %__MODULE__{projects: Map.new(segments, & &1.artifacts)}
 
-  def collect(request, segments) do
-    projects =
-      for segment <- segments, into: %{} do
-        root =
-          case segment.project.path do
-            "." -> request.root
-            path -> Path.join(request.root, path)
-          end
+  @doc false
+  # Read and hash in parallel. Workers prepare changed files. Hits use the
+  # coordinator's original nodes without copying them to or from a worker.
+  def prepare(paths, kind, fun) do
+    cache = previous()
 
-        {project(%{request | root: root}), segment.artifacts}
-      end
-
-    %__MODULE__{projects: projects}
+    if map_size(cache) == 0 do
+      Scan.map(paths, fun)
+    else
+      paths
+      |> Enum.map(fn path ->
+        {expected, _} = Map.get(cache, {kind, Path.expand(path)}, {nil, nil})
+        {path, expected}
+      end)
+      |> Scan.map(fn {path, expected} ->
+        if expected && digest(path) == expected, do: {:hit, path}, else: {:prepared, fun.(path)}
+      end)
+      |> Enum.map(fn
+        {:hit, path} -> fun.(path)
+        {:prepared, value} -> value
+      end)
+    end
   end
 
   @doc false
@@ -72,25 +96,27 @@ defmodule Sobelow.Snapshot do
   @doc false
   def fetch(kind, path, fun) do
     if Scan.next?() and Scan.env(:snapshot) do
-      absolute = Path.expand(path)
-
-      digest =
-        Scan.fetch({:digest, absolute}, fn ->
-          with {:ok, content} <- Scan.source(path), do: :crypto.hash(:sha256, content)
-        end)
-
-      if is_binary(digest), do: reuse({:artifact, {kind, absolute}}, digest, fun), else: fun.()
+      case digest(path) do
+        hash when is_binary(hash) -> reuse({kind, Path.expand(path)}, hash, fun)
+        _ -> fun.()
+      end
     else
       fun.()
     end
   end
 
+  defp digest(path) do
+    Scan.fetch({:digest, Path.expand(path)}, fn ->
+      with {:ok, content} <- Scan.source(path), do: :crypto.hash(:sha256, content)
+    end)
+  end
+
   defp reuse(key, digest, fun) do
     table = Scan.current()
 
-    case :ets.lookup(table, key) do
-      [{_, ^digest, value, _}] ->
-        :ets.update_element(table, key, {4, true})
+    case Map.get(previous(), key) do
+      {^digest, value} ->
+        :ets.insert(table, {{:retained, key}, true})
         Scan.increment(:snapshot_hits)
         {:ok, value}
 
@@ -98,7 +124,7 @@ defmodule Sobelow.Snapshot do
         Scan.increment(:snapshot_misses)
 
         with {:ok, value} <- fun.() do
-          :ets.insert(table, {key, digest, value, true})
+          :ets.insert(table, {{:artifact, key}, {digest, value}})
           {:ok, value}
         end
     end

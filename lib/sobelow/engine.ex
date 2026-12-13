@@ -14,7 +14,9 @@ defmodule Sobelow.Engine do
 
     projects =
       for {options, kind, path} <- Workspace.projects(request) do
-        Scan.with_scan(fn -> analyze(options, kind, path) end)
+        Scan.with_scan(fn ->
+          Sobelow.Snapshot.with_previous(options, fn -> analyze(options, kind, path) end)
+        end)
       end
 
     {:ok, Report.build(request, projects, entries)}
@@ -23,7 +25,6 @@ defmodule Sobelow.Engine do
   end
 
   defp analyze(request, kind, path) do
-    Sobelow.Snapshot.start(request)
     program = Program.prepare(request, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
@@ -64,13 +65,38 @@ defmodule Sobelow.Engine do
           |> Map.merge(Map.delete(context, :functions))
           |> Map.put(:templates, &Scan.templates/1)
 
-        Enum.flat_map(context.functions, fn {definition, lexical} ->
-          function(definition, Map.put(meta, :lexical, lexical), root, checks)
+        Enum.map(context.functions, fn {definition, lexical} ->
+          definition
+          |> function(Map.put(meta, :lexical, lexical), root, checks)
+          |> bundle()
         end)
       end)
     end)
-    |> List.flatten()
+    |> Enum.flat_map(fn groups -> Enum.flat_map(groups, &unbundle/1) end)
   end
+
+  # Sending a message between BEAM processes copies each occurrence of an
+  # AST. Share the function source once across all results of a definition.
+  defp bundle([%{fun_source: source}, _ | _] = results) when not is_nil(source) do
+    rows =
+      Enum.map(results, fn
+        %{fun_source: ^source} = row -> %{row | fun_source: :shared_definition}
+        row -> row
+      end)
+
+    {source, rows}
+  end
+
+  defp bundle(results), do: results
+
+  defp unbundle({source, rows}) do
+    Enum.map(rows, fn
+      %{fun_source: :shared_definition} = row -> %{row | fun_source: source}
+      row -> row
+    end)
+  end
+
+  defp unbundle(results), do: results
 
   defp function(definition, meta, root, checks) do
     {fun, skips} =
