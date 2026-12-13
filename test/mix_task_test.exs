@@ -7,7 +7,9 @@ defmodule SobelowTest.MixTaskTest do
   default without global state.
   """
 
-  use ExUnit.Case, async: false
+  # The legacy parser publishes settings such as :strict to the application
+  # environment. Restore them even when an assertion or a CLI action fails.
+  use Sobelow.ScanCase, async: false
 
   import ExUnit.CaptureIO
 
