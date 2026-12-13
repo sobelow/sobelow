@@ -258,4 +258,51 @@ defmodule Sobelow.BaselineTest do
     assert b.baseline.unexamined == [script.semantic_id]
     assert b.baseline.stale == []
   end
+
+  test "an unchanged sink with new request evidence must be reviewed again", %{
+    root: root,
+    source: source,
+    review_file: file
+  } do
+    File.write!(source, """
+    defmodule Store do
+      def load(path), do: File.read(path)
+    end
+    """)
+
+    controller = Path.join(root, "lib/controller.ex")
+
+    source_text = """
+    defmodule PageController do
+      use AppWeb, :controller
+      def show(_conn, p), do: Store.load("fixed")
+    end
+    """
+
+    opts = [root: root, baseline: @name, as_of: ~D[2030-01-01], exit: :high]
+    File.write!(controller, source_text)
+    {:ok, a} = Sobelow.scan(root: root)
+    assert [%{confidence: :low, semantic_id: id}] = a.findings
+    {:ok, json} = Baseline.export(a, @review)
+    File.write!(file, json)
+
+    changed = String.replace(source_text, ~s("fixed"), "p")
+    File.write!(controller, changed)
+    {:ok, b} = Sobelow.scan(opts)
+    assert [%{confidence: :high, evidence: :request_path, semantic_id: ^id}] = b.findings
+    assert b.exit_status == 1
+    assert b.baseline.changed == [id]
+
+    {:ok, json} = Baseline.export(b, @review)
+    File.write!(file, json)
+    File.write!(controller, "\n\n" <> changed)
+    {:ok, moved} = Sobelow.scan(opts)
+    assert moved.baseline.matched == [id]
+    assert moved.findings == []
+
+    File.write!(controller, String.replace(changed, "show", "preview"))
+    {:ok, renamed} = Sobelow.scan(opts)
+    assert renamed.baseline.changed == [id]
+    assert renamed.exit_status == 1
+  end
 end
