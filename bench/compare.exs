@@ -33,6 +33,7 @@ defmodule Sobelow.Benchmark.Compare do
 
     report = %{
       version: 1,
+      options: Map.new(Keyword.drop(opts, [:reference, :candidate, :out])),
       reference: if(opts[:reference], do: "external", else: "branch-legacy"),
       reference_sha256: sha(reference),
       candidate_sha256: sha(candidate),
@@ -58,24 +59,51 @@ defmodule Sobelow.Benchmark.Compare do
     old = if opts[:reference], do: args, else: ["--engine", "legacy" | args]
     new = ["--engine", "next" | args]
 
-    with {:ok, a} <- reports(reference, old, :reference),
-         {:ok, b} <- reports(candidate, new, :candidate),
-         {:ok, v2, exit_code} <- capture(candidate, new, :candidate, "json-v2") do
-      diff = Difference.compare(a, b, root)
-      consistent = exit_code == b.exits.json and v2["policy"]["displayed"] == diff.candidate.count
+    # Finish the candidate even if the frozen engine fails before emitting
+    # a report. Never interpret a missing report as zero findings.
+    a = reports(reference, old, :reference)
+    b = reports(candidate, new, :candidate)
+    structured = capture(candidate, new, :candidate, "json-v2")
+    summary = Map.put(summary(structured), :root, Path.relative_to_cwd(root))
 
-      Map.merge(diff, %{
-        root: Path.relative_to_cwd(root),
-        status: if(consistent, do: v2["status"], else: "inconsistent"),
-        diagnostics: Enum.frequencies_by(v2["diagnostics"], & &1["status"]),
-        coverage: v2["coverage"],
-        suppressed: Enum.frequencies_by(v2["suppressed"], & &1["reason"]),
-        evidence: Enum.frequencies_by(v2["findings"], & &1["evidence"]["basis"])
-      })
-    else
-      {:error, detail} ->
-        %{root: Path.relative_to_cwd(root), status: "unavailable", error: detail}
+    case {a, b, structured} do
+      {{:ok, before}, {:ok, current}, {:ok, v2, code}} ->
+        diff = Difference.compare(before, current, root)
+        status = if consistent?(current, v2, code), do: v2["status"], else: "inconsistent"
+        Map.merge(diff, Map.put(summary, :status, status))
+
+      _ ->
+        errors = for {:error, detail} <- [a, b, structured], do: detail
+        Map.merge(summary, %{status: "unavailable", errors: errors})
     end
+  end
+
+  defp summary({:error, _}), do: %{}
+
+  defp summary({:ok, v2, _}) do
+    %{
+      candidate_status: v2["status"],
+      policy: v2["policy"],
+      diagnostics: Enum.frequencies_by(v2["diagnostics"], & &1["status"]),
+      coverage: v2["coverage"],
+      suppressed: Enum.frequencies_by(v2["suppressed"], & &1["reason"]),
+      evidence: Enum.frequencies_by(v2["findings"], & &1["evidence"]["basis"])
+    }
+  end
+
+  defp consistent?(current, v2, code) do
+    [run] = current.sarif["runs"]
+    expected = Enum.frequencies_by(v2["findings"], &{&1["rule_id"], &1["fingerprints"]["phash2"]})
+
+    actual =
+      Enum.frequencies_by(
+        run["results"],
+        &{&1["ruleId"], &1["partialFingerprints"]["primaryLocationLineHash"]}
+      )
+
+    code == current.exits.json and code == current.exits.sarif and
+      code == v2["policy"]["exit_status"] and expected == actual and
+      v2["policy"]["displayed"] == current.json["total_findings"]
   end
 
   defp reports(executable, args, name) do
@@ -88,11 +116,24 @@ defmodule Sobelow.Benchmark.Compare do
   defp capture(executable, args, name, format) do
     {output, code} = System.cmd(executable, args ++ ["--format", format])
 
-    case Jason.decode(output) do
-      {:ok, data} when is_map(data) and code in [0, 1, 2] -> {:ok, data, code}
+    with true <- code in [0, 1, 2],
+         {:ok, data} <- Jason.decode(output),
+         true <- valid?(format, data) do
+      {:ok, data, code}
+    else
       _ -> {:error, %{engine: name, format: format, exit_status: code}}
     end
   end
+
+  defp valid?("json", %{"findings" => rows, "total_findings" => n}),
+    do: is_map(rows) and is_integer(n)
+
+  defp valid?("sarif", %{"runs" => [%{"results" => rows}]}), do: is_list(rows)
+
+  defp valid?("json-v2", %{"schema_version" => 2, "policy" => policy, "findings" => rows}),
+    do: is_map(policy) and is_list(rows)
+
+  defp valid?(_, _), do: false
 end
 
 System.halt(Sobelow.Benchmark.Compare.run(System.argv()))
