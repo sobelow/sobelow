@@ -6,6 +6,43 @@ with [the extension and quality comparison](EVOLUTION.md). Run
 branch history. It uses the same labeled input on three revisions and
 compares the work required to register a check that reports a trace.
 
+## Replay public source layouts
+
+From a trusted Sobelow checkout with Git, Python 3.9 or newer and Elixir
+1.20, run the following commands. The first replay downloads pinned Git
+objects. The second uses that cache without network access.
+
+```sh
+mix deps.get
+cache=$(mktemp -d)
+python3 bench/corpus.py --cache "$cache"
+python3 bench/corpus.py --cache "$cache" --offline
+```
+
+The [manifest](corpus.lock) records repository, commit, subdirectory,
+group and expected counts of inputs, definition sites and templates.
+Use `--group initial` or `--group holdout` to replay a subset. The
+holdout group first ran after the protocol and map fixes. All 17 are
+regression cases now. Keep future evaluation projects separate.
+
+The runner reads regular blobs under `lib` and `web` ending in `.ex`,
+`.html.eex` or `.html.heex`. It reads `mix.exs` only for metadata.
+It never checks out or runs a target or installs its dependencies. In a
+disposable scanner build it replaces the selectable checks with a single
+[input probe](layout_probe.ex). The [driver](corpus.exs) verifies that
+inventory, enables Mix task sources and starts each project in a fresh VM.
+The TSV columns give project, revision, input count, definition sites
+and templates. Templates count toward inputs. Definitions count `def`
+and `defp` nodes including multiple clauses and protocol declarations.
+
+The replay fails on a count or location mismatch against a separate
+syntax walk, a missing or extra probe observation, changed probe inputs,
+changed historical hashes, different JSON rows, incomplete analysis,
+or different fresh and reused reports. It exercises real source shapes
+and dispatch. It gives no estimate of vulnerability prevalence, detection
+accuracy or production scan speed. Use the labeled fixtures below for
+rule behavior.
+
 ## Compare the engines
 
 Start with a trusted checkout of this branch. Use the same immutable project
@@ -20,7 +57,7 @@ MIX_ENV=prod mix escript.build
 MIX_ENV=test mix run --no-start bench/compare.exs test/fixtures/apps/*
 ```
 
-This compares the branch's default engine with `next`. Shared fixes affect
+This selects the branch's `legacy` and `next` engines explicitly. Shared fixes affect
 both. To measure changes relative to the original, build the exact base in
 a separate directory. Retain the comparison JSON with the executable hashes.
 

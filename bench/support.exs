@@ -190,7 +190,16 @@ defmodule Sobelow.Benchmark do
     ExUnit.CaptureIO.capture_io(:stderr, fn ->
       output =
         ExUnit.CaptureIO.capture_io(fn ->
-          Mix.Tasks.Sobelow.run(["--private", "--root", root, "--no-router", "--format", format])
+          # The frozen checkout predates --engine. The branch default may
+          # change, so always select the named reference when available.
+          engine =
+            if Code.ensure_loaded?(Sobelow) and function_exported?(Sobelow, :scan, 1),
+              do: ["--engine", "legacy"],
+              else: []
+
+          Mix.Tasks.Sobelow.run(
+            engine ++ ["--private", "--root", root, "--no-router", "--format", format]
+          )
         end)
 
       send(self(), {:benchmark_output, output})

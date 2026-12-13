@@ -1,0 +1,127 @@
+"""Replay pinned source trees as data. Requires Git, Python 3.9+ and Sobelow deps."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+BENCH = Path(__file__).resolve().parent
+CHECKOUT = BENCH.parent
+
+
+def build(scanner):
+    scanner.mkdir()
+    for name in ("mix.lock", "mix.exs"):
+        shutil.copyfile(CHECKOUT / name, scanner / name)
+    shutil.copytree(CHECKOUT / "lib", scanner / "lib")
+    shutil.copyfile(BENCH / "layout_probe.ex", scanner / "lib/layout_probe.ex")
+
+    # Replace the whole inventory in a private copy. Both engines must dispatch
+    # only the inert probe. The driver also verifies this before opening inputs.
+    registry = scanner / "lib/sobelow/registry.ex"
+    source = registry.read_text()
+    index = source.index("  @categories ")
+    probe = """
+  @groups Enum.map(@groups, fn
+    {Sobelow.XSS, _} -> {Sobelow.XSS, [{Sobelow.XSS.LayoutProbe, :render}]}
+    {category, _} -> {category, []}
+  end)
+"""
+    # Preserve input metadata for compiled modules, including helpers which
+    # inspect their own kind at compile time. Only the probe is selectable.
+    inputs = "  @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))"
+    source = source.replace(inputs, "  @inputs Map.put(@inputs, Sobelow.XSS.LayoutProbe, :render)")
+    registry.write_text(source[:index] + inputs + "\n" + probe + source[index:])
+    env = dict(os.environ, MIX_ENV="prod", MIX_DEPS_PATH=str(CHECKOUT / "deps"),
+               MIX_BUILD_PATH=str(scanner / "_build/prod"))
+    subprocess.run(["mix", "compile"], env=env, cwd=scanner, check=True,
+                   stdout=subprocess.DEVNULL)
+
+
+def sources(cache, root, repo, revision, subdir, offline):
+    if not (re.fullmatch(r"[\w-]+/[\w-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", revision)
+            and (subdir == "." or re.fullmatch(r"\w+", subdir))):
+        raise ValueError("invalid pin")
+    store = cache / repo.split("/")[1]
+
+    def git(*args, **kwargs):
+        return subprocess.check_output(["git", "-C", store, *args], **kwargs)
+
+    if not store.exists() and not offline:
+        subprocess.run(["git", "init", "-q", "--bare", store], check=True)
+    if subprocess.call(["git", "-C", store, "cat-file", "-e", revision + "^{commit}"],
+                       stderr=subprocess.DEVNULL):
+        if offline:
+            raise ValueError(f"{repo} missing from offline cache")
+        git("fetch", "--quiet", "--no-tags", "--depth=1", f"https://github.com/{repo}.git", revision)
+    tree = revision if subdir == "." else revision + ":" + subdir
+    blobs = []
+    entries = git("ls-tree", "-rz", tree, "--", "lib", "web", "mix.exs")
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        header, name = entry.decode().split("\t", 1)
+        mode, kind, oid = header.split()
+        if mode not in ("100644", "100755") or kind != "blob":
+            continue
+        if name != "mix.exs" and not name.endswith((".ex", ".html.heex", ".html.eex")):
+            continue
+        if "\\" in name or any(not s or s.startswith(".") for s in name.split("/")):
+            raise ValueError("unexpected source path")
+        blobs.append((root / name, oid))
+
+    # Read raw blobs. No checkout, submodules, symlinks, filters or project Mix tasks.
+    data = git("cat-file", "--batch", input="".join(oid + "\n" for _, oid in blobs).encode())
+    offset = 0
+    for path, oid in blobs:
+        line = data.index(b"\n", offset)
+        actual, kind, size = data[offset:line].decode().split()
+        if (actual, kind) != (oid, "blob"):
+            raise ValueError("unexpected blob")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as out:
+            out.write(data[line + 1:line + 1 + int(size)])
+        offset = line + 2 + int(size)
+    if offset != len(data) or not (root / "mix.exs").is_file():
+        raise ValueError("incomplete source tree")
+    return len(blobs)
+
+
+def main(work):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, default=work / "objects")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--group", choices=("initial", "holdout", "all"), default="all")
+    args = parser.parse_args()
+    scanner = work / "scanner"
+    build(scanner)
+    command = ["elixir"]
+    for path in sorted((scanner / "_build/prod/lib").glob("*/ebin")):
+        command.extend(["-pa", str(path)])
+    command.append(str(BENCH / "corpus.exs"))
+    failures = []
+    for pin in (BENCH / "corpus.lock").read_text().splitlines():
+        repo, revision, subdir, group, files, definitions, templates = pin.split()
+        if args.group not in (group, "all"):
+            continue
+        root = work / "inputs" / repo
+        count = sources(args.cache, root, repo, revision, subdir, args.offline)
+        if count != int(files) + 1:  # mix.exs supplies project metadata
+            raise ValueError(f"input count changed for {repo}")
+        print(f"Comparing {repo} at {revision}", file=os.sys.stderr, flush=True)
+        run = subprocess.run(
+            [*command, root, files, revision, definitions, templates], cwd=scanner
+        )
+        if run.returncode:
+            failures.append(repo)
+    if failures:
+        raise SystemExit("Failed comparison: " + ", ".join(failures))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="sobelow-source-") as directory:
+        main(Path(directory))
