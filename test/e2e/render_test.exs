@@ -37,7 +37,7 @@ defmodule Sobelow.RenderTest do
 
   defp sorted(text), do: text |> String.split("\n", trim: true) |> Enum.sort()
 
-  test "the CLI opt-in preserves application state and writes only on explicit request", %{
+  test "the isolated CLI preserves application state and writes only on explicit request", %{
     test: name
   } do
     before = Application.get_all_env(:sobelow) |> Map.new()

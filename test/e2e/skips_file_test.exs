@@ -64,8 +64,8 @@ defmodule Sobelow.SkipsFileTest do
   # renumbers findings would reshuffle the file rather than just update it.
   test "entries in one file are ordered by line number numerically" do
     contents =
-      Enum.map_join(2..12, "\n", fn _ ->
-        ~s|  def a#{System.unique_integer([:positive])}(conn, %{"p" => p}), do: send_file(conn, 200, p)|
+      Enum.map_join(2..12, "\n", fn line ->
+        ~s|  def action_#{line}(conn, %{"p" => p}), do: send_file(conn, 200, p)|
       end)
 
     temp_fixture_file(
