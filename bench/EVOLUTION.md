@@ -17,11 +17,13 @@ bash bench/evolution.sh
 ```
 
 [The script](evolution.sh) builds the frozen scanner at `e1b5b89`, the
-initial draft at `65303a5` and the current checkout. It captures the
-unmodified results before patching the temporary base. It checks the
-historical extension, both engines in the current build, and the labeled
-results. [Recorded scores](results/evolution-elixir-1.20.5-otp-29.json)
-use `55f9cfa` with Elixir 1.20.5 and OTP 29. Timing is a
+rebased draft at `72dc5d1` and the current checkout. It pins the draft by
+its Git tree so a rebase merge that preserves its contents can replay it.
+The original draft `65303a5` supplied the historical IDs and reviews below.
+The rebased draft reproduces those IDs and the same labeled results.
+The script captures the unmodified results before patching the temporary
+base. Both engines at `562e671` reproduced the [recorded scores](results/evolution-elixir-1.20.5-otp-29.json)
+on Elixir 1.20.5 and OTP 29. Timing is a
 [separate comparison](COMPARISON.md).
 
 ## Add a check

@@ -1,9 +1,9 @@
 # Comparing the two engines
 
-The default engine was faster than the frozen build in 35 of 42 generated
+The default engine was faster than merged `main` in 41 of 42 generated
 workload runs across two passes. The fallback was faster than the default
-in 34 of those runs. Starting a separate process for a small project gives
-a different picture. The default took 10 to 34 ms longer than the frozen
+in 26 of those runs. Starting a separate process for a small project gives
+a different picture. The default took 3 to 22 ms longer than the merged
 escript in the four small examples below. Both branch paths include
 substantial changes to parsing and discovery.
 
@@ -11,9 +11,12 @@ substantial changes to parsing and discovery.
 
 ## What was compared
 
-- **Base** is an independent build of `e1b5b89aeec1450c29b5530e3cbe9938dec4d395`.
+- **Base** in the timing tables is an independent build of merged `main`
+  at `a83fb57cc61427adb2fd904e8a0f445c248d5e53`.
+- **Original** is the historical scanner at
+  `e1b5b89aeec1450c29b5530e3cbe9938dec4d395`, before #86, #85 and #90.
 - **Legacy** and **Next** use the scanner logic at
-  `a7014c66d4d6faa6494ea31894c76e46cff09273`. They share the registry,
+  `562e671a2d07491c6262904d5edda26015bd3c83`. They share the registry,
   rules, parser fixes and rendering code.
 - **Reuse** is the same library call as Next, seeded with an unchanged
   caller-owned snapshot. Every call rediscovers inputs, checks bytes and
@@ -22,6 +25,28 @@ substantial changes to parsing and discovery.
 All inputs were repository fixtures or generated examples. No application
 dependencies from those inputs were installed. No external project or
 production input was part of this comparison.
+
+## Merged main
+
+Run `python3 bench/historical.py --main` for the [independent comparison](historical.py)
+against `a83fb57`. Both builds passed the 363 end-to-end tests from that
+commit. The replay uses the two harness adaptations described below. Calls
+include repeated scans of a fixture with different output or policy options.
+
+| Comparison | Result |
+| --- | --- |
+| Coverage | 564 paired calls. Next returned 542 complete, 20 partial and two empty reports. No analysis exceptions. |
+| Occurrences | 3,623 on each side including duplicates. Every location, variable, source expression and pair of historical skip hashes agreed. |
+| Evidence | Next retained all 116 original traces. On the [paired trace fixture](../test/e2e/trace_corpus_test.exs), the URL paths preserved the existing low grade. An independent controller path raised the shared read to high. |
+| Confidence | 24 moved to high, three from high to medium and three from high to low. |
+| JSON | 377 of 378 stdout reports agreed in full. The one difference moved the controller input case from low to high. The replay derives that expected report from the frozen JSON and compares every field. |
+| Fallback | The sorted occurrences, grades, traces and compared output digests all agreed with the independent merged build. The output comparison covers decoded JSON, sorted editor lines, GitHub annotations and quiet output. |
+
+The [project check tests](../test/e2e/project_check_test.exs) also change
+the caller of an unchanged decoder. They cover added and skipped callers,
+snapshot reuse, a strict partial report and review invalidation. The
+[packaged CLI tests](../test/escript_smoke.sh) check the default and
+fallback JSON independently of the library.
 
 ## Historical fixtures
 
@@ -62,12 +87,12 @@ missing-key exception. That case was outside the 304 historical tests.
 
 ## Executable results
 
-The escript driver compared the base and Next at identical absolute roots.
+The escript driver compared Original and Next at identical absolute roots.
 It checked JSON occurrences with confidence, SARIF results with locations,
 primary fingerprints and traces, plus exit codes. It checked Next against
 the visible v2 results separately.
 
-| Input | Base | Next | Observed difference |
+| Input | Original | Next | Observed difference |
 | --- | ---: | ---: | --- |
 | `basic` | 10 | 10 | None |
 | `malformed` (checked-in fixture) | 3 | 3 | None |
@@ -98,7 +123,7 @@ both historical hashes and select each rule independently.
 A separate copy of `basic` had one extra syntactically broken file. In
 non-strict mode both engines returned 10 findings and exited 0, and the
 comparison returned 2 for partial coverage. With `--strict`, both commands
-exited 2. The base emitted no JSON. Next still returned 10 findings and a
+exited 2. The original scanner emitted no JSON. Next still returned 10 findings and a
 parse diagnostic. The comparison marked the reference unavailable.
 
 ### Escript startup and scanning
@@ -114,10 +139,10 @@ any one cost.
 
 | Fixture | Base | Legacy | Next |
 | --- | ---: | ---: | ---: |
-| `basic` | 237.2 | 245.9 | 250.9 |
-| `quality` | 219.1 | 223.2 | 253.2 |
-| `all_rules` | 240.7 | 236.1 | 250.4 |
-| `clean_controls` | 228.0 | 233.7 | 238.0 |
+| `basic` | 210.7 | 212.2 | 224.2 |
+| `quality` | 191.5 | 193.5 | 213.1 |
+| `all_rules` | 204.4 | 202.9 | 218.3 |
+| `clean_controls` | 203.2 | 205.8 | 206.2 |
 
 [Raw times](results/escript-comparison.csv) use `--no-config --private
 --strict --no-router --format json --root test/fixtures/apps/NAME`.
@@ -126,7 +151,7 @@ Use the [frozen build instructions](README.md#compare-the-engines) for Base.
 
 ## Generated workloads
 
-The [harness](support.exs) at `a7014c6` ran in both checkouts on Apple Silicon with
+The [harness](support.exs) at `562e671` ran in both checkouts on Apple Silicon with
 Elixir 1.20.5, OTP 29 and 14 schedulers. The first pass ran Base, Legacy,
 Next and Reuse sequentially. A second pass reversed this order. Each
 combination had one warm-up, five timed iterations and a separate memory
@@ -156,44 +181,45 @@ weight. The observations are descriptive and small differences can be noise.
 
 | Comparison | Faster cases, first pass | Time change | Faster cases, reverse pass | Time change |
 | --- | ---: | ---: | ---: | ---: |
-| Legacy vs Base | 21/21 | -19.3% | 20/21 | -18.6% |
-| Next vs Base | 18/21 | -16.1% | 17/21 | -7.4% |
-| Next vs Legacy | 4/21 | +9.4% | 4/21 | +15.0% |
-| Reuse vs Next | 17/21 | -16.4% | 15/21 | -14.4% |
+| Legacy vs Base | 21/21 | -23.8% | 17/21 | -21.4% |
+| Next vs Base | 21/21 | -16.1% | 20/21 | -17.5% |
+| Next vs Legacy | 7/21 | +8.3% | 9/21 | +4.4% |
+| Reuse vs Next | 17/21 | -16.6% | 15/21 | -16.9% |
 
-The first quiet pipeline scan took 538 ms on Base, 30 ms on Legacy and
-38 ms on Next. Both branch engines index pipe targets and share source
-preparation. Next also computes evidence and policy for every format.
-In both passes Next was faster than Legacy on the three HEEx workloads.
-Next was slower than Base on quiet and JSON Phoenix output and on config
-SARIF. Reuse skipped parsing but took longer than Next on mixed and
+In the first pass, the median quiet pipeline scan took 477 ms on Base,
+25 ms on Legacy and 32 ms on Next. Both branch engines index pipe targets
+and share source preparation. Next also computes evidence and policy for
+every format. The only case slower on Next than Base was quiet output for
+many small files in the reverse pass. Legacy was faster than Next on all
+three Phoenix workloads in both passes. Next was faster on all three HEEx
+workloads. Reuse skipped parsing but took longer than Next on mixed and
 Phoenix SARIF and on the small-file JSON and SARIF cases in both passes.
 
 Each cell below shows the first and reverse pass medians in milliseconds.
 
 | Workload | Findings | Base | Legacy | Next | Reuse |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| mixed/quiet | 2000 | 84.1 / 82.6 | 60.2 / 45.0 | 80.2 / 71.5 | 63.9 / 61.6 |
-| mixed/json | 2000 | 103.6 / 99.2 | 85.1 / 66.5 | 96.0 / 85.5 | 90.0 / 75.3 |
-| mixed/sarif | 2000 | 158.0 / 147.5 | 140.6 / 120.0 | 146.9 / 136.9 | 178.2 / 174.5 |
-| config/quiet | 200 | 86.9 / 83.1 | 84.2 / 80.3 | 84.3 / 81.1 | 63.0 / 62.9 |
-| config/json | 200 | 90.6 / 86.1 | 85.1 / 79.4 | 88.7 / 82.2 | 65.6 / 66.5 |
-| config/sarif | 200 | 95.2 / 91.1 | 94.0 / 92.6 | 96.0 / 91.7 | 80.2 / 70.0 |
-| phoenix/quiet | 1296 | 32.9 / 30.6 | 20.9 / 20.8 | 34.6 / 31.0 | 24.8 / 24.4 |
-| phoenix/json | 1296 | 48.6 / 45.4 | 38.4 / 36.7 | 48.8 / 45.7 | 47.6 / 47.1 |
-| phoenix/sarif | 1296 | 97.8 / 92.9 | 88.3 / 85.8 | 94.9 / 91.1 | 112.3 / 124.3 |
-| pipelines/quiet | 400 | 538.1 / 492.3 | 30.2 / 28.9 | 37.5 / 38.7 | 16.4 / 24.2 |
-| pipelines/json | 400 | 538.0 / 501.3 | 33.0 / 32.8 | 44.2 / 43.9 | 17.3 / 20.3 |
-| pipelines/sarif | 400 | 527.2 / 500.6 | 48.8 / 45.7 | 55.5 / 54.0 | 30.2 / 38.9 |
-| large-functions/quiet | 4000 | 185.2 / 168.1 | 20.4 / 19.6 | 53.0 / 52.9 | 41.2 / 43.3 |
-| large-functions/json | 4000 | 223.0 / 208.0 | 70.0 / 66.3 | 90.3 / 89.7 | 78.5 / 80.8 |
-| large-functions/sarif | 4000 | 329.2 / 305.9 | 171.9 / 157.9 | 188.0 / 188.8 | 180.6 / 176.1 |
-| small-files/quiet | 2000 | 181.0 / 138.8 | 127.5 / 117.1 | 146.3 / 128.6 | 141.1 / 190.9 |
-| small-files/json | 2000 | 194.0 / 155.0 | 169.7 / 134.9 | 155.3 / 155.1 | 209.1 / 216.8 |
-| small-files/sarif | 2000 | 252.9 / 211.0 | 204.2 / 183.3 | 212.3 / 200.9 | 322.0 / 289.2 |
-| heex/quiet | 4006 | 106.5 / 89.9 | 95.1 / 82.9 | 81.1 / 82.1 | 59.0 / 56.7 |
-| heex/json | 4006 | 156.4 / 131.4 | 145.5 / 129.2 | 118.8 / 117.9 | 103.0 / 99.4 |
-| heex/sarif | 4006 | 268.0 / 226.4 | 247.6 / 219.9 | 227.3 / 219.3 | 188.5 / 187.7 |
+| mixed/quiet | 2000 | 82.6 / 88.9 | 40.9 / 41.4 | 55.9 / 64.5 | 51.0 / 54.3 |
+| mixed/json | 2000 | 96.9 / 324.9 | 59.7 / 62.2 | 75.5 / 81.1 | 66.9 / 67.4 |
+| mixed/sarif | 2000 | 144.3 / 174.2 | 110.0 / 127.5 | 122.7 / 143.7 | 155.3 / 148.5 |
+| config/quiet | 200 | 83.6 / 89.5 | 70.5 / 75.5 | 76.2 / 79.6 | 55.6 / 55.6 |
+| config/json | 200 | 83.8 / 90.2 | 73.7 / 81.1 | 76.9 / 79.4 | 57.2 / 57.7 |
+| config/sarif | 200 | 89.3 / 100.1 | 84.7 / 88.5 | 84.2 / 86.0 | 63.6 / 63.6 |
+| phoenix/quiet | 1296 | 30.6 / 32.1 | 17.6 / 19.4 | 25.1 / 26.5 | 21.2 / 21.8 |
+| phoenix/json | 1296 | 45.0 / 47.8 | 34.0 / 37.6 | 38.8 / 43.3 | 33.5 / 41.1 |
+| phoenix/sarif | 1296 | 92.3 / 101.7 | 81.9 / 86.4 | 84.5 / 87.5 | 103.2 / 99.2 |
+| pipelines/quiet | 400 | 477.2 / 500.0 | 25.3 / 33.4 | 32.4 / 32.8 | 15.9 / 16.0 |
+| pipelines/json | 400 | 485.5 / 497.1 | 31.3 / 39.0 | 36.5 / 38.7 | 29.2 / 26.4 |
+| pipelines/sarif | 400 | 483.7 / 526.6 | 46.2 / 51.3 | 44.7 / 47.6 | 29.9 / 29.7 |
+| large-functions/quiet | 4000 | 154.8 / 179.1 | 18.9 / 20.9 | 46.0 / 53.0 | 37.7 / 37.3 |
+| large-functions/json | 4000 | 197.4 / 213.8 | 63.9 / 68.7 | 84.8 / 94.7 | 70.8 / 71.1 |
+| large-functions/sarif | 4000 | 326.1 / 304.4 | 155.8 / 170.4 | 168.8 / 213.6 | 166.8 / 163.1 |
+| small-files/quiet | 2000 | 132.4 / 138.8 | 104.7 / 134.2 | 120.2 / 147.0 | 109.2 / 163.5 |
+| small-files/json | 2000 | 152.0 / 156.3 | 138.9 / 140.9 | 136.9 / 147.2 | 183.4 / 204.8 |
+| small-files/sarif | 2000 | 197.8 / 204.2 | 182.8 / 229.2 | 182.3 / 184.7 | 241.5 / 238.4 |
+| heex/quiet | 4006 | 84.8 / 89.4 | 81.1 / 96.4 | 71.2 / 71.5 | 46.5 / 82.5 |
+| heex/json | 4006 | 130.0 / 134.2 | 124.1 / 141.9 | 108.3 / 106.6 | 87.5 / 96.1 |
+| heex/sarif | 4006 | 227.9 / 236.6 | 218.0 / 243.2 | 208.9 / 227.3 | 167.5 / 189.4 |
 
 [Measurements in CSV](results/engine-comparison.csv) include time ranges,
 median reductions and sampled memory for each pass. VM memory was sampled
@@ -202,18 +228,24 @@ The baseline includes any existing snapshot. A smaller increase does not
 imply a smaller total footprint. These numbers measure BEAM memory and
 exclude the much larger temporary allocations used to hash complete
 finding contracts afterwards. Across both passes, median sampled peaks
-were 101.3 MiB on Base, 99.1 MiB on Legacy, 96.3 MiB on Next and 124.8 MiB
+were 100.4 MiB on Base, 100.7 MiB on Legacy, 99.4 MiB on Next and 120.9 MiB
 on Reuse. The snapshot is held in memory during the reuse measurements.
 
 ### Replay the saved contracts
 
 On the same Elixir version and OTP major, the
-[base reference](results/base-elixir-1.20.5-otp-29.json) checks both
+[merged base reference](results/base-elixir-1.20.5-otp-29.json) checks both
 historical hashes, normalized findings and rendered output. The
 [Next reference](results/next-elixir-1.20.5-otp-29.json) also checks
 versioned evidence. The fixture paths and original AST nodes are covered
 by the tests. See [the reproduction guide](README.md) to collect new
 references for another runtime.
+
+PR #85 changed the help text for `SBLW014`. The full SARIF rule inventory
+contains that help in all seven workloads. In a temporary replay, restoring
+only that rule's original help reproduced all 14 prior output digests across
+Base and Next. Only those SARIF digests changed in the saved references.
+The finding and v2 evidence digests stayed unchanged.
 
 ```sh
 export MIX_ENV=test

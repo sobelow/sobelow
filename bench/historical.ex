@@ -25,32 +25,74 @@ defmodule Historical do
         ]
 
         rendered = apply(Sobelow.Report, :render, [report, settings.format, options])
+
+        if Enum.any?(report.diagnostics, &(&1.status == :analysis_error)),
+          do: raise("unexpected analysis failure in #{inspect(test)}")
+
         {report.status, results, rendered || ""}
       end
 
-    {[inspect(module), test, index, fixture, settings.format], settings.out, observation}
+    {[inspect(module), to_string(test), index, fixture, settings.format], settings.out,
+     observation}
   end
 
   # An expected write error never reaches this hook in either build.
   def record({key, out, observation}, stdout) do
-    {status, results, rendered} = observation || {:original, original(), stdout}
+    legacy = original()
+    {status, results, rendered} = observation || {:original, legacy, stdout}
     format = List.last(key)
     output = if out in [nil, ""], do: output(format, rendered)
+    fallback = if out in [nil, ""], do: output(format, stdout)
 
-    rows =
-      for f <- results do
-        id =
-          digest(
-            {f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.vuln_source,
-             f.fingerprint, f.legacy_fingerprint}
-          )
+    data =
+      Jason.encode!(%{
+        key: key,
+        status: status,
+        rows: rows(results),
+        output: output,
+        legacy: digest({Enum.sort(rows(legacy)), fallback}),
+        promoted: if(is_nil(observation), do: promoted(key, stdout))
+      })
 
-        trace = if f.code_flows != [], do: digest(f.code_flows)
-        [id, f.confidence, trace]
-      end
-
-    data = Jason.encode!(%{key: key, status: status, rows: rows, output: output})
     File.write!(System.fetch_env!("HISTORY_FILE"), data <> "\n", [:append])
+  end
+
+  # Derive the single permitted JSON change from the frozen report, never
+  # from the candidate. Preserve every field except the confidence group.
+  defp promoted(
+         ["Sobelow.TraceCorpusTest", "test controller_input " <> _, 0, "trace_corpus", "json"],
+         stdout
+       ) do
+    original = Jason.decode!(stdout)
+
+    %{
+      "total_findings" => 1,
+      "findings" => %{
+        "low_confidence" => [row],
+        "high_confidence" => [],
+        "medium_confidence" => []
+      }
+    } = original
+
+    original
+    |> put_in(["findings", "low_confidence"], [])
+    |> put_in(["findings", "high_confidence"], [row])
+    |> digest()
+  end
+
+  defp promoted(_, _), do: nil
+
+  defp rows(results) do
+    for f <- results do
+      id =
+        digest(
+          {f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.vuln_source,
+           f.fingerprint, f.legacy_fingerprint}
+        )
+
+      trace = if f.code_flows != [], do: digest(f.code_flows)
+      [id, f.confidence, trace]
+    end
   end
 
   defp original do

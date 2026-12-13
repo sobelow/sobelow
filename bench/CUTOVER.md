@@ -4,7 +4,8 @@ The Mix task and escript use `next` when no engine is specified. The
 library entry point is `Sobelow.scan/1`. The old `Sobelow.run/0` and
 `run/N` check callbacks remain available. The fallback shares fixes to
 discovery, parsing and rules, so the comparison also builds the original
-scanner at `e1b5b89`.
+scanner at `e1b5b89` and the updated `main` at `a83fb57`. The latter includes
+the propagation, ETF handoff and LiveView URL changes from #86, #85 and #90.
 
 ## Upgrading a CI job
 
@@ -49,6 +50,8 @@ switching policy or rewriting skips while investigating a difference.
 
 | Check | Required result |
 | --- | --- |
+| [Merged main](COMPARISON.md#merged-main) | Across 564 completed scans, all 3,623 occurrences keep both skip hashes and all 116 existing traces survive. Of 378 JSON stdout reports, one changes. The controller path to the shared reader raises its confidence from low to high. The two URL paths keep their grades. |
+| [Project findings](../test/e2e/project_check_test.exs) | One finding per decoder, with unskipped callers retained. Moving a caller keeps a review. Adding a caller reopens it. A partial analysis preserves completed findings and exits 2 under `--strict`. |
 | [Historical fixtures](COMPARISON.md#historical-fixtures) | Across 483 completed fixture scans, all 3,495 occurrences retain their locations and both skip hashes. Confidence changed on 27. The current shared harness compares both branch engines on every fixture invocation. |
 | [Packaged commands](cutover.exs) | All 47 occurrences from the frozen all-rules fixture with literal dependency versions keep their SARIF results, including locations and fingerprints. Both branch engines report one additional `Config.Headers` at `lib/router.ex:4`. The default retains the five original traces and adds 13. |
 | Historical suppressions | The frozen skip file leaves only that new result. Both branch commands write the same file for all 48 occurrences across 47 rules. Each reads the other's skips, and all three read the old MD5 format. |
@@ -103,6 +106,7 @@ MIX_ENV=prod mix escript.build
 bash test/escript_smoke.sh
 MIX_ENV=dev mix docs --warnings-as-errors
 python3 bench/historical.py
+python3 bench/historical.py --main
 bash bench/evolution.sh
 cache=$(mktemp -d)
 python3 bench/corpus.py --cache "$cache" > "$cache/actual.tsv"

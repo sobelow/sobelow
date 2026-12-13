@@ -11,9 +11,16 @@ compares the work required to register a check that reports a trace.
 
 ## Replay the historical fixtures
 
-Use a trusted checkout with `e1b5b89` in its history. Run `mix deps.get`,
-then `python3 bench/historical.py` with Git, tar, Python 3.9 or newer
-and Elixir 1.20. The [driver](historical.py) stages the original tests
+Use a trusted checkout with both reference commits in its history, Git,
+tar, Python 3.9 or newer and Elixir 1.20.
+
+```sh
+mix deps.get
+python3 bench/historical.py         # Original scanner at e1b5b89
+python3 bench/historical.py --main  # Merged scanner at a83fb57
+```
+
+The [driver](historical.py) stages the original tests
 and each scanner in turn at the same temporary path. It removes the
 directory on exit. Test logs go to stderr. The JSON summary goes to stdout.
 
@@ -23,6 +30,10 @@ including duplicates, locations, variables, source expressions, both
 historical skip hashes and existing traces. The gate also checks the
 distribution of confidence changes, coverage counts, decoded JSON
 stdout, editor output lines, quiet output and GitHub annotations.
+The `--main` replay also compares the fallback's sorted rows, confidence,
+traces and captured output digests to that independent build. For the
+default engine, the recorder derives one expected confidence-group change
+from the merged controller fixture. Every other JSON field must agree.
 Text and SARIF can include new evidence and changed grades. See the
 [reviewed differences](COMPARISON.md#historical-fixtures) and packaged
 checks for those formats. The fixtures are synthetic. This command does
@@ -111,7 +122,9 @@ both. To measure changes relative to the original, build the exact base in
 a separate directory. Retain the comparison JSON with the executable hashes.
 
 ```sh
-base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395
+# Use the merged main for the current matrix. For the original packaged
+# comparison, set base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395 instead.
+base=a83fb57cc61427adb2fd904e8a0f445c248d5e53
 comparison_dir=$(mktemp -d)
 mkdir "$comparison_dir/base"
 git archive "$base" | tar -x -C "$comparison_dir/base"
@@ -201,7 +214,7 @@ candidate expected to change findings, collect a separate reference first
 and inspect each difference.
 
 ```sh
-# Continue in the same shell as the frozen build above.
+# Continue in the same shell as the a83fb57 build above.
 harness="$PWD/bench/scan.exs"
 run_matrix() {
   MIX_ENV=test mix run --no-start "$harness" --profile all --format all \
