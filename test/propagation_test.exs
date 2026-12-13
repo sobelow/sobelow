@@ -58,12 +58,12 @@ defmodule Sobelow.PropagationTest do
         source(
           ~S"""
           defmodule Outer do
-            def child(value), do: Inner.consume(value)
             defmodule Inner do
               def consume(value, marker \\ :public)
               def consume(value, :public), do: Consumer.use(value)
               def consume(value, _), do: :ok
             end
+            def child(value), do: Inner.consume(value)
           end
           """,
           "outer.ex"
@@ -249,7 +249,7 @@ defmodule Sobelow.PropagationTest do
     assert [{_, [{:tuple, [:first, ^source, :last]}], _}] =
              run(project, [:MixedDefaults], :pair, [source]).consumers
 
-    assert [{_, [{:tuple, [:first, :override, ^source]}], _}] =
+    assert [{_, [{:tuple, [:override, ^source, :last]}], _}] =
              run(project, [:MixedDefaults], :pair, [:override, source]).consumers
   end
 
@@ -437,5 +437,270 @@ defmodule Sobelow.PropagationTest do
     assert MapSet.member?(gate.truncated, :work_limit)
     assert [{:unknown, possibilities}] = gate.returns
     assert source in possibilities
+  end
+
+  test "omits defaults on the right and reports omitted dynamic defaults through callers" do
+    project =
+      project([
+        source(
+          ~S"""
+          defmodule Options do
+            def choose(first \\ external(), second \\ :two, last), do: {first, second, last}
+            def both(value), do: choose(value, :end)
+            def one(value), do: choose(value)
+          end
+          """,
+          "options.ex"
+        )
+      ])
+
+    value = {:source, :input}
+    two = run(project, [:Options], :both, [value])
+    assert two.returns == [{:tuple, [value, :two, :end]}]
+    assert two.truncated == MapSet.new()
+    one = run(project, [:Options], :one, [value])
+    assert one.returns == [{:unknown, [value]}]
+    assert :nonliteral_default in one.truncated
+
+    assert :arity_mismatch in Propagation.run(project, {[:Options], :choose, 2}, [value]).truncated
+  end
+
+  test "nested definitions respect lexical order, root qualification and later aliases" do
+    project =
+      project([
+        source(
+          """
+          defmodule Elixir.Root do
+            def deliver(value), do: value
+          end
+          defmodule Channel do
+            def before(value), do: Root.deliver(value)
+            defmodule Root do
+              def deliver(_), do: :nested
+            end
+            def after_alias(value), do: Root.deliver(value)
+            def explicit(value), do: Elixir.Root.deliver(value)
+            alias Elixir.Root, as: Root
+            def override_alias(value), do: Root.deliver(value)
+          end
+          """,
+          "channel.ex"
+        )
+      ])
+
+    value = {:source, :input}
+
+    for fun <- [:before, :explicit, :override_alias] do
+      assert run(project, [:Channel], fun, [value]).returns == [value]
+    end
+
+    assert run(project, [:Channel], :after_alias, [value]).returns == [:nested]
+  end
+
+  test "a literal receiver outside the project remains observable alongside an indexed choice" do
+    project =
+      project([
+        source(
+          """
+          defmodule Router do
+            def drop(_), do: :gone
+            def send_to(value, flag) do
+              receiver = if flag, do: Router, else: External
+              value |> receiver.drop()
+            end
+          end
+          """,
+          "router.ex"
+        )
+      ])
+
+    value = {:source, :input}
+    result = run(project, [:Router], :send_to, [value, nil])
+    assert [{node, [^value], _}] = result.consumers
+    assert Macro.to_string(node) == "receiver.drop()"
+    assert :gone in result.returns
+    assert {:unknown, [value]} in result.returns
+    assert :dynamic_receiver in result.truncated
+  end
+
+  test "extracts a guarded tuple through a pipe and handles with assignments and else bindings" do
+    project =
+      project([
+        source(
+          """
+          defmodule Packet do
+            def forward(input) do
+              with {:ok, item, _} when is_binary(item) <- input,
+                   fields = %{"chosen" => item} do
+                fields["chosen"] |> deliver()
+              else
+                {:error, reason, _} -> Other.failed([reason])
+              end
+            end
+            defp deliver(item), do: Other.accept(item)
+          end
+          """,
+          "packet.ex"
+        )
+      ])
+
+    value = {:source, :payload}
+    result = run(project, [:Packet], :forward, [{:tuple, [:ok, value, :ignored]}])
+
+    assert [{_, [^value], %{name: :deliver}}, {_, [{:list, [^value]}], %{name: :forward}}] =
+             result.consumers
+
+    assert result.truncated == MapSet.new()
+  end
+
+  test "field selection preserves alternatives and opaque updates without inventing labels" do
+    project =
+      project([
+        source(
+          """
+          defmodule Fields do
+            def select(v, option) do
+              data = if option, do: %{chosen: v, other: :fixed}, else: %{chosen: :fallback}
+              data.chosen
+            end
+            def missing(v), do: v.absent
+            def unknown(input, v) do
+              updated = %{input | chosen: v}
+              updated.chosen
+            end
+            def resolve(v) do
+              callback = Other.receiver()
+              callback.(v)
+              Other.receiver().process(v)
+            end
+          end
+          """,
+          "fields.ex"
+        )
+      ])
+
+    value = {:source, :item}
+    assert run(project, [:Fields], :select, [value, nil]).returns == [value, :fallback]
+    assert run(project, [:Fields], :missing, [nil]).returns == []
+    assert run(project, [:Fields], :missing, [value]).returns == [value]
+
+    assert [{:unknown, [nil, {:map, [chosen: ^value]}]}] =
+             run(project, [:Fields], :unknown, [nil, value]).returns
+
+    assert [{_, [^value], _}, {_, [^value], _}] =
+             run(project, [:Fields], :resolve, [value]).consumers
+  end
+
+  test "too many possible call targets keep the tracked argument and report precision loss" do
+    routes = for i <- 1..13, do: "Route#{i}"
+
+    helpers =
+      for route <- routes, do: "defmodule #{route} do\n def process(value), do: value\nend"
+
+    receivers = for route <- routes, do: {:module, [String.to_atom(route)]}
+
+    project =
+      project([
+        source(
+          """
+          #{Enum.join(helpers, "\n")}
+          defmodule Switch do
+            def call(module, value), do: module.process(value)
+          end
+          """,
+          "switch.ex"
+        )
+      ])
+
+    value = {:source, :input}
+    found = run(project, [:Switch], :call, [{:choices, receivers}, value])
+    assert [{_, [^value], _}] = found.consumers
+    assert [{:unknown, [^value]}] = found.returns
+    assert :alternative_limit in found.truncated
+  end
+
+  test "an earlier clause spending the budget cannot turn a later path into a clean result" do
+    project =
+      project([
+        source(
+          """
+          defmodule Bound do
+            def handle(value), do: Consumer.observe(value)
+            def handle({:ok, _value}), do: if(true, do: :a, else: :b)
+          end
+          """,
+          "bound.ex"
+        )
+      ])
+
+    value = {:source, :input}
+    result = run(project, [:Bound], :handle, [value], max_work: 3)
+    assert :work_limit in result.truncated
+    assert {:unknown, [value]} in result.returns
+    assert run(project, [:Bound], :handle, [:clean], max_work: 3).truncated == MapSet.new()
+  end
+
+  test "syntactically valid but incomplete macro forms keep possible inputs opaque" do
+    project =
+      project([
+        source(
+          """
+          defmodule Incomplete do
+            def bad_with(value), do: with(value, do: value, else: :unexpected)
+            def bad_case(value), do: case(value, do: [:unexpected])
+          end
+          """,
+          "incomplete.ex"
+        )
+      ])
+
+    for fun <- [:bad_with, :bad_case] do
+      value = {:source, :input}
+      found = run(project, [:Incomplete], fun, [value])
+      assert :unknown_clause in found.truncated
+      assert [{:unknown, possibilities}] = found.returns
+      assert value in possibilities
+    end
+  end
+
+  test "deferred expressions are not evidence of execution" do
+    project =
+      project([
+        source(
+          """
+          defmodule Deferred do
+            def make(v) do
+              {fn -> Consumer.closure(v) end, &Consumer.capture(v, &1), quote(do: Consumer.ast(v))}
+            end
+          end
+          """,
+          "deferred.ex"
+        )
+      ])
+
+    assert run(project, [:Deferred], :make, [{:source, :payload}]).consumers == []
+  end
+
+  test "an unknown map key cannot erase a different potential field on update" do
+    project =
+      project([
+        source(
+          """
+          defmodule Changes do
+            def update(input, a, b) do
+              initial = %{a => input}
+              updated = %{initial | b => :fixed}
+              Consumer.read(updated.chosen)
+            end
+          end
+          """,
+          "changes.ex"
+        )
+      ])
+
+    value = {:source, :input}
+    found = run(project, [:Changes], :update, [value, nil, nil])
+    assert [{_, [{:choices, choices}], _}] = found.consumers
+    assert {:unknown, [nil, value]} in choices
   end
 end

@@ -26,6 +26,9 @@ defmodule Sobelow.Parse.Propagation.Eval do
     }
   end
 
+  defp invoke(_, {_, _, arity}, arguments, _, _, state) when length(arguments) != arity,
+    do: {opaque(arguments), truncate(state, :arity_mismatch)}
+
   defp invoke(project, signature, arguments, caller, stack, state) do
     clauses = Map.get(project.functions, signature, [])
 
@@ -63,11 +66,6 @@ defmodule Sobelow.Parse.Propagation.Eval do
                   end)
                 end)
 
-              state =
-                if Enum.any?(defaults, &match?({:module, nil}, &1)),
-                  do: maybe_truncate(state, :nonliteral_default, arguments),
-                  else: state
-
               bindings =
                 declaration.params
                 |> align_arguments(arguments, defaults)
@@ -81,7 +79,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
                   {result, _env, state} =
                     eval(
                       body,
-                      guard(entry.head, bindings),
+                      bindings,
                       entry,
                       project,
                       [signature | stack],
@@ -93,12 +91,11 @@ defmodule Sobelow.Parse.Propagation.Eval do
 
               {values ++ alternatives(result), state}
             else
-              state =
-                if state.work <= 0 and tracked?(arguments),
-                  do: truncate(state, :work_limit),
-                  else: state
-
-              {values, state}
+              if state.work <= 0 do
+                {values ++ opaque(arguments), maybe_truncate(state, :work_limit, arguments)}
+              else
+                {values, state}
+              end
             end
           end)
 
@@ -110,6 +107,12 @@ defmodule Sobelow.Parse.Propagation.Eval do
         {values, state}
     end
   end
+
+  # Constructing a closure, capture or quoted expression does not call
+  # the expressions inside it. Execution would need its own evidence.
+  defp eval({kind, _, args}, env, _, _, _, state)
+       when kind in [:fn, :&, :quote] and is_list(args),
+       do: {nil, env, state}
 
   defp eval({:__block__, _, nodes}, env, entry, project, stack, state) do
     Enum.reduce(nodes, {nil, env, state}, fn node, {_result, env, state} ->
@@ -132,7 +135,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
       {List.first(opaque(possible_sources)), env, state}
     else
       {yes, _env, state} =
-        eval(Keyword.get(options, :do), guard(condition, env), entry, project, stack, state)
+        eval(Keyword.get(options, :do), env, entry, project, stack, state)
 
       {no, _env, state} =
         eval(Keyword.get(options, :else), env, entry, project, stack, state)
@@ -151,12 +154,12 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp eval({:with, _, clauses}, env, entry, project, stack, state) when is_list(clauses) do
     {options, steps} = List.pop_at(clauses, -1)
 
-    if is_list(options) and Keyword.keyword?(options) do
+    if is_list(options) and Keyword.keyword?(options) and is_list(Keyword.get(options, :else, [])) do
       {inner, failures, state} =
         Enum.reduce(steps, {env, [], state}, fn
           {:<-, _, [pattern, rhs]}, {inner, failures, state} ->
             {value, inner, state} = eval(rhs, inner, entry, project, stack, state)
-            {guard(pattern, bind(pattern, value, inner)), [value | failures], state}
+            {bind(pattern, value, inner), [value | failures], state}
 
           node, {inner, failures, state} ->
             {_value, inner, state} = eval(node, inner, entry, project, stack, state)
@@ -189,7 +192,8 @@ defmodule Sobelow.Parse.Propagation.Eval do
       {value, state} = combine(alternatives, state)
       {value, env, state}
     else
-      {nil, env, state}
+      inputs = Map.values(env)
+      {List.first(opaque(inputs)), env, maybe_truncate(state, :unknown_clause, inputs)}
     end
   end
 
@@ -250,7 +254,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   end
 
   defp eval({{:., _, [obj, field_name]}, meta, []} = call, env, entry, project, stack, state) do
-    if meta[:no_parens] and not match?({:__aliases__, _, _}, obj) do
+    if meta[:no_parens] == true and not match?({:__aliases__, _, _}, obj) do
       {value, env, state} = eval(obj, env, entry, project, stack, state)
       {field(value, field_name), env, state}
     else
@@ -275,7 +279,10 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp eval(value, env, _entry, _project, _stack, state), do: {value, env, state}
 
   defp update_map({:map, original}, {:map, changes}) do
-    {:map, Map.to_list(Map.merge(Map.new(original), Map.new(changes)))}
+    # Two dynamic keys need not denote the same field. Only a known key
+    # can replace the old value for that exact key.
+    {unknown, known} = Enum.split_with(original ++ changes, &match?({:unknown_key, _}, &1))
+    {:map, Map.to_list(Map.new(known)) ++ unknown}
   end
 
   defp update_map(original, changes), do: {:unknown, [original, changes]}
@@ -296,7 +303,8 @@ defmodule Sobelow.Parse.Propagation.Eval do
             {result, state}
 
           _, state ->
-            {nil, maybe_truncate(state, :unknown_clause, [value])}
+            inputs = [value | Map.values(env)]
+            {List.first(opaque(inputs)), maybe_truncate(state, :unknown_clause, inputs)}
         end)
 
       {result, state} = combine(results, state)
@@ -360,7 +368,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
     imported = Lexical.imported_module(node, {name, arity})
 
     key =
-      if imported != nil and not Map.has_key?(project.functions, key),
+      if imported != nil and not visible?(project, key, entry.module),
         do: {imported, name, arity},
         else: key
 
@@ -372,11 +380,8 @@ defmodule Sobelow.Parse.Propagation.Eval do
     modules =
       case Lexical.resolved_module(node) do
         module when is_list(module) ->
-          nested = entry.module ++ module
-
-          if Map.has_key?(project.functions, {nested, name, length(args)}),
-            do: [nested],
-            else: [module]
+          # Lexical already resolved nested aliases in declaration order.
+          [module]
 
         _ ->
           module_values(receiver, env)
@@ -388,6 +393,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
       cond do
         module == :unknown -> :unknown
         visible?(project, key, entry.module) -> key
+        length(modules) > 1 -> :unknown
         true -> nil
       end
     end
@@ -398,9 +404,10 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp targets(_, _, _, _, _), do: []
 
   defp visible?(project, key, caller) do
-    Enum.any?(Map.get(project.functions, key, []), fn {entry, _defaults, _scope} ->
-      entry.visibility == :def or entry.module == caller
-    end)
+    MapSet.member?(project.unresolved_defaults, key) or
+      Enum.any?(Map.get(project.functions, key, []), fn {entry, _defaults, _scope} ->
+        entry.visibility == :def or entry.module == caller
+      end)
   end
 
   defp module_values({name, _, context}, env) when is_atom(name) and is_atom(context) do
@@ -422,31 +429,25 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp module_values(_, _), do: []
 
   defp align_arguments(params, arguments, defaults) do
-    omitted = length(params) - length(arguments)
-
+    # Walk backwards. Omitted defaults are the rightmost optional
+    # parameters, and required parameters always consume an argument.
     {values, [], []} =
-      Enum.reduce(params, {[], arguments, defaults}, fn parameter, {values, args, defaults} ->
-        if match?({:\\, _, _}, parameter) and
-             Enum.count(values, &match?({:default, _}, &1)) < omitted do
-          [default | rest] = defaults
-          {[{:default, default} | values], args, rest}
-        else
-          [value | rest] = args
-          {[{:provided, value} | values], rest, defaults}
-        end
+      params
+      |> Enum.reverse()
+      |> Enum.reduce({[], Enum.reverse(arguments), Enum.reverse(defaults)}, fn
+        {:\\, _, _}, {values, args, [default | rest]} -> {[default | values], args, rest}
+        _, {values, [arg | rest], remaining} -> {[arg | values], rest, remaining}
       end)
 
-    Enum.reverse(values) |> Enum.map(fn {_kind, value} -> value end)
+    values
   end
 
   defp then_bind(values, params) do
     Enum.zip(params, values)
-    |> Enum.reduce(%{}, fn {pattern, value}, env -> bind(parameter(pattern), value, env) end)
+    |> Enum.reduce(%{}, fn {pattern, value}, env -> bind(pattern, value, env) end)
   end
 
-  defp parameter({:\\, _, [pattern, _]}), do: pattern
-  defp parameter(pattern), do: pattern
-
+  # A scalar guard cannot prove trust. Keep the source on the matching path.
   defp bind({:when, _, [pattern | _]}, value, env), do: bind(pattern, value, env)
 
   defp bind({:=, _, [left, right]}, value, env) do
@@ -483,11 +484,6 @@ defmodule Sobelow.Parse.Propagation.Eval do
   end
 
   defp bind(_, _, env), do: env
-
-  # A scalar guard is not validation of trust. In particular a source that
-  # happens to be an integer remains a source. Security policy belongs to the
-  # integration, not to the reusable propagation representation.
-  defp guard(_condition, env), do: env
 
   defp field({:choices, values}, key), do: union(Enum.map(values, &field(&1, key)))
 
