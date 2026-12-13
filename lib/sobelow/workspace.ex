@@ -13,7 +13,9 @@ defmodule Sobelow.Workspace do
         for name <- Enum.sort(names),
             root = Path.join(apps, name),
             match?({:ok, %{type: :directory}}, File.lstat(root)),
-            File.regular?(Path.join(root, "mix.exs")) do
+            # Skip unrelated directories. An inaccessible or broken descriptor
+            # must reach child analysis so the workspace cannot silently pass.
+            File.lstat(Path.join(root, "mix.exs")) != {:error, :enoent} do
           ignored = Enum.map(request.ignore_files, &Path.expand(&1, request.root))
           child = %{request | root: root, ignore_files: ignored}
           {child, {:child, request.root}, Path.join("apps", name)}

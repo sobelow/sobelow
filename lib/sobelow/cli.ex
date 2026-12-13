@@ -60,7 +60,7 @@ defmodule Sobelow.CLI do
   end
 
   def scan(settings, opts) do
-    validate_baseline!(settings, opts)
+    targets = validate_paths!(settings, opts)
 
     request = %Request{
       root: settings.root,
@@ -80,6 +80,7 @@ defmodule Sobelow.CLI do
 
     case Sobelow.scan(request) do
       {:ok, report} ->
+        reserve_settings!(report, targets)
         if opts[:write_baseline], do: create_baseline!(report, opts)
         render(report, settings, opts)
 
@@ -102,10 +103,9 @@ defmodule Sobelow.CLI do
   defp router(""), do: nil
   defp router(path), do: path
 
-  defp validate_baseline!(settings, opts) do
+  defp validate_paths!(settings, opts) do
     baseline = opts[:write_baseline] || opts[:baseline]
     path = if baseline, do: Path.expand(baseline, settings.root)
-    reserved = Enum.map([".sobelow-conf", ".sobelow-skips"], &Path.join(settings.root, &1))
     out = if settings.out not in [nil, ""], do: settings.out
 
     cond do
@@ -118,13 +118,19 @@ defmodule Sobelow.CLI do
       path && out && SafeWrite.same_file?(path, out) ->
         raise ScanError, "A report and its baseline must have different paths"
 
-      Enum.any?([path, out], fn target ->
-        target && Enum.any?(reserved, &SafeWrite.same_file?(&1, target))
-      end) ->
-        raise ScanError, "Reserve .sobelow-conf and .sobelow-skips for project settings and skips"
-
       true ->
-        :ok
+        Enum.reject([path, out], &is_nil/1)
+    end
+  end
+
+  # Use the projects that were actually scanned, including umbrella children.
+  # Check every destination before either the baseline or report is written.
+  defp reserve_settings!(report, targets) do
+    for target <- targets,
+        project <- report.projects,
+        name <- [".sobelow-conf", ".sobelow-skips"],
+        SafeWrite.same_file?(Path.join([report.root, project.path, name]), target) do
+      raise ScanError, "Reserve .sobelow-conf and .sobelow-skips for project settings and skips"
     end
   end
 
