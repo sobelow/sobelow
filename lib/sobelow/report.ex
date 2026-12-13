@@ -20,6 +20,7 @@ defmodule Sobelow.Report do
     :strict,
     :counts,
     :stats,
+    :snapshot,
     :rules,
     :baseline,
     projects: [],
@@ -50,6 +51,7 @@ defmodule Sobelow.Report do
 
     %{
       project: %{app: app, path: path, status: status(coverage, stats), counts: coverage.counts},
+      artifacts: Sobelow.Snapshot.finish(),
       results: Enum.map(results, &mark_skip(&1, keys)),
       diagnostics: coverage.diagnostics,
       rules: rules,
@@ -88,6 +90,7 @@ defmodule Sobelow.Report do
     %__MODULE__{
       root: request.root,
       baseline: baseline,
+      snapshot: Sobelow.Snapshot.collect(request, segments),
       rules: rules,
       threshold: request.threshold,
       strict: request.strict,

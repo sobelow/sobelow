@@ -15,6 +15,7 @@ defmodule Sobelow.Request do
   defstruct root: ".",
             baseline: nil,
             workspace: false,
+            snapshot: false,
             as_of: nil,
             only: [],
             ignore: [],
@@ -65,6 +66,9 @@ defmodule Sobelow.Request do
   end
 
   def new!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+
+  defp valid?(:snapshot, value),
+    do: is_boolean(value) or match?(%Sobelow.Snapshot{projects: p} when is_map(p), value)
 
   defp valid?(:as_of, value), do: is_nil(value) or match?(%Date{}, value)
   defp valid?(:baseline, value), do: is_nil(value) or path?(value)

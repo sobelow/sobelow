@@ -74,6 +74,7 @@ defmodule Sobelow.Scan do
   def configure_request(request, project \\ %{}) do
     env = %{
       engine: :next,
+      snapshot: request.snapshot != false,
       root: request.root,
       app_name: Map.get(project, :app_name),
       shared_root: Map.get(project, :shared_root),
@@ -133,7 +134,8 @@ defmodule Sobelow.Scan do
       end
   end
 
-  def checked, do: count(current(), :checks_run)
+  def checked, do: increment(:checks_run)
+  def increment(key), do: if(table = current(), do: count(table, key))
 
   def index_templates(templates) do
     :ets.insert(current(), Enum.map(templates, fn {path, data} -> {{:template, path}, data} end))
@@ -335,9 +337,9 @@ defmodule Sobelow.Scan do
     end
   end
 
-  defp count_miss(table, {:lexical, _}), do: count(table, :lexical_indexes)
+  defp count_miss(_table, {:lexical, _}), do: :ok
   defp count_miss(table, {:source, _}), do: count(table, :source_reads)
-  defp count_miss(table, {:ast, _, _}), do: count(table, :ast_parses)
+  defp count_miss(_table, {:ast, _, _}), do: :ok
   defp count_miss(table, _), do: count(table, :cache_misses)
   # Per-worker counters avoid serializing every cache hit on one hot ETS key.
   defp count(table, key) do

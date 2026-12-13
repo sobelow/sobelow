@@ -173,11 +173,18 @@ defmodule Sobelow.Scan.Discovery do
   defp get_file_meta(filename) do
     # Warn about malformed skip comments once during preparation.
     ast = Parse.ast_with_skip_warnings(filename)
+    index = Sobelow.Lexical.index(filename, ast)
+
+    Sobelow.Snapshot.derive(:metadata, filename, ast, fn ->
+      file_metadata(filename, ast, index)
+    end)
+  end
+
+  defp file_metadata(filename, ast, index) do
     {meta_funs, contexts} = Parse.file_metadata(ast)
     use_funs = meta_funs.use_funs
     import_funs = meta_funs.import_funs
 
-    index = Sobelow.Lexical.index(filename, ast)
     lexical = index.scopes
 
     skips = Metadata.function_skips(ast)

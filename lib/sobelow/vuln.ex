@@ -86,7 +86,13 @@ defmodule Sobelow.Vuln do
 
   defp parse_lockfile(path) do
     with {:ok, source} <- Scan.source(path),
-         {:ok, {:%{}, _, _}} = result <- Code.string_to_quoted(source, @lockfile_parse_opts) do
+         {:ok, {:%{}, _, _}} = result <-
+           Sobelow.Snapshot.fetch(:lockfile, path, fn ->
+             case Code.string_to_quoted(source, @lockfile_parse_opts) do
+               {:ok, {:%{}, _, _}} = parsed -> parsed
+               _ -> :error
+             end
+           end) do
       Scan.record(path, :scanned)
       result
     else
