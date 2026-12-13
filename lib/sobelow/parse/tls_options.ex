@@ -3,10 +3,17 @@ defmodule Sobelow.Parse.TLSOptions do
 
   @tls_option_keys [:ssl, :ssl_options, :transport_opts, :connect_options, :tls, :tls_opts]
 
+  # The complete metadata traversal sees even nested keyword keys, map
+  # entries and escaped atoms. These literals are required by the two TLS
+  # predicates. Unindexed inputs still take the full path.
+  def candidate?(node), do: node in [:insecure, :verify_none, :versions]
+
   def calls(ast, matcher, skipped_functions) do
+    skips? = MapSet.size(skipped_functions) > 0
+
     {_, calls} =
       Macro.prewalk(ast, [], fn node, acc ->
-        if MapSet.member?(skipped_functions, node),
+        if skips? and MapSet.member?(skipped_functions, node),
           do: {{}, acc},
           else: collect(node, acc, matcher)
       end)

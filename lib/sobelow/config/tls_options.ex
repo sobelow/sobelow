@@ -14,7 +14,8 @@ defmodule Sobelow.Config.TLSOptions do
     settings ++
       Enum.flat_map(files, fn file ->
         # Discovery has already warned about unreadable sources.
-        if match?({:ok, _}, Sobelow.Scan.source(file.file_path)) do
+        if Map.get(file, :tls_options?, true) and
+             match?({:ok, _}, Sobelow.Scan.source(file.file_path)) do
           scan_file(check, type, file.file_path, skipped_functions(file, check))
         else
           []

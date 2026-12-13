@@ -3,6 +3,7 @@ defmodule Sobelow.Parse.Metadata do
 
   alias Sobelow.Parse.Calls
   alias Sobelow.Parse.Source
+  alias Sobelow.Parse.TLSOptions
 
   @function_kinds [:def, :defp]
 
@@ -71,6 +72,11 @@ defmodule Sobelow.Parse.Metadata do
 
   @doc false
   def file_metadata(ast) do
+    {file, contexts, _} = file_facts(ast)
+    {file, contexts}
+  end
+
+  def file_facts(ast) do
     empty = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
 
     initial = %{
@@ -80,6 +86,7 @@ defmodule Sobelow.Parse.Metadata do
       parents: [],
       count: 0,
       captured_depth: 0,
+      tls_options?: false,
       fallback?: false
     }
 
@@ -103,12 +110,17 @@ defmodule Sobelow.Parse.Metadata do
         true -> Enum.map(0..(metadata.count - 1), &clean.(Map.fetch!(metadata.modules, &1)))
       end
 
-    {file, contexts}
+    {file, contexts, metadata.tls_options?}
   end
 
   defp metadata_pre(node, metadata) do
     {_, file} = get_meta_funs(node, metadata.file)
-    metadata = %{metadata | file: file}
+
+    metadata = %{
+      metadata
+      | file: file,
+        tls_options?: metadata.tls_options? or TLSOptions.candidate?(node)
+    }
 
     metadata =
       if captured_metadata?(node),

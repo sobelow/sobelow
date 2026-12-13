@@ -136,7 +136,7 @@ defmodule Sobelow.Scan.Discovery do
     Utils.template_files(root)
     |> Sobelow.Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Scan.map(fn path ->
+    |> Sobelow.Snapshot.prepare(:template, fn path ->
       Scan.protect(path, :template, nil, fn -> get_template_meta(path) end)
     end)
     |> Enum.reject(&is_nil/1)
@@ -166,7 +166,9 @@ defmodule Sobelow.Scan.Discovery do
     paths
     |> Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Scan.map(fn path -> Scan.protect(path, :source, nil, fn -> get_file_meta(path) end) end)
+    |> Sobelow.Snapshot.prepare(:metadata, fn path ->
+      Scan.protect(path, :source, nil, fn -> get_file_meta(path) end)
+    end)
     |> Enum.reject(&is_nil/1)
   end
 
@@ -181,7 +183,7 @@ defmodule Sobelow.Scan.Discovery do
   end
 
   defp file_metadata(filename, ast, index) do
-    {meta_funs, contexts} = Parse.file_metadata(ast)
+    {meta_funs, contexts, tls_options?} = Metadata.file_facts(ast)
     use_funs = meta_funs.use_funs
     import_funs = meta_funs.import_funs
 
@@ -231,6 +233,7 @@ defmodule Sobelow.Scan.Discovery do
       file_path: Path.expand(filename),
       scan_contexts: scan_contexts,
       flow_definitions: definitions,
+      tls_options?: tls_options?,
       signatures:
         Map.new(definitions, fn definition ->
           {definition.definition_key, Map.take(definition, [:module, :name, :arity, :visibility])}
