@@ -46,7 +46,15 @@ defmodule Sobelow.Engine do
   end
 
   defp settings(%{settings: settings}) do
-    Enum.flat_map(settings, fn {check, [file | _] = args} -> invoke(check, args, file) end)
+    Enum.flat_map(settings, fn
+      {check, [directory, configs]} ->
+        Enum.flat_map(configs, fn name ->
+          invoke(check, [directory, [name]], Path.join(directory, name))
+        end)
+
+      {check, [file | _] = args} ->
+        invoke(check, args, file)
+    end)
   end
 
   defp dependencies(%{dependencies: checks, root: root}) do

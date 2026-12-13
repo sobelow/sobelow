@@ -1,7 +1,7 @@
 defmodule Sobelow.Config.TLSOptions do
   @moduledoc false
 
-  alias Sobelow.{Finding, Lexical, Parse, Print, Utils}
+  alias Sobelow.{Finding, Lexical, Parse, Print, Scan, Utils}
 
   def run(check, type, dir_path, configs, files) do
     findings(check, type, dir_path, configs, files) |> Print.add_findings(check)
@@ -24,6 +24,10 @@ defmodule Sobelow.Config.TLSOptions do
   end
 
   defp scan_file(check, type, path, skipped) do
+    Scan.protect(path, check, [], fn -> matches(check, type, path, skipped) end)
+  end
+
+  defp matches(check, type, path, skipped) do
     ast = Parse.ast(path)
 
     Lexical.with_context(Lexical.index(path, ast).calls, fn ->

@@ -32,6 +32,7 @@ defmodule Sobelow.Evidence do
       is_nil(index) -> finding
       Lexical.uncertain?(node) -> %{finding | evidence: :ambiguous_owner, confidence: :low}
       paths != [] -> traced(finding)
+      finding.rule == Sobelow.Misc.BinToTerm -> %{finding | evidence: :rule}
       fixed -> %{finding | confidence: :low, evidence: :literal_argument}
       match?({:defp, _, _}, fun) -> private_argument(finding)
       finding.confidence == :high -> %{finding | evidence: :parameter}
