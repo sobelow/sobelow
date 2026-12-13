@@ -27,4 +27,6 @@ defmodule Sobelow.Misc.FilePath do
 
       $ mix sobelow -i Misc.FilePath
   """
+
+  def details, do: @moduledoc
 end

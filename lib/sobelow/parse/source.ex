@@ -1,34 +1,32 @@
 defmodule Sobelow.Parse.Source do
   @moduledoc false
 
-  def ast(filepath) do
-    Sobelow.Scan.fetch({:ast, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
-      case read_file(filepath) do
-        {:ok, content} -> parse(content, filepath)
-        {:error, reason} -> unreadable_source(filepath, reason)
-      end
-    end)
-  end
+  alias Sobelow.Parse.Directives
+
+  def ast(filepath), do: load(filepath, false)
 
   @doc false
-  # `ast/1`, plus a warning for any `# sobelow_skip` comment that could not be
-  # read. An unrecognised comment is otherwise dropped in silence, which looks
-  # exactly like a skip that did not apply — the two are indistinguishable to
-  # someone whose comment simply has a stray space in it.
-  #
-  # Warn once during file preparation; router checks may request the same AST.
-  def ast_with_skip_warnings(filepath) do
-    case read_file(filepath) do
-      {:ok, content} ->
-        Sobelow.Scan.fetch({:skip_warnings, Path.expand(filepath)}, fn ->
-          warn_unrecognised_skips(filepath, content)
-        end)
+  def ast_with_skip_warnings(filepath), do: load(filepath, true)
 
-        ast(filepath)
+  defp load(filepath, warn?) do
+    path = Path.expand(filepath)
+    skip? = Sobelow.get_env(:skip)
 
-      {:error, _reason} ->
-        ast(filepath)
+    {ast, warnings} =
+      Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
+        case Sobelow.Scan.source(filepath) do
+          {:ok, content} -> parse(content, filepath, skip?)
+          {:error, reason} -> {unreadable_source(filepath, reason), []}
+        end
+      end)
+
+    if warn? and warnings != [] do
+      Sobelow.Scan.fetch({:skip_warnings, path}, fn ->
+        Enum.each(warnings, &warn_unrecognised_skip(filepath, &1))
+      end)
     end
+
+    ast
   end
 
   defp unreadable_source(filepath, reason) do
@@ -42,14 +40,25 @@ defmodule Sobelow.Parse.Source do
     {}
   end
 
-  defp parse(content, filepath) do
-    case Code.string_to_quoted(content, columns: true, file: filepath) do
+  defp parse(content, filepath, skip?) do
+    opts = [columns: true, file: filepath]
+
+    result =
+      if skip? && String.contains?(content, "sobelow_skip"),
+        do: Directives.parse(content, opts),
+        else: Code.string_to_quoted(content, opts)
+
+    case result do
       {:ok, ast} ->
         Sobelow.Scan.record(filepath, :scanned)
-        ast
+        {ast, []}
+
+      {:ok, ast, warnings} ->
+        Sobelow.Scan.record(filepath, :scanned)
+        {ast, warnings}
 
       {:error, {location, err, token}} ->
-        syntax_error(filepath, location, err, token)
+        {syntax_error(filepath, location, err, token), []}
     end
   end
 
@@ -87,45 +96,6 @@ defmodule Sobelow.Parse.Source do
 
   def format_location(line) when is_integer(line), do: "#{line}:"
   def format_location(_), do: ""
-
-  # A `# sobelow_skip` comment, rewritten into a module attribute so it survives
-  # into the AST. Whitespace is deliberately loose: the spacing around the
-  # marker and inside the list carries no meaning, and being strict about it
-  # only produced comments that looked right and did nothing.
-  @skip_comment ~r/#\s*sobelow_skip\s*(\[\s*"[^"]+"(?:\s*,\s*"[^"]+")*\s*,?\s*\])/
-
-  # Anything that looks like an attempt at one. Requiring the bracket keeps
-  # prose that merely mentions `# sobelow_skip` from being flagged.
-  @skip_comment_attempt ~r/#\s*sobelow_skip\s*\[/
-
-  defp read_file(filepath) do
-    case Sobelow.Scan.source(filepath) do
-      {:ok, content} ->
-        if Sobelow.get_env(:skip) do
-          {:ok, String.replace(content, @skip_comment, "@sobelow_skip \\g{1}")}
-        else
-          {:ok, content}
-        end
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  # Runs against the rewritten content, so every comment that was understood has
-  # already become an attribute and whatever still reads as a skip comment is
-  # one we could not parse.
-  defp warn_unrecognised_skips(filepath, content) do
-    if Sobelow.get_env(:skip) do
-      content
-      |> String.split("\n")
-      |> Enum.with_index(1)
-      |> Enum.each(fn {line, line_no} ->
-        if Regex.match?(@skip_comment_attempt, line),
-          do: warn_unrecognised_skip(filepath, line_no)
-      end)
-    end
-  end
 
   defp warn_unrecognised_skip(filepath, line_no) do
     IO.puts(

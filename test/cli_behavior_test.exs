@@ -6,7 +6,9 @@ defmodule Sobelow.CLIBehaviorTest do
              "#{Application.spec(:sobelow, :vsn)}\n"
 
     output =
-      capture_io(fn -> Mix.Tasks.Sobelow.run(["--version", "--private", "--with-code"]) end)
+      capture_io(:stderr, fn ->
+        capture_io(fn -> Mix.Tasks.Sobelow.run(["--version", "--private", "--with-code"]) end)
+      end)
 
     assert output =~ "--with-code is deprecated"
     assert Sobelow.get_env(:verbose)

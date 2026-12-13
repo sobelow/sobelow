@@ -82,7 +82,7 @@ defmodule Sobelow do
   end
 
   def all_details do
-    @submodules
+    (@submodules ++ finding_modules())
     |> Enum.map(&apply(&1, :details, []))
     |> List.flatten()
     |> Enum.each(&IO.puts(&1))

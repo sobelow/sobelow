@@ -44,7 +44,7 @@ defmodule Sobelow.Print do
   def log_compact_finding(%Finding{} = finding) do
     details = "#{finding.type} - #{finding.filename}:#{finding.vuln_line_no}"
 
-    Sobelow.log_finding(%{finding | type: details})
+    Sobelow.log_finding(finding)
     print_compact_finding(finding, details)
   end
 
@@ -68,7 +68,7 @@ defmodule Sobelow.Print do
   def log_flycheck_finding(%Finding{} = finding) do
     details = "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
 
-    Sobelow.log_finding(%{finding | type: details})
+    Sobelow.log_finding(finding)
     print_flycheck_finding(finding, details)
   end
 
@@ -204,6 +204,7 @@ defmodule Sobelow.Print do
   end
 
   def print_code(nil, nil), do: nil
+  def print_code(nil, :highlight_all), do: nil
 
   def print_code(nil, out) when is_binary(out) do
     IO.puts("\n")

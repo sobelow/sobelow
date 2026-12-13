@@ -214,6 +214,7 @@ defmodule Sobelow.Parse.Metadata do
 
     ast
     |> Calls.get_funs_of_type(:pipeline)
+    |> Enum.filter(&match?({:pipeline, _, [_, [do: _]]}, &1))
     |> Enum.reverse()
     |> Enum.map(&{&1, Map.get(skips, &1, [])})
   end

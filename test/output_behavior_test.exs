@@ -18,7 +18,7 @@ defmodule Sobelow.OutputBehaviorTest do
     finding = Finding.init("XSS.Raw: XSS", "page.ex", :medium)
     finding = %{finding | vuln_line_no: 7, vuln_source: :raw}
     assert capture_io(fn -> Print.add_finding(finding) end) == "page.ex:7: XSS.Raw: XSS\n"
-    assert [%Finding{type: "page.ex:7: XSS.Raw: XSS"}] = logged_findings()
+    assert [%Finding{type: "XSS.Raw: XSS"}] = logged_findings()
 
     Application.put_env(:sobelow, :threshold, :high)
     assert capture_io(fn -> Print.add_finding(finding) end) == ""

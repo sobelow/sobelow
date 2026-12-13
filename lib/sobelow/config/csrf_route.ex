@@ -114,17 +114,19 @@ defmodule Sobelow.Config.CSRFRoute do
 
   def combine_scopes(scopes) do
     scopes
-    |> Stream.map(&get_alias_and_list/1)
+    |> Stream.flat_map(&get_alias_and_list/1)
     |> Enum.reduce(%{}, &transform_scopes/2)
     |> Map.values()
   end
 
-  defp get_alias_and_list({:scope, _, [_path, alias, _opts, list]}) do
-    {get_alias(alias), list[:do]}
-  end
+  defp get_alias_and_list({:scope, _, [_path, alias, _opts, [do: routes]]}),
+    do: [{get_alias(alias), routes}]
 
-  defp get_alias_and_list({:scope, _, [_path, opts, list]}), do: {get_alias(opts), list[:do]}
-  defp get_alias_and_list({:scope, _, [opts, list]}), do: {get_alias(opts), list[:do]}
+  defp get_alias_and_list({:scope, _, [_path, opts, [do: routes]]}),
+    do: [{get_alias(opts), routes}]
+
+  defp get_alias_and_list({:scope, _, [opts, [do: routes]]}), do: [{get_alias(opts), routes}]
+  defp get_alias_and_list(_), do: []
 
   defp get_alias({fun, _, opts}), do: {fun, [], opts}
 
@@ -142,10 +144,12 @@ defmodule Sobelow.Config.CSRFRoute do
     Enum.any?(meta, fn {method, _} -> method == action end)
   end
 
-  defp transform_routes({method, _, opts} = fun, acc) do
+  defp transform_routes({method, _, [_, _, _ | _] = opts} = fun, acc) do
     value = {method, fun}
     Map.update(acc, get_ca(opts), [value], &[value | &1])
   end
+
+  defp transform_routes(_, acc), do: acc
 
   defp transform_scopes({scope, routes}, acc) do
     Map.update(acc, scope, [routes], &[routes | &1])
@@ -160,4 +164,5 @@ defmodule Sobelow.Config.CSRFRoute do
 
   defp normalize_controller({:__aliases__, _, controller}), do: controller
   defp normalize_controller({fun, _, opts}), do: {fun, [], opts}
+  defp normalize_controller(other), do: other
 end

@@ -62,14 +62,16 @@ defmodule Sobelow.Config.Secrets do
 
   def env_var?(_), do: false
 
-  defp add_finding(file, line_no, fun, key, val) do
+  defp add_finding(file, line_no, _fun, key, val) do
     {vuln_line_no, vuln_line_col} = get_vuln_line(file, line_no, val)
 
     finding =
       %Finding{
         type: @finding_type,
         filename: Utils.normalize_path(file),
-        fun_source: fun,
+        # The whole config statement can also contain neighboring secrets.
+        # Keep the old fingerprint input but never retain the statement.
+        fun_source: nil,
         vuln_source: :highlight_all,
         vuln_line_no: vuln_line_no,
         vuln_col_no: vuln_line_col,
@@ -118,8 +120,15 @@ defmodule Sobelow.Config.Secrets do
   # nothing for heredocs, escaped quotes, sigils, and the like. In that case we fall
   # back to the line of the `config` call rather than failing the scan.
   defp get_vuln_line(file, config_line_no, secret) do
+    case Sobelow.Scan.source(file) do
+      {:ok, contents} -> locate(contents, config_line_no, secret)
+      _ -> {config_line_no, 0}
+    end
+  end
+
+  defp locate(contents, config_line_no, secret) do
     {_, secrets} =
-      File.read!(file)
+      contents
       |> String.replace("\"#{secret}\"", "@sobelow_secret")
       |> Code.string_to_quoted(columns: true)
       |> Macro.prewalk([], &get_vuln_line/2)
