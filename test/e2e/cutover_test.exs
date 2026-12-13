@@ -204,4 +204,71 @@ defmodule Sobelow.CutoverTest do
 
     assert File.read!(path) == bytes
   end
+
+  test "config saves validate the next scan before writing", %{root: root, config: path} do
+    for {options, message} <- [
+          {~w(--ignore SQL,Misspelled), ~r/Invalid --ignore module: Misspelled/},
+          {~w(--only SQL --ignore SQL), ~r/no active checks/}
+        ] do
+      assert_raise Mix.Error, message, fn ->
+        cli(root, "next", ["--save-config" | options])
+      end
+
+      refute File.exists?(path)
+    end
+
+    # Persisted historical aliases are still accepted in an ignore list.
+    cli(root, "next", ~w(--ignore Misc.FilePath,Vuln.Plug --save-config))
+    assert cli(root, "next", ~w(--format json)) |> Jason.decode!() |> findings() != []
+  end
+
+  test "a config saved by the fallback and check help work on both engines",
+       %{root: root, config: path} do
+    assert cli(root, "legacy", ~w(--save-config --only SQL --format json)) =~ "Updated"
+    assert cli(root, "legacy", []) |> Jason.decode!() == cli(root, "next", []) |> Jason.decode!()
+    assert cli(root, "next", []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
+    help = cli(root, "legacy", ~w(--details SQL.Query))
+    assert help != ""
+    assert cli(root, "next", ~w(--details SQL.Query)) == help
+    saved = File.read!(path)
+    File.rm!(path)
+    capture_io(fn -> Sobelow.save_config(path) end)
+    assert File.read!(path) == saved
+  end
+
+  test "broken settings give a controlled error and can be bypassed explicitly",
+       %{root: root, config: path} do
+    assert_raise Mix.Error, ~r/Could not read/, fn -> Mix.Tasks.Sobelow.config_settings(path) end
+    File.mkdir!(path)
+    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, "next", []) end
+    File.rmdir!(path)
+    File.write!(path, "[only:")
+    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, "next", []) end
+    assert cli(root, "next", ~w(--no-config --format json)) |> Jason.decode!() |> findings() != []
+    assert File.read!(path) == "[only:"
+  end
+
+  test "marking an empty display preserves existing skips and a failed clear releases the lock",
+       %{root: root, skips: path} do
+    cli(root, "next", ~w(--format json --mark-skip-all))
+    saved = File.read!(path)
+    result = cli(root, "next", ~w(--format json --mark-skip-all --skip))
+    assert Jason.decode!(result)["total_findings"] == 0
+    assert File.read!(path) == saved
+
+    File.rm!(path)
+    File.mkdir!(path)
+    assert_raise Mix.Error, ~r/Could not clear/, fn -> cli(root, "next", ["--clear-skip"]) end
+    assert File.dir?(path)
+    refute File.exists?(path <> ".sobelow-lock")
+  end
+
+  test "a plain text comparison uses the chosen format and accepts paths containing spaces",
+       %{root: root} do
+    args = ~w(--format compact --only SQL)
+    path = Path.join(root, "previous run")
+    File.write!(path, cli(root, "next", args))
+    assert cli(root, "next", args ++ ["--diff", path]) == ""
+    assert Mix.Tasks.Sobelow.diff_args(["--diff", path | args]) == {path, args}
+  end
 end

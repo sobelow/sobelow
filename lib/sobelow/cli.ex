@@ -8,6 +8,9 @@ defmodule Sobelow.CLI do
 
     cond do
       opts[:save_config] ->
+        # A saved selection must also be valid on the next invocation.
+        Request.new!(request(settings, opts))
+
         if settings.out not in [nil, ""] do
           Sobelow.IO.warn("Pass --out on each scan. The output path will not be saved.")
         end
@@ -59,10 +62,14 @@ defmodule Sobelow.CLI do
     end
   end
 
-  def scan(settings, opts) do
-    targets = validate_paths!(settings, opts)
+  defp request(settings, opts) do
+    unknown = Enum.reject(settings.ignored, &Sobelow.Registry.lookup/1)
 
-    request = %Request{
+    if unknown != [] do
+      raise ScanError, "Invalid --ignore module: #{Enum.join(unknown, ", ")}"
+    end
+
+    %Request{
       root: settings.root,
       baseline: opts[:baseline],
       workspace: Keyword.get(opts, :workspace, false),
@@ -77,8 +84,12 @@ defmodule Sobelow.CLI do
       threshold: settings.threshold,
       router: router(settings.router)
     }
+  end
 
-    case Sobelow.scan(request) do
+  def scan(settings, opts) do
+    targets = validate_paths!(settings, opts)
+
+    case Sobelow.scan(request(settings, opts)) do
       {:ok, report} ->
         reserve_settings!(report, targets)
         if opts[:write_baseline], do: create_baseline!(report, opts)
