@@ -34,20 +34,7 @@ defmodule Sobelow.DOS do
 
       $ mix sobelow -i DOS
   """
-  @submodules [
-    Sobelow.DOS.StringToAtom,
-    Sobelow.DOS.ListToAtom,
-    Sobelow.DOS.BinToAtom,
-    Sobelow.DOS.DecodeAtoms,
-    Sobelow.DOS.Consult,
-    Sobelow.DOS.ModuleConcat,
-    Sobelow.DOS.Zip,
-    Sobelow.DOS.Decompression,
-    Sobelow.DOS.Tar,
-    Sobelow.DOS.XML,
-    Sobelow.DOS.CompressedFile,
-    Sobelow.DOS.Regex
-  ]
+  @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
   def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do

@@ -24,7 +24,7 @@ defmodule Sobelow.XSS do
       $ mix sobelow -i XSS
   """
   alias Sobelow.XSS.Raw
-  @submodules [Sobelow.XSS.SendResp, Sobelow.XSS.ContentType, Sobelow.XSS.Raw, Sobelow.XSS.HTML]
+  @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
 

@@ -31,6 +31,32 @@ defmodule Sobelow.EngineContractTest do
     end
   end
 
+  test "the active registry drives every rule exactly once" do
+    alias Sobelow.Registry
+    modules = Sobelow.finding_modules()
+    assert length(modules) == 47
+    assert Enum.flat_map(Registry.categories(), &Registry.checks/1) == modules
+    assert Enum.uniq(Registry.names()) == Registry.names()
+    assert Enum.all?(Registry.names(), &Registry.active?/1)
+    assert Registry.lookup("Vuln.Plug") == Sobelow.Vuln.CookieRCE
+    assert Registry.active?("Vuln.Plug")
+    refute Registry.active?("Misc.FilePath")
+    assert Registry.lookup("Misc.FilePath") == Sobelow.Misc.FilePath
+
+    assert Enum.all?(
+             modules,
+             &(Registry.input(&1) in [
+                 :function,
+                 :render,
+                 :dependency,
+                 :tls,
+                 :config,
+                 :router,
+                 :endpoint
+               ])
+           )
+  end
+
   defp contracts do
     for {confidence, entries} <- FindingLog.log(),
         {_, finding, _} <- entries do
