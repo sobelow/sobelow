@@ -2,9 +2,9 @@ defmodule SobelowTest.MixTaskTest do
   @moduledoc """
   Covers option parsing in `Mix.Tasks.Sobelow`.
 
-  Each case appends `--version`, which is a terminal branch in the task's `cond`.
-  The full option pipeline runs, application env is set, and the task returns
-  without kicking off a scan.
+  The parse helper uses `--engine legacy --version` to observe the shared
+  option parser through the fallback's environment. CutoverTest checks the
+  default without global state.
   """
 
   use ExUnit.Case, async: false
@@ -35,7 +35,10 @@ defmodule SobelowTest.MixTaskTest do
   ]
 
   defp parse(argv) do
-    capture_io(fn -> Mix.Tasks.Sobelow.run(argv ++ ["--version", "--private"]) end)
+    # Inspect the legacy environment after the common CLI parser has run.
+    capture_io(fn ->
+      Mix.Tasks.Sobelow.run(argv ++ ["--engine", "legacy", "--version", "--private"])
+    end)
 
     Map.new(@env_keys, &{&1, Application.get_env(:sobelow, &1)})
   end
@@ -207,6 +210,12 @@ defmodule SobelowTest.MixTaskTest do
     end
   end
 
+  test "an empty root is rejected before resolving project files" do
+    assert_raise Mix.Error, ~r/nonempty --root/, fn ->
+      Mix.Tasks.Sobelow.run(["--root", "", "--version"])
+    end
+  end
+
   test "rejects unknown command-line options" do
     assert_raise Mix.Error, ~r/--frobnicate/, fn -> parse(["--frobnicate"]) end
   end
@@ -215,7 +224,7 @@ defmodule SobelowTest.MixTaskTest do
   test "a missing project root fails the scan", %{tmp_dir: tmp_dir} do
     assert_raise Mix.Error, ~r/Phoenix application/, fn ->
       capture_io(:stderr, fn ->
-        Mix.Tasks.Sobelow.run(["--private", "--root", tmp_dir])
+        Mix.Tasks.Sobelow.run(["--engine", "legacy", "--private", "--root", tmp_dir])
       end)
     end
   end
@@ -230,8 +239,35 @@ defmodule SobelowTest.MixTaskTest do
 
     assert_raise Mix.Error, ~r/No source files/, fn ->
       capture_io(:stderr, fn ->
-        Mix.Tasks.Sobelow.run(["--private", "--root", tmp_dir, "--no-router"])
+        Mix.Tasks.Sobelow.run([
+          "--engine",
+          "legacy",
+          "--private",
+          "--root",
+          tmp_dir,
+          "--no-router"
+        ])
       end)
+    end
+  end
+
+  @tag :tmp_dir
+  test "malformed config values cannot reach path expansion or select actions", %{tmp_dir: dir} do
+    path = Path.join(dir, ".sobelow-conf")
+
+    for invalid <- [
+          "ignore_files: [:bad]",
+          "only: false",
+          "ignore: 1",
+          "skip: run()",
+          "router: 123",
+          "out: []"
+        ] do
+      File.write!(path, "[" <> invalid <> "]")
+
+      assert_raise Mix.Error, ~r/Invalid value/, fn ->
+        Mix.Tasks.Sobelow.run(["--root", dir, "--version"])
+      end
     end
   end
 
@@ -368,7 +404,14 @@ defmodule SobelowTest.MixTaskTest do
 
       capture_io(:stderr, fn ->
         capture_io(fn ->
-          Mix.Tasks.Sobelow.run(["--root", tmp_dir, "--private", "--all-details"])
+          Mix.Tasks.Sobelow.run([
+            "--engine",
+            "legacy",
+            "--root",
+            tmp_dir,
+            "--private",
+            "--all-details"
+          ])
         end)
       end)
 

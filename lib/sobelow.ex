@@ -10,7 +10,6 @@ defmodule Sobelow do
   alias Sobelow.FindingLog
   alias Sobelow.Fingerprint
   alias Sobelow.IO, as: MixIO
-  alias Sobelow.Utils
 
   @doc """
   Scan a project locally using the isolated engine. Returns a report with
@@ -104,23 +103,33 @@ defmodule Sobelow do
 
   @doc false
   def save_config(conf_file, snapshot) do
+    save_config(conf_file, snapshot, Map.new(Application.get_all_env(:sobelow)))
+  end
+
+  @doc false
+  def save_config(conf_file, snapshot, settings) do
+    # Input paths are expanded before scanning and stored relative to the
+    # project so committed configuration works in another checkout.
+    root = Path.expand(settings[:root] || ".")
+    ignored_files = Enum.map(settings[:ignored_files] || [], &Path.relative_to(&1, root))
+
     conf = [
-      exit: get_env(:exit_on),
-      format: get_env(:format),
-      ignore: get_env(:ignored),
-      only: get_env(:only) || [],
-      ignore_files: relative_ignored_files(),
-      include_mix_tasks: get_env(:include_mix_tasks),
-      include_scripts: get_env(:include_scripts),
-      legacy_skips: get_env(:legacy_skips),
-      out: get_env(:out),
-      private: get_env(:private),
-      router: get_env(:router),
-      skip: get_env(:skip),
-      strict: get_env(:strict),
-      summary: get_env(:summary),
-      threshold: get_env(:threshold),
-      verbose: get_env(:verbose)
+      exit: settings[:exit_on],
+      format: settings[:format],
+      ignore: settings[:ignored],
+      only: settings[:only] || [],
+      ignore_files: ignored_files,
+      include_mix_tasks: settings[:include_mix_tasks],
+      include_scripts: settings[:include_scripts],
+      legacy_skips: settings[:legacy_skips],
+      out: settings[:out],
+      private: settings[:private],
+      router: settings[:router],
+      skip: settings[:skip],
+      strict: settings[:strict],
+      summary: settings[:summary],
+      threshold: settings[:threshold],
+      verbose: settings[:verbose]
     ]
 
     yes? =
@@ -145,16 +154,6 @@ defmodule Sobelow do
 
       MixIO.info("Updated .sobelow-conf")
     end
-  end
-
-  # `--ignore-files` values are expanded to absolute paths at parse time, but
-  # `.sobelow-conf` is meant to be committed and shared, so store them relative
-  # to the project root.
-  defp relative_ignored_files do
-    root = Utils.get_root() |> Path.expand()
-
-    get_env(:ignored_files)
-    |> Enum.map(&Path.relative_to(&1, root))
   end
 
   def meets_threshold?(severity) do

@@ -1,7 +1,63 @@
 defmodule Sobelow.CLI do
   @moduledoc false
 
-  alias Sobelow.{Baseline, Report, Request, ScanError}
+  alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
+
+  def run(settings, opts, conf_file, snapshot, explicit_out) do
+    validate_actions!(opts)
+
+    cond do
+      opts[:save_config] ->
+        if settings.out not in [nil, ""] do
+          Sobelow.IO.warn("Pass --out on each scan. The output path will not be saved.")
+        end
+
+        Sobelow.save_config(conf_file, snapshot, %{settings | out: nil})
+
+      opts[:all_details] ->
+        Sobelow.all_details()
+
+      settings.details ->
+        Sobelow.details(settings.details)
+
+      settings.version ->
+        Sobelow.version()
+
+      settings.clear_skip ->
+        SkipFile.clear(settings.root)
+
+      settings.out not in [nil, ""] and is_nil(explicit_out) ->
+        raise ScanError,
+              "The next engine requires an explicit --out. Pass --no-config to print to stdout."
+
+      true ->
+        scan(settings, opts)
+    end
+  end
+
+  defp validate_actions!(opts) do
+    writes = [:mark_skip_all, :clear_skip, :save_config, :write_baseline, :diff]
+    review = [:baseline_owner, :baseline_reason, :baseline_expires]
+
+    cond do
+      Enum.count(writes, &opts[&1]) > 1 ->
+        raise ScanError,
+              "Choose a single action to update config, edit skips, create a baseline or run a diff"
+
+      (opts[:mark_skip_all] || opts[:clear_skip]) && (opts[:workspace] || opts[:baseline]) ->
+        raise ScanError,
+              "Edit .sobelow-skips one project at a time without --workspace or --baseline"
+
+      is_nil(opts[:write_baseline]) and Keyword.take(opts, review) != [] ->
+        raise ScanError, "Review options require --write-baseline"
+
+      opts[:diff] && opts[:out] not in [nil, ""] ->
+        raise ScanError, "Choose either --diff or --out"
+
+      true ->
+        :ok
+    end
+  end
 
   def scan(settings, opts) do
     validate_baseline!(settings, opts)
@@ -16,16 +72,25 @@ defmodule Sobelow.CLI do
       skip: settings.skip,
       include_scripts: settings.include_scripts,
       include_mix_tasks: settings.include_mix_tasks,
-      strict: settings.strict,
+      strict: settings.strict or settings.mark_skip_all,
       exit: settings.exit_on,
       threshold: settings.threshold,
-      router: if(settings.router == ":none", do: :none, else: settings.router)
+      router: router(settings.router)
     }
 
     case Sobelow.scan(request) do
       {:ok, report} ->
         if opts[:write_baseline], do: create_baseline!(report, opts)
-        render(report, settings)
+        render(report, settings, opts)
+
+        if settings.mark_skip_all do
+          if report.status == :complete do
+            SkipFile.mark_all(settings.root, Report.visible(report), settings.legacy_skips)
+          else
+            IO.puts(:stderr, "A complete scan is required to update .sobelow-skips")
+          end
+        end
+
         if report.exit_status != 0, do: System.halt(report.exit_status)
 
       {:error, error} ->
@@ -33,9 +98,15 @@ defmodule Sobelow.CLI do
     end
   end
 
+  defp router(":none"), do: :none
+  defp router(""), do: nil
+  defp router(path), do: path
+
   defp validate_baseline!(settings, opts) do
-    path = opts[:write_baseline] || opts[:baseline]
-    review = Keyword.take(opts, [:baseline_owner, :baseline_reason, :baseline_expires])
+    baseline = opts[:write_baseline] || opts[:baseline]
+    path = if baseline, do: Path.expand(baseline, settings.root)
+    reserved = Enum.map([".sobelow-conf", ".sobelow-skips"], &Path.join(settings.root, &1))
+    out = if settings.out not in [nil, ""], do: settings.out
 
     cond do
       opts[:write_baseline] && opts[:baseline] ->
@@ -44,12 +115,13 @@ defmodule Sobelow.CLI do
       opts[:write_baseline] == "" ->
         raise ScanError, "Expected a path for --write-baseline"
 
-      is_nil(opts[:write_baseline]) and review != [] ->
-        raise ScanError, "Review options require --write-baseline"
-
-      path && settings.out not in [nil, ""] &&
-          Path.expand(path, settings.root) == Path.expand(settings.out) ->
+      path && out && SafeWrite.same_file?(path, out) ->
         raise ScanError, "A report and its baseline must have different paths"
+
+      Enum.any?([path, out], fn target ->
+        target && Enum.any?(reserved, &SafeWrite.same_file?(&1, target))
+      end) ->
+        raise ScanError, "Reserve .sobelow-conf and .sobelow-skips for project settings and skips"
 
       true ->
         :ok
@@ -78,10 +150,15 @@ defmodule Sobelow.CLI do
     end
   end
 
-  defp render(report, settings) do
+  defp render(report, settings, opts) do
     options = [verbose: settings.verbose, github_workspace: workspace()]
     output = Report.render(report, settings.format, options)
-    write(settings.out, output)
+
+    if target = opts[:diff] do
+      diff(target, if(output, do: output <> "\n", else: ""))
+    else
+      write(settings.out, output)
+    end
 
     for diagnostic <- report.diagnostics do
       IO.puts(:stderr, diagnostic.message)
@@ -107,13 +184,51 @@ defmodule Sobelow.CLI do
     if output, do: IO.puts(output)
   end
 
-  defp write(path, output) do
-    case File.write(path, output || "") do
-      :ok ->
-        :ok
+  defp write(path, output), do: SafeWrite.write!(path, output || "")
 
-      {:error, reason} ->
-        raise ScanError, "Could not write #{path}: #{:file.format_error(reason)}"
+  # Launching Mix from an escript could load a different scanner or
+  # execute a target's mix.exs. Compare the actual output of this scan.
+  def diff(target, bytes) do
+    unless same_json?(target, bytes), do: show_diff(target, bytes)
+  end
+
+  defp same_json?(target, "{" <> _ = bytes) do
+    with true <- File.regular?(target),
+         {:ok, previous} <- File.read(target),
+         {:ok, report} <- Jason.decode(bytes) do
+      Jason.decode(previous) === {:ok, report}
+    else
+      _ -> false
     end
+  end
+
+  defp same_json?(_, _), do: false
+
+  defp show_diff(target, bytes) do
+    dir =
+      Path.join(
+        System.tmp_dir!(),
+        "sobelow-diff-" <> Base.encode16(:crypto.strong_rand_bytes(12))
+      )
+
+    File.mkdir!(dir)
+
+    try do
+      File.chmod!(dir, 0o700)
+      path = Path.join(dir, "scan")
+      File.write!(path, bytes, [:exclusive])
+
+      case System.cmd("diff", ["--", path, Path.expand(target)], stderr_to_stdout: true) do
+        {output, status} when status in [0, 1] -> IO.write(output)
+        {_, status} -> raise ScanError, "Could not compare Sobelow output. diff exited #{status}."
+      end
+    after
+      File.rm_rf(dir)
+    end
+  rescue
+    error in [ErlangError, File.Error] ->
+      reraise ScanError,
+              [message: "Could not compare Sobelow output. #{Exception.message(error)}"],
+              __STACKTRACE__
   end
 end

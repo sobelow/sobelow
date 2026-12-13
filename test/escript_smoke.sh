@@ -48,7 +48,7 @@ expect_status 1 --private --exit high --root test/fixtures/apps/basic --format g
 expect_status 0 --private --with-code --root test/fixtures/apps/basic --format quiet
 
 expect_status 1 --private --root "$scan_tmp/missing"
-grep -q 'application' "$scan_tmp/stderr"
+grep -q 'Scan root is not a directory' "$scan_tmp/stderr"
 expect_status 1 --private --format jsson
 grep -q 'Invalid --format' "$scan_tmp/stderr"
 expect_status 1 --private --exit high --root test/fixtures/apps/basic --format json
@@ -65,7 +65,13 @@ expect_status 0 --private --root "$scan_tmp/app" --format json --summary
 grep -q 'unparseable: 1' "$scan_tmp/stderr"
 expect_status 2 --private --root "$scan_tmp/app" --strict
 grep -q 'broken.ex' "$scan_tmp/stderr"
-rm "$scan_tmp/app/lib/broken.ex"
+printf 'retained\n' > "$scan_tmp/app/.sobelow-skips"
+expect_status 2 --root "$scan_tmp/app" --format json-v2 --mark-skip-all
+grep -q '"status": "partial"' "$scan_tmp/stdout"
+grep -q '"exit_status": 2' "$scan_tmp/stdout"
+grep -q 'complete scan is required' "$scan_tmp/stderr"
+test "$(cat "$scan_tmp/app/.sobelow-skips")" = retained
+rm "$scan_tmp/app/.sobelow-skips" "$scan_tmp/app/lib/broken.ex"
 
 mkdir -p "$scan_tmp/app/lib/basic_web/templates/page"
 printf '<%%= (1 %%>' > "$scan_tmp/app/lib/basic_web/templates/page/broken.html.eex"
@@ -90,8 +96,21 @@ expect_status 0 --private --root "$scan_tmp/baseline-only" --clear-skip
 printf '[invalid(\n' > "$scan_tmp/app/.sobelow-conf"
 expect_status 1 --private --root "$scan_tmp/app"
 grep -q 'configuration file' "$scan_tmp/stderr"
-# The experimental engine must remain an explicit opt-in. Exercise exits in
-# separate VMs so a broken halt path cannot terminate the unit test runner.
+# Exercise the default and explicit fallback in separate VMs.
+expect_status 0 --root test/fixtures/apps/basic --format json-v2
+cp "$scan_tmp/stdout" "$scan_tmp/default.json"
+expect_status 0 --engine next --root test/fixtures/apps/basic --format json-v2
+MIX_ENV=prod mix sobelow --root test/fixtures/apps/basic --format json-v2 > "$scan_tmp/mix.json"
+# Atom ordering can differ between Mix and escript VMs. Compare every value
+# and array position, allowing a different ordering of object properties.
+elixir -pa _build/prod/lib/jason/ebin -e '
+  [report] = System.argv() |> Enum.map(&(File.read!(&1) |> Jason.decode!())) |> Enum.uniq()
+  %{"engine" => "next", "status" => "complete"} = report
+' "$scan_tmp/default.json" "$scan_tmp/stdout" "$scan_tmp/mix.json"
+expect_status 0 --root test/fixtures/apps/basic --format json-v2 --diff "$scan_tmp/mix.json"
+test ! -s "$scan_tmp/stdout"
+expect_status 0 --engine legacy --private --root test/fixtures/apps/basic --format json
+grep -q '"total_findings": 10' "$scan_tmp/stdout"
 expect_status 0 --engine next --root test/fixtures/apps/basic --format json
 grep -q '"total_findings": 10' "$scan_tmp/stdout"
 expect_status 1 --engine next --root test/fixtures/apps/basic --exit high --format sarif
@@ -103,6 +122,9 @@ grep -q 'empty' "$scan_tmp/stderr"
 
 cp -R test/fixtures/apps/no_router "$scan_tmp/threshold"
 printf 'defmodule Paths do\n def read(p), do: File.read(p)\nend\n' > "$scan_tmp/threshold/lib/path.ex"
+expect_status 1 --root "$scan_tmp/threshold" --no-router --threshold high --exit low --format json
+grep -q '"total_findings": 0' "$scan_tmp/stdout"
+
 for engine in legacy next; do
   expected=0
   if [ "$engine" = next ]; then expected=1; fi
@@ -115,9 +137,9 @@ done
 mkdir -p "$scan_tmp/workspace/apps"
 cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/one"
 cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/two"
-expect_status 1 --private --workspace --root "$scan_tmp/workspace"
+expect_status 1 --private --engine legacy --workspace --root "$scan_tmp/workspace"
 grep -q 'Use --engine next' "$scan_tmp/stderr"
-workspace=(--no-config --engine next --workspace --root "$scan_tmp/workspace" --format json-v2)
+workspace=(--no-config --workspace --root "$scan_tmp/workspace" --format json-v2)
 expect_status 0 "${workspace[@]}" --write-baseline reviewed.json --baseline-owner team --baseline-reason checked
 grep -q '"unsuppressed": 20' "$scan_tmp/stdout"
 grep -q '"schema_version": 2' "$scan_tmp/stdout"

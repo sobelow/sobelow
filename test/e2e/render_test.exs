@@ -83,11 +83,8 @@ defmodule Sobelow.RenderTest do
     assert stderr =~ "partial"
   end
 
-  test "next rejects invalid requests and legacy write actions without side effects" do
+  test "next rejects invalid requests" do
     for {args, error} <- [
-          {["--mark-skip-all"], ~r/legacy/},
-          {["--clear-skip"], ~r/legacy/},
-          {["--save-config"], ~r/legacy/},
           {["--out", fixture_path("basic")], ~r/Could not write/},
           {["--ignore", "Unexpected"], ~r/Invalid scan option/}
         ] do
@@ -99,12 +96,12 @@ defmodule Sobelow.RenderTest do
     end
   end
 
-  test "a project cannot opt itself into the experiment or choose a next output destination" do
-    temp_fixture_file("basic", ".sobelow-conf", ~s([engine: "next", out: "unwanted.json"]))
+  test "a project cannot change the engine or choose a next output destination" do
+    temp_fixture_file("basic", ".sobelow-conf", ~s([engine: "legacy", out: "unwanted.json"]))
 
     assert capture_io(:stderr, fn ->
              assert_raise Mix.Error, ~r/explicit --out/, fn ->
-               Mix.Tasks.Sobelow.run(["--root", fixture_path("basic"), "--engine", "next"])
+               Mix.Tasks.Sobelow.run(["--root", fixture_path("basic")])
              end
            end) =~ "Ignoring `engine`"
   end

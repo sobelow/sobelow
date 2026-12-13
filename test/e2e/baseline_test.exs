@@ -231,7 +231,9 @@ defmodule Sobelow.BaselineTest do
     end
 
     for extra <- [~w(--format json-v2), ~w(--baseline example.json)] do
-      assert_raise Mix.Error, ~r/--engine next/, fn -> Mix.Tasks.Sobelow.run(extra) end
+      assert_raise Mix.Error, ~r/--engine next/, fn ->
+        Mix.Tasks.Sobelow.run(["--engine", "legacy" | extra])
+      end
     end
 
     refute File.exists?(Path.join(root, "other.json"))
