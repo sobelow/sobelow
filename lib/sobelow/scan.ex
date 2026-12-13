@@ -235,7 +235,7 @@ defmodule Sobelow.Scan do
     end
   end
 
-  def source(path), do: fetch({:source, Path.expand(path)}, fn -> File.read(path) end)
+  def source(path), do: fetch({:source, Path.expand(path)}, fn -> Sobelow.IO.read_file(path) end)
 
   def ignored_file?(path, ignored_files) do
     Path.expand(path) in ignored_files

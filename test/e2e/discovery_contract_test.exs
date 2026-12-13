@@ -65,6 +65,73 @@ defmodule Sobelow.DiscoveryContractTest do
     end
   end
 
+  test "an unreadable directory is counted once and cannot pass strict coverage", %{tmp_dir: dir} do
+    File.cp_r!(fixture_path("basic"), dir)
+    blocked = Path.join(dir, "lib/blocked")
+    File.mkdir!(blocked)
+    File.write!(Path.join(blocked, "example.ex"), "defmodule Example do end")
+    File.chmod!(blocked, 0o000)
+    on_exit(fn -> File.chmod(blocked, 0o700) end)
+
+    assert {:ok, report} = Sobelow.scan(root: dir, strict: true)
+    assert report.status == :partial
+    assert report.exit_status == 2
+    assert report.counts.unreadable == 1
+    assert report.findings != []
+    assert [%{file: ^blocked, status: :unreadable}] = report.diagnostics
+  end
+
+  test "cycles and dangling files cannot hide readable symlinked inputs", %{tmp_dir: dir} do
+    File.cp_r!(fixture_path("no_router"), dir)
+    File.mkdir!(Path.join(dir, "outside"))
+    File.write!(Path.join(dir, "outside/code.ex"), "def read(path), do: File.read(path)")
+    File.ln_s!("../outside", Path.join(dir, "lib/linked"))
+    File.ln_s!(".", Path.join(dir, "lib/cycle"))
+    File.ln_s!("missing", Path.join(dir, "lib/missing.ex"))
+    File.ln_s!("missing", Path.join(dir, "lib/missing.txt"))
+    File.write!(Path.join(dir, "lib/.hidden.ex"), "def invalid(")
+    assert {:ok, report} = Sobelow.scan(root: dir, strict: true, router: :none)
+    assert report.status == :partial
+    assert report.counts.unreadable == 2
+    assert report.counts.unparseable == 0
+    assert [%{path: "lib/linked/code.ex"}] = report.findings
+    assert Enum.map(report.diagnostics, &Path.basename(&1.file)) == ["cycle", "missing.ex"]
+  end
+
+  test "the compatibility listing helpers share source and template selection", %{tmp_dir: dir} do
+    for name <- ["file.ex", "view.html.heex", "image.jpg"] do
+      File.write!(Path.join(dir, name), "")
+    end
+
+    assert Sobelow.Utils.all_files(dir) == [Path.join(dir, "file.ex")]
+    assert Sobelow.Utils.template_files(dir) == [Path.join(dir, "view.html.heex")]
+  end
+
+  if System.find_executable("mkfifo") do
+    test "special sources and support files cannot block on an absent writer", %{tmp_dir: dir} do
+      File.cp_r!(fixture_path("basic"), dir)
+      input = Path.join(dir, "pipe")
+      assert {_, 0} = System.cmd("mkfifo", [input])
+
+      for relative <- ["lib/pipe.ex", "config/pipe.exs", ".sobelow-conf", ".sobelow-skips"] do
+        File.ln_s!(input, Path.join(dir, relative))
+      end
+
+      assert {:error, _} = Mix.Tasks.Sobelow.read_config_file(Path.join(dir, ".sobelow-conf"))
+      assert {:error, _} = Sobelow.scan(root: dir, baseline: "pipe")
+      assert {:ok, report} = Sobelow.scan(root: dir, strict: true, skip: true)
+      assert report.exit_status == 2
+      assert report.findings != []
+      assert report.counts.unreadable == 2
+
+      assert Enum.sort(Enum.map(report.diagnostics, & &1.status)) == [
+               :skip_file,
+               :unreadable,
+               :unreadable
+             ]
+    end
+  end
+
   test "definition-only scripts have no synthetic top-level check", %{tmp_dir: dir} do
     File.mkdir_p!(Path.join(dir, "priv"))
     File.cp!(Path.join(fixture_path("no_router"), "mix.exs"), Path.join(dir, "mix.exs"))

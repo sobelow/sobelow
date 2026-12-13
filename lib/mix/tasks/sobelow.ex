@@ -332,7 +332,7 @@ defmodule Mix.Tasks.Sobelow do
 
   @doc false
   def read_config_file(conf_file) do
-    case File.read(conf_file) do
+    case Sobelow.IO.read_file(conf_file) do
       {:ok, contents} -> parse_config_file(conf_file, contents)
       {:error, _} -> {:error, config_file_error(conf_file)}
     end
@@ -402,7 +402,7 @@ defmodule Mix.Tasks.Sobelow do
   defp load_config_file({:error, message}), do: fail(message)
 
   defp read_config_snapshot(conf_file) do
-    case File.read(conf_file) do
+    case Sobelow.IO.read_file(conf_file) do
       {:error, :enoent} = absent -> absent
       {:ok, _} = existing -> existing
       {:error, _} -> fail(config_file_error(conf_file))

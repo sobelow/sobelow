@@ -139,7 +139,7 @@ defmodule Sobelow.SkipFile do
   end
 
   defp read_skips(cfile) do
-    case File.read(cfile) do
+    case Sobelow.IO.read_file(cfile) do
       {:ok, contents} ->
         {:ok, contents |> String.split("\n") |> Enum.map(&String.trim/1)}
 
