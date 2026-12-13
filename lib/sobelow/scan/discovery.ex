@@ -9,6 +9,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Program.Script
   alias Sobelow.Registry
   alias Sobelow.Scan
+  alias Sobelow.Scan.SourceTree
   alias Sobelow.Utils
 
   def prepare(project_root, categories) do
@@ -20,14 +21,17 @@ defmodule Sobelow.Scan.Discovery do
     lib = project_root <> "lib"
     roots = if File.dir?(web), do: [web, lib], else: [lib]
     allowed = categories -- Sobelow.get_ignored()
-    source_paths = Enum.flat_map(roots, &Utils.all_files/1)
+    {sources, templates} = roots |> Enum.map(&SourceTree.list/1) |> Enum.unzip()
+    source_paths = Enum.concat(sources)
 
     extra_paths =
       if Sobelow.get_env(:include_scripts) do
         ["scripts", "priv"]
         |> Enum.map(&(project_root <> &1))
-        |> Enum.filter(&File.dir?/1)
-        |> Enum.flat_map(&Utils.all_files/1)
+        |> Enum.flat_map(fn path ->
+          {files, _} = SourceTree.list(path, optional: true, templates: false)
+          files
+        end)
       else
         []
       end
@@ -40,7 +44,7 @@ defmodule Sobelow.Scan.Discovery do
     # Prepare metadata before checks emit findings. Ignoring every source is
     # a valid selection, not the same as discovering no sources at all.
     source_files = get_meta_files(source_paths)
-    template_meta_files = get_meta_templates(roots)
+    template_meta_files = get_meta_templates(Enum.concat(templates))
     default_router = if web in roots, do: Path.join(web, "router.ex")
     {routers, endpoints} = get_phoenix_files(source_files, default_router)
     ignored_checks = if routers == [], do: no_router(), else: []
@@ -100,11 +104,10 @@ defmodule Sobelow.Scan.Discovery do
     if exists? and not ignored?, do: [file], else: []
   end
 
-  defp get_meta_templates(roots) do
+  defp get_meta_templates(paths) do
     ignored_files = Sobelow.get_env(:ignored_files)
 
-    roots
-    |> Enum.flat_map(&Utils.template_files/1)
+    paths
     |> Sobelow.Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
     |> Sobelow.Snapshot.prepare(:template, fn path ->

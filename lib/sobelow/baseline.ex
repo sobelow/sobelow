@@ -47,7 +47,7 @@ defmodule Sobelow.Baseline do
   def read!(request) do
     path = Path.expand(request.baseline, request.root)
 
-    with {:ok, bytes} <- File.read(path),
+    with {:ok, bytes} <- Sobelow.IO.read_file(path),
          {:ok, %{"version" => 2, "entries" => entries}} when is_list(entries) <-
            Jason.decode(bytes),
          true <- Enum.all?(entries, &entry?/1),

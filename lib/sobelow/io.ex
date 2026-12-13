@@ -3,6 +3,18 @@ defmodule Sobelow.IO do
   IO helpers. Mostly mirror Mix.Shell.IO, but Mix will not always be available
   to Sobelow.
   """
+  # Project inputs can be links. Follow links to regular files while
+  # keeping pipes and devices out of the synchronous read path.
+  @doc false
+  def read_file(path) do
+    case File.stat(path) do
+      {:ok, %{type: :regular}} -> File.read(path)
+      {:ok, %{type: :directory}} -> {:error, :eisdir}
+      {:ok, _} -> {:error, :einval}
+      error -> error
+    end
+  end
+
   def error(message) do
     IO.puts(:stderr, IO.ANSI.format([:red, :bright, message]))
   end

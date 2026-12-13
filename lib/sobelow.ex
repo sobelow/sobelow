@@ -99,7 +99,7 @@ defmodule Sobelow do
     |> Enum.flat_map(&apply(&1, :finding_modules, []))
   end
 
-  def save_config(conf_file), do: save_config(conf_file, File.read(conf_file))
+  def save_config(conf_file), do: save_config(conf_file, MixIO.read_file(conf_file))
 
   @doc false
   def save_config(conf_file, snapshot) do
@@ -141,7 +141,7 @@ defmodule Sobelow do
 
     if yes? do
       Sobelow.SafeWrite.transaction!(conf_file, fn ->
-        if File.read(conf_file) != snapshot do
+        if MixIO.read_file(conf_file) != snapshot do
           raise Sobelow.ScanError,
                 "#{conf_file} changed while preparing the save; retry the command."
         end

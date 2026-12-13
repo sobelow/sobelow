@@ -189,12 +189,14 @@ defmodule Sobelow.CLI do
   # Launching Mix from an escript could load a different scanner or
   # execute a target's mix.exs. Compare the actual output of this scan.
   def diff(target, bytes) do
+    unless File.regular?(target),
+      do: raise(ScanError, "Could not compare against #{target}. Expected a regular file.")
+
     unless same_json?(target, bytes), do: show_diff(target, bytes)
   end
 
   defp same_json?(target, "{" <> _ = bytes) do
-    with true <- File.regular?(target),
-         {:ok, previous} <- File.read(target),
+    with {:ok, previous} <- File.read(target),
          {:ok, report} <- Jason.decode(bytes) do
       Jason.decode(previous) === {:ok, report}
     else

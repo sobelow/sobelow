@@ -2,6 +2,7 @@ defmodule Sobelow.Utils do
   @moduledoc false
 
   alias Sobelow.Parse
+  alias Sobelow.Scan.SourceTree
 
   def controller?(uses) do
     has_use_type?(uses, :controller) or phoenix?(uses, :Controller)
@@ -55,47 +56,12 @@ defmodule Sobelow.Utils do
     |> String.replace_prefix("/", "")
   end
 
-  ## File listing
-  ## In normal situations, this shouldn't fail. However,
-  ## if there is a failure in path or app_name, it could
-  ## lead to an issue here. In these situations, the scan
-  ## will now proceed normally, but print an error message
-  ## for the user.
   def all_files(filepath, _directory \\ "") do
-    if File.dir?(filepath) do
-      extension = if Sobelow.get_env(:include_scripts), do: "{ex,exs}", else: "ex"
-
-      Path.wildcard(literal_directory(filepath) <> "/**/*." <> extension)
-      |> Enum.reject(fn path ->
-        !Sobelow.get_env(:include_mix_tasks) &&
-          String.contains?("/" <> Path.relative_to(path, filepath), "/mix/tasks/")
-      end)
-    else
-      warning = """
-      WARNING: Web directory was not found in the expected location.
-      This may be a result of non-standard directory structure, or use
-      of an umbrella project. All files in the "lib" directory were
-      scanned for vulnerabilities.
-      """
-
-      Sobelow.Scan.warn(warning)
-
-      []
-    end
+    filepath |> SourceTree.list(templates: false) |> elem(0)
   end
 
   def template_files(filepath, _directory \\ "") do
-    if File.dir?(filepath) do
-      Path.wildcard(literal_directory(filepath) <> "/**/*.html.{heex,eex}")
-    else
-      []
-    end
-  end
-
-  # Only the scanner-supplied suffix is a glob. A project named "[app]"
-  # must never discover sources or templates under a sibling named "a".
-  defp literal_directory(path) do
-    String.replace(path, ["\\", "[", "]", "{", "}", "?", "*"], &("\\" <> &1))
+    filepath |> SourceTree.list(optional: true) |> elem(1)
   end
 
   # Setup Utils
