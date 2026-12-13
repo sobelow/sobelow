@@ -22,7 +22,7 @@ defmodule Sobelow.Config.HTTPS do
   def run(dir_path, configs) do
     path = dir_path <> "prod.exs"
 
-    if File.exists?(path) && Enum.member?(configs, "prod.exs") do
+    if "prod.exs" in configs and File.exists?(path) and Parse.ast(path) != {} do
       statuses =
         Config.effective_app_configs(path)
         |> Enum.map(fn options ->

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+  * Keep configuration values and adjacent settings out of verbose
+    `Config.Secrets` findings. Existing secret fingerprints still match.
+  * Read `# sobelow_skip` from comments without rewriting strings or invalidating
+    source. Trailing comments cannot suppress the next declaration.
+  * Handle unrelated router calls and check HTML acceptance regardless of plug
+    order. Unparseable configuration produces a diagnostic without an HTTPS
+    conclusion. This can change reported findings.
+  * Preserve rule names in compact and Flycheck logs, keep the deprecated
+    `--with-code` warning on stderr, show check help in `--all-details` and
+    reject the retired `Misc.FilePath` check in `--only`.
+
   * Restore function-level `# sobelow_skip` comments above `@doc`, `@impl`,
     `@deprecated`, and matching `@spec` annotations. Previously suppressed
     findings could reappear under `--skip` and cause CI to exit with a failure.

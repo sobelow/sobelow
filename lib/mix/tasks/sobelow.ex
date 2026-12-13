@@ -90,7 +90,6 @@ defmodule Mix.Tasks.Sobelow do
   * Traversal.SendDownload
   * Misc
   * Misc.BinToTerm
-  * Misc.FilePath
   * RCE.EEx
   * RCE.CodeModule
   * RCE.File
@@ -216,7 +215,7 @@ defmodule Mix.Tasks.Sobelow do
     set_env(:verbose, verbose)
 
     if with_code = Keyword.get(opts, :with_code) do
-      Sobelow.IO.info("WARNING: --with-code is deprecated, please use --verbose instead.\n")
+      Sobelow.IO.warn("WARNING: --with-code is deprecated, please use --verbose instead.\n")
       set_env(:verbose, with_code)
     end
 
@@ -555,7 +554,7 @@ defmodule Mix.Tasks.Sobelow do
   # `--ignore` passes unknown names over in silence, but an allow-list that
   # names nothing real would run no checks at all and report a clean scan.
   defp validate_only!(only) do
-    case Enum.reject(only, &Sobelow.get_mod/1) do
+    case Enum.filter(only, &(Sobelow.get_mod(&1) in [nil, Sobelow.Misc.FilePath])) do
       [] -> :ok
       unknown -> fail("Invalid --only module: #{Enum.join(unknown, ", ")}")
     end

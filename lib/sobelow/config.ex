@@ -182,16 +182,22 @@ defmodule Sobelow.Config do
   def vuln_pipeline?({:pipeline, _, [_name, [do: block]]}, :headers) do
     plugs = get_plug_list(block)
     has_headers? = Enum.any?(plugs, &plug?(&1, :put_secure_browser_headers))
-    accepts = Enum.find_value(plugs, &get_plug_accepts/1)
 
-    !has_headers? && is_list(accepts) && Enum.member?(accepts, "html")
+    !has_headers? and
+      Enum.any?(plugs, fn plug ->
+        accepts = get_plug_accepts(plug)
+        is_list(accepts) and "html" in accepts
+      end)
   end
 
   def get_plug_accepts({:plug, _, [:accepts, {:sigil_w, _, opts}]}), do: parse_accepts(opts)
   def get_plug_accepts({:plug, _, [:accepts, accepts]}), do: accepts
   def get_plug_accepts(_), do: []
 
-  def parse_accepts([{:<<>>, _, [accepts | _]}, []]), do: String.split(accepts, " ")
+  def parse_accepts([{:<<>>, _, [accepts]}, []]) when is_binary(accepts),
+    do: String.split(accepts)
+
+  def parse_accepts(_), do: []
 
   def plug?({:plug, _, [type]}, type), do: true
   def plug?({:plug, _, [type, _]}, type), do: true
