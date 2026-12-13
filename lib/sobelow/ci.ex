@@ -21,7 +21,7 @@ defmodule Sobelow.CI do
 
       $ mix sobelow -i CI
   """
-  @submodules [Sobelow.CI.System, Sobelow.CI.OS]
+  @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
   def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do

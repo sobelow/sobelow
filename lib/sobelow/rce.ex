@@ -20,7 +20,7 @@ defmodule Sobelow.RCE do
 
       $ mix sobelow -i RCE
   """
-  @submodules [Sobelow.RCE.EEx, Sobelow.RCE.CodeModule, Sobelow.RCE.File, Sobelow.RCE.Compile]
+  @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
   def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do

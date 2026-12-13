@@ -1,0 +1,125 @@
+defmodule Sobelow.Registry do
+  @moduledoc false
+
+  # One ordered inventory drives CLI help, lookup, selection, SARIF and the
+  # execution plan. Never construct a module atom from project or CLI text.
+  @groups [
+    {Sobelow.XSS,
+     [
+       {Sobelow.XSS.SendResp, :function},
+       {Sobelow.XSS.ContentType, :function},
+       {Sobelow.XSS.Raw, :render},
+       {Sobelow.XSS.HTML, :function}
+     ]},
+    {Sobelow.SQL,
+     [
+       {Sobelow.SQL.Query, :function},
+       {Sobelow.SQL.Stream, :function}
+     ]},
+    {Sobelow.Traversal,
+     [
+       {Sobelow.Traversal.SendFile, :function},
+       {Sobelow.Traversal.FileModule, :function},
+       {Sobelow.Traversal.SendDownload, :function}
+     ]},
+    {Sobelow.RCE,
+     [
+       {Sobelow.RCE.EEx, :function},
+       {Sobelow.RCE.CodeModule, :function},
+       {Sobelow.RCE.File, :function},
+       {Sobelow.RCE.Compile, :function}
+     ]},
+    {Sobelow.Misc,
+     [
+       {Sobelow.Misc.BinToTerm, :function}
+     ]},
+    {Sobelow.Config,
+     [
+       {Sobelow.Config.CSRF, :router},
+       {Sobelow.Config.CSRFRoute, :router},
+       {Sobelow.Config.Headers, :router},
+       {Sobelow.Config.CSP, :router},
+       {Sobelow.Config.Secrets, :config},
+       {Sobelow.Config.HTTPS, :config},
+       {Sobelow.Config.HSTS, :config},
+       {Sobelow.Config.CSWH, :endpoint},
+       {Sobelow.Config.TLSVerify, :tls},
+       {Sobelow.Config.WeakTLS, :tls}
+     ]},
+    {Sobelow.CI,
+     [
+       {Sobelow.CI.System, :function},
+       {Sobelow.CI.OS, :function}
+     ]},
+    {Sobelow.DOS,
+     [
+       {Sobelow.DOS.StringToAtom, :function},
+       {Sobelow.DOS.ListToAtom, :function},
+       {Sobelow.DOS.BinToAtom, :function},
+       {Sobelow.DOS.DecodeAtoms, :function},
+       {Sobelow.DOS.Consult, :function},
+       {Sobelow.DOS.ModuleConcat, :function},
+       {Sobelow.DOS.Zip, :function},
+       {Sobelow.DOS.Decompression, :function},
+       {Sobelow.DOS.Tar, :function},
+       {Sobelow.DOS.XML, :function},
+       {Sobelow.DOS.CompressedFile, :function},
+       {Sobelow.DOS.Regex, :function}
+     ]},
+    {Sobelow.Crypto,
+     [
+       {Sobelow.Crypto.WeakHash, :function},
+       {Sobelow.Crypto.WeakCipher, :function},
+       {Sobelow.Crypto.WeakSignature, :function}
+     ]},
+    {Sobelow.Vuln,
+     [
+       {Sobelow.Vuln.PlugNull, :dependency},
+       {Sobelow.Vuln.CookieRCE, :dependency},
+       {Sobelow.Vuln.HeaderInject, :dependency},
+       {Sobelow.Vuln.Redirect, :dependency},
+       {Sobelow.Vuln.Coherence, :dependency},
+       {Sobelow.Vuln.Ecto, :dependency}
+     ]}
+  ]
+
+  @categories Enum.map(@groups, &elem(&1, 0))
+  @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))
+  @modules Enum.flat_map(@groups, fn {category, pairs} ->
+             [category | Enum.map(pairs, &elem(&1, 0))]
+           end)
+  @names Enum.map(@modules, fn module ->
+           module |> Module.split() |> tl() |> Enum.join(".")
+         end)
+  @active Map.new(Enum.zip(@names, @modules))
+          |> Map.put("Vuln.Plug", Sobelow.Vuln.CookieRCE)
+  @lookup Map.put(@active, "Misc.FilePath", Sobelow.Misc.FilePath)
+
+  def categories, do: @categories
+  def names, do: @names
+  def lookup(name), do: Map.get(@lookup, name)
+  def active?(name), do: Map.has_key?(@active, name)
+  def input(module), do: Map.fetch!(@inputs, module)
+  def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
+
+  def ignored(only, ignore) do
+    ignored = Enum.map(ignore, &lookup/1)
+
+    case Enum.map(only, &lookup/1) do
+      [] -> ignored
+      only -> ignored ++ Enum.flat_map(@categories, &unselected(&1, only))
+    end
+  end
+
+  # A selected check keeps its category, and a selected category keeps all
+  # of its checks. Explicit ignores take precedence in both cases.
+  defp unselected(category, only) do
+    checks = checks(category)
+
+    cond do
+      category in only -> []
+      Enum.any?(checks, &(&1 in only)) -> checks -- only
+      true -> [category | checks]
+    end
+  end
+end

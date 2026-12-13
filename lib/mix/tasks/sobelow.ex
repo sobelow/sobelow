@@ -58,62 +58,7 @@ defmodule Mix.Tasks.Sobelow do
 
   ## Supported modules
 
-  * XSS
-  * XSS.Raw
-  * XSS.SendResp
-  * XSS.ContentType
-  * XSS.HTML
-  * SQL
-  * SQL.Query
-  * SQL.Stream
-  * Config
-  * Config.CSRF
-  * Config.CSRFRoute
-  * Config.Headers
-  * Config.CSP
-  * Config.HTTPS
-  * Config.HSTS
-  * Config.Secrets
-  * Config.CSWH
-  * Config.TLSVerify
-  * Config.WeakTLS
-  * Vuln
-  * Vuln.CookieRCE
-  * Vuln.HeaderInject
-  * Vuln.PlugNull
-  * Vuln.Redirect
-  * Vuln.Coherence
-  * Vuln.Ecto
-  * Traversal
-  * Traversal.SendFile
-  * Traversal.FileModule
-  * Traversal.SendDownload
-  * Misc
-  * Misc.BinToTerm
-  * RCE.EEx
-  * RCE.CodeModule
-  * RCE.File
-  * RCE.Compile
-  * CI
-  * CI.System
-  * CI.OS
-  * Crypto
-  * Crypto.WeakHash
-  * Crypto.WeakCipher
-  * Crypto.WeakSignature
-  * DOS
-  * DOS.StringToAtom
-  * DOS.ListToAtom
-  * DOS.BinToAtom
-  * DOS.DecodeAtoms
-  * DOS.Consult
-  * DOS.ModuleConcat
-  * DOS.Zip
-  * DOS.Decompression
-  * DOS.Tar
-  * DOS.XML
-  * DOS.CompressedFile
-  * DOS.Regex
+  #{Enum.map_join(Sobelow.Registry.names(), "\n", &("* " <> &1))}
 
   """
   @switches [
@@ -554,7 +499,7 @@ defmodule Mix.Tasks.Sobelow do
   # `--ignore` passes unknown names over in silence, but an allow-list that
   # names nothing real would run no checks at all and report a clean scan.
   defp validate_only!(only) do
-    case Enum.filter(only, &(Sobelow.get_mod(&1) in [nil, Sobelow.Misc.FilePath])) do
+    case Enum.reject(only, &Sobelow.Registry.active?/1) do
       [] -> :ok
       unknown -> fail("Invalid --only module: #{Enum.join(unknown, ", ")}")
     end

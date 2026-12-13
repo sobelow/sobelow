@@ -20,14 +20,7 @@ defmodule Sobelow.Vuln do
 
       $ mix sobelow -i Vuln
   """
-  @submodules [
-    Sobelow.Vuln.PlugNull,
-    Sobelow.Vuln.CookieRCE,
-    Sobelow.Vuln.HeaderInject,
-    Sobelow.Vuln.Redirect,
-    Sobelow.Vuln.Coherence,
-    Sobelow.Vuln.Ecto
-  ]
+  @submodules Sobelow.Registry.checks(__MODULE__)
 
   alias Sobelow.{Finding, Print, Utils}
   use Sobelow.FindingType

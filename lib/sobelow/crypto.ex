@@ -13,7 +13,7 @@ defmodule Sobelow.Crypto do
 
       $ mix sobelow -i Crypto
   """
-  @submodules [Sobelow.Crypto.WeakHash, Sobelow.Crypto.WeakCipher, Sobelow.Crypto.WeakSignature]
+  @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
   def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do

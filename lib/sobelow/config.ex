@@ -30,31 +30,23 @@ defmodule Sobelow.Config do
       $ mix sobelow -i Config
   """
 
-  alias Sobelow.Config.CSP
-  alias Sobelow.Config.CSRF
-  alias Sobelow.Config.CSRFRoute
-  alias Sobelow.Config.CSWH
-  alias Sobelow.Config.Headers
   alias Sobelow.Parse
+  alias Sobelow.Registry
 
-  @submodules [
-    Sobelow.Config.CSRF,
-    Sobelow.Config.CSRFRoute,
-    Sobelow.Config.Headers,
-    Sobelow.Config.CSP,
-    Sobelow.Config.Secrets,
-    Sobelow.Config.HTTPS,
-    Sobelow.Config.HSTS,
-    Sobelow.Config.CSWH,
-    Sobelow.Config.TLSVerify,
-    Sobelow.Config.WeakTLS
-  ]
+  @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
   @skip_files ["dev.exs", "test.exs", "dev.secret.exs", "test.secret.exs"]
 
   def fetch(root, router, endpoints, files \\ []) do
-    allowed = Sobelow.allowed_checks(__MODULE__, @submodules)
+    __MODULE__
+    |> Sobelow.allowed_checks(@submodules)
+    |> inputs(root, router, endpoints, files)
+    |> Enum.each(fn {mod, args} -> apply(mod, :run, args) end)
+  end
+
+  @doc false
+  def inputs(allowed, root, router, endpoints, files) do
     ignored_files = Sobelow.get_env(:ignored_files) || []
 
     dir_path = root <> "config/"
@@ -81,26 +73,12 @@ defmodule Sobelow.Config do
           []
       end
 
-    Enum.each(allowed, fn mod ->
-      cond do
-        mod in [CSRF, CSRFRoute, Headers, CSP] ->
-          Enum.each(router, fn path ->
-            apply(mod, :run, [relative_path(path, root)])
-          end)
-
-        mod in [Sobelow.Config.TLSVerify, Sobelow.Config.WeakTLS] ->
-          mod.run(dir_path, configs, files)
-
-        mod in [CSWH] ->
-          Enum.each(endpoints, fn path ->
-            apply(mod, :run, [relative_path(path, root)])
-          end)
-
-        File.dir?(dir_path) ->
-          apply(mod, :run, [dir_path, configs])
-
-        true ->
-          nil
+    Enum.flat_map(allowed, fn mod ->
+      case Registry.input(mod) do
+        :router -> Enum.map(router, &{mod, [relative_path(&1, root)]})
+        :endpoint -> Enum.map(endpoints, &{mod, [relative_path(&1, root)]})
+        :tls -> [{mod, [dir_path, configs, files]}]
+        :config -> if File.dir?(dir_path), do: [{mod, [dir_path, configs]}], else: []
       end
     end)
   end

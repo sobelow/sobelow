@@ -22,11 +22,7 @@ defmodule Sobelow.Traversal do
 
       $ mix sobelow -i Traversal
   """
-  @submodules [
-    Sobelow.Traversal.SendFile,
-    Sobelow.Traversal.FileModule,
-    Sobelow.Traversal.SendDownload
-  ]
+  @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
 
