@@ -141,6 +141,13 @@ test "$comparison_status" -eq 1
 grep -q '"changed": true' "$scan_tmp/comparison"
 printf 'def missing(' > "$scan_tmp/threshold/lib/broken.ex"
 comparison_status=0
+"${compare[@]}" "$scan_tmp/threshold" > "$scan_tmp/comparison" \
+  2> "$scan_tmp/diagnostics" || comparison_status=$?
+test "$comparison_status" -eq 2
+grep -q '"reference_coverage"' "$scan_tmp/comparison"
+grep -q '"status": "partial"' "$scan_tmp/comparison"
+grep -q '"unparseable": 1' "$scan_tmp/comparison"
+comparison_status=0
 "${compare[@]}" --strict "$scan_tmp/threshold" > "$scan_tmp/comparison" \
   2> "$scan_tmp/diagnostics" || comparison_status=$?
 test "$comparison_status" -eq 2

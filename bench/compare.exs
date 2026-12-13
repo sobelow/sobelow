@@ -69,8 +69,19 @@ defmodule Sobelow.Benchmark.Compare do
     case {a, b, structured} do
       {{:ok, before}, {:ok, current}, {:ok, v2, code}} ->
         diff = Difference.compare(before, current, root)
-        status = if consistent?(current, v2, code), do: v2["status"], else: "inconsistent"
-        Map.merge(diff, Map.put(summary, :status, status))
+        coverage = Difference.reference_coverage(before)
+
+        status =
+          cond do
+            not consistent?(current, v2, code) -> "inconsistent"
+            coverage.status != "reported" -> coverage.status
+            true -> v2["status"]
+          end
+
+        diff
+        |> Map.merge(summary)
+        |> Map.put(:status, status)
+        |> Map.put(:reference_coverage, coverage)
 
       _ ->
         errors = for {:error, detail} <- [a, b, structured], do: detail
@@ -125,8 +136,17 @@ defmodule Sobelow.Benchmark.Compare do
     end
   end
 
-  defp valid?("json", %{"findings" => rows, "total_findings" => n}),
-    do: is_map(rows) and is_integer(n)
+  defp valid?("json", %{"findings" => rows, "total_findings" => n}) when is_map(rows) do
+    groups = Map.values(rows)
+
+    Enum.all?(groups, fn group ->
+      is_list(group) and
+        Enum.all?(group, fn
+          %{"type" => type, "file" => file} -> is_binary(type) and is_binary(file)
+          _ -> false
+        end)
+    end) and Enum.sum(Enum.map(groups, &length/1)) == n
+  end
 
   defp valid?("sarif", %{"runs" => [%{"results" => rows}]}), do: is_list(rows)
 

@@ -228,9 +228,35 @@ defmodule Sobelow.Benchmark do
 
     %{
       "findings" => length(findings),
-      "contracts_sha256" => contracts |> canonical() |> digest(),
+      "contracts_sha256" => contract_digest(contracts),
       "output_sha256" => rendered |> normalize(root) |> canonical() |> digest()
     }
+  end
+
+  # A large definition can appear in hundreds of rows. Keep one canonical
+  # copy per definition and check equality before sharing it. Sorting and
+  # the bytes included in the historical contract stay unchanged.
+  defp contract_digest(contracts) do
+    {canonical_rows, _} =
+      Enum.map_reduce(contracts, %{}, fn row, cache ->
+        key = {row.filename, row.fun_name, row.fun_line_no}
+        source = row.fun_source
+
+        {ast, cache} =
+          case Map.get(cache, key) do
+            {^source, ast} ->
+              {ast, cache}
+
+            _ ->
+              ast = canonical(source)
+              {ast, Map.put(cache, key, {source, ast})}
+          end
+
+        rest = canonical(Map.delete(row, :fun_source))
+        {Enum.sort([{:fun_source, ast} | rest]), cache}
+      end)
+
+    digest(canonical_rows)
   end
 
   defp digest(term),

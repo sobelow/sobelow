@@ -1,6 +1,34 @@
 defmodule Sobelow.Benchmark.Difference do
   @moduledoc false
 
+  # The frozen scanner always set executionSuccessful even if individual
+  # inputs failed. It has no v2 coverage counters. Report what it disclosed.
+  def reference_coverage(%{json: json, sarif: %{"runs" => [run]}, exits: exits}) do
+    invocations = Map.get(run, "invocations", [])
+
+    diagnostics =
+      for invocation <- invocations,
+          item <- Map.get(invocation, "toolExecutionNotifications", []),
+          do: get_in(item, ["descriptor", "id"]) || "unknown"
+
+    incomplete = ~w(unparseable unreadable analysis_error analysis_limit)
+
+    status =
+      cond do
+        exits.json != exits.sarif or json["total_findings"] != length(run["results"]) ->
+          "inconsistent"
+
+        exits.json == 2 or Enum.any?(invocations, &(&1["executionSuccessful"] == false)) or
+            Enum.any?(diagnostics, &(&1 in incomplete)) ->
+          "partial"
+
+        true ->
+          "reported"
+      end
+
+    %{status: status, diagnostics: Enum.frequencies(diagnostics)}
+  end
+
   # Compare multisets, including duplicate calls with identical legacy
   # fingerprints. Never write source, variable names or trace messages.
   def compare(old, new, root) do

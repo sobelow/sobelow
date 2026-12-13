@@ -40,6 +40,38 @@ defmodule Sobelow.BenchmarkDifferenceTest do
     assert Difference.compare(a, %{a | exits: %{json: 1, sarif: 1}}, "app").changed
   end
 
+  test "a successful legacy invocation can still report incomplete inputs" do
+    valid = input([], [])
+    assert %{status: "reported", diagnostics: %{}} = Difference.reference_coverage(valid)
+
+    notification = %{
+      "descriptor" => %{"id" => "unparseable"},
+      "message" => %{"text" => "CANARY"}
+    }
+
+    invocation = %{
+      "executionSuccessful" => true,
+      "toolExecutionNotifications" => [notification, notification]
+    }
+
+    partial = put_in(valid, [:sarif, "runs", Access.at(0), "invocations"], [invocation])
+    coverage = Difference.reference_coverage(partial)
+    assert coverage.status == "partial"
+    assert coverage.diagnostics == %{"unparseable" => 2}
+    refute inspect(coverage) =~ "CANARY"
+
+    failed =
+      put_in(valid, [:sarif, "runs", Access.at(0), "invocations"], [
+        %{"executionSuccessful" => false}
+      ])
+
+    assert Difference.reference_coverage(failed).status == "partial"
+    assert Difference.reference_coverage(input([finding(1)], [])).status == "inconsistent"
+
+    assert Difference.reference_coverage(put_in(valid, [:exits, :sarif], 1)).status ==
+             "inconsistent"
+  end
+
   test "location, fingerprint and trace retention count every SARIF occurrence" do
     row = %{"ruleId" => "SBLW001", "locations" => [1], "partialFingerprints" => %{"hash" => "a"}}
     other = Map.put(row, "codeFlows", ["CANARY"])
