@@ -233,6 +233,10 @@ defmodule Sobelow.Scan.Discovery do
       file_path: Path.expand(filename),
       scan_contexts: scan_contexts,
       flow_definitions: definitions,
+      signatures:
+        Map.new(definitions, fn definition ->
+          {definition.definition_key, Map.take(definition, [:module, :name, :arity, :visibility])}
+        end),
       controller?: Utils.controller?(use_funs),
       router?: Utils.router?(use_funs),
       is_endpoint?: Utils.endpoint?(use_funs),

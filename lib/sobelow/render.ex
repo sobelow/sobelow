@@ -2,7 +2,7 @@ defmodule Sobelow.Render do
   @moduledoc false
 
   alias Sobelow.{Print, Report, Utils}
-  alias Sobelow.Render.{Fields, Machine}
+  alias Sobelow.Render.{Fields, Machine, Structured}
 
   @version Mix.Project.config()[:version]
 
@@ -23,6 +23,9 @@ defmodule Sobelow.Render do
 
       "quiet" ->
         Machine.quiet(length(visible))
+
+      "json-v2" ->
+        Structured.json(report, visible, @version)
 
       "json" ->
         Machine.json(log(visible, &Fields.json/1), @version)

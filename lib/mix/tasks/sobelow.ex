@@ -13,6 +13,10 @@ defmodule Mix.Tasks.Sobelow do
   ## Command line options
 
   * `--engine` - Select `legacy` (default) or the experimental offline `next` analyzer
+  * `--baseline PATH` - Read reviewed v2 suppressions relative to the project root (next)
+  * `--write-baseline PATH` - Create a new v2 baseline from a complete next scan
+  * `--baseline-owner`, `--baseline-reason` and optional `--baseline-expires YYYY-MM-DD`
+    supply the review fields when creating a baseline
   * `--root -r` - Specify application root directory
   * `--verbose -v` - Show code snippets and available source-to-sink paths in text output
   * `--ignore -i` - Ignore modules
@@ -35,7 +39,7 @@ defmodule Mix.Tasks.Sobelow do
   * `--exit` - Return non-zero exit status
   * `--threshold` - Only return findings at or above a given confidence level
   * `--format` - Specify findings output format (`txt`, `json`, `sarif`, `github`,
-  `quiet`, `compact`, or `flycheck`)
+  `quiet`, `compact`, `flycheck`, or `json-v2` with the next engine)
   * `--quiet` - Return no output if there are no findings
   * `--compact` - Minimal, single-line findings
   * `--save-config` - Generates a configuration file based on command line options
@@ -64,6 +68,11 @@ defmodule Mix.Tasks.Sobelow do
   """
   @switches [
     engine: :string,
+    baseline: :string,
+    write_baseline: :string,
+    baseline_owner: :string,
+    baseline_reason: :string,
+    baseline_expires: :string,
     verbose: :boolean,
     with_code: :boolean,
     root: :string,
@@ -102,16 +111,18 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @cli_only_actions [
-    :engine,
-    :version,
-    :details,
-    :all_details,
-    :save_config,
-    :diff,
-    :clear_skip,
-    :mark_skip_all
-  ]
+  @next_options [:baseline, :write_baseline, :baseline_owner, :baseline_reason, :baseline_expires]
+  @cli_only_actions @next_options ++
+                      [
+                        :engine,
+                        :version,
+                        :details,
+                        :all_details,
+                        :save_config,
+                        :diff,
+                        :clear_skip,
+                        :mark_skip_all
+                      ]
 
   # For escript entry
   def main(argv) do
@@ -163,6 +174,10 @@ defmodule Mix.Tasks.Sobelow do
 
       next(settings, opts)
     else
+      if settings.format == "json-v2" or Keyword.take(opts, @next_options) != [] do
+        fail("Use --engine next for v2 reporting and baselines.")
+      end
+
       Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)
     end
   rescue
@@ -217,7 +232,7 @@ defmodule Mix.Tasks.Sobelow do
         fail("Use --engine legacy for --diff, --save-config or editing .sobelow-skips.")
 
       true ->
-        Sobelow.CLI.scan(settings)
+        Sobelow.CLI.scan(settings, opts)
     end
   end
 
@@ -255,6 +270,7 @@ defmodule Mix.Tasks.Sobelow do
     validate_choice!(opts, :format, [], [
       "txt",
       "json",
+      "json-v2",
       "sarif",
       "compact",
       "flycheck",
@@ -539,7 +555,7 @@ defmodule Mix.Tasks.Sobelow do
   defp out_format("", format), do: format
 
   defp out_format(_out, format) do
-    if format in ["json", "quiet", "sarif", "github"] do
+    if format in ["json", "json-v2", "quiet", "sarif", "github"] do
       format
     else
       "json"

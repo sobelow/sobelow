@@ -121,6 +121,14 @@ defmodule Sobelow.Config do
     |> Enum.map(fn {pipeline, _skips} -> pipeline end)
   end
 
+  @doc false
+  def pipeline_findings(filepath, check, evaluate) do
+    for {pipeline, skips} <- get_pipelines_with_skips(filepath),
+        result = evaluate.(pipeline) do
+      if skipped?(skips, check), do: %{result | suppression: :inline}, else: result
+    end
+  end
+
   defp get_pipelines_with_skips(filepath) do
     Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
       filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()

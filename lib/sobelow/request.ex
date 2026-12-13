@@ -12,6 +12,8 @@ defmodule Sobelow.Request do
   alias Sobelow.{Registry, ScanError}
 
   defstruct root: ".",
+            baseline: nil,
+            as_of: nil,
             only: [],
             ignore: [],
             ignore_files: [],
@@ -62,6 +64,8 @@ defmodule Sobelow.Request do
 
   def new!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
+  defp valid?(:as_of, value), do: is_nil(value) or match?(%Date{}, value)
+  defp valid?(:baseline, value), do: is_nil(value) or path?(value)
   defp valid?(:root, value), do: path?(value)
   defp valid?(:router, value), do: value in [nil, :none] or path?(value)
   defp valid?(:threshold, value), do: value in @levels

@@ -1,0 +1,128 @@
+defmodule Sobelow.Baseline do
+  @moduledoc """
+  Reviewable version 2 suppressions. The library reads one only when a
+  request specifies `:baseline`. `export/2` returns JSON and never writes
+  files. Entries identify individual findings, including the checked argument.
+  """
+
+  alias Sobelow.ScanError
+
+  @empty %{matched: [], expired: [], stale: [], unexamined: []}
+
+  @doc """
+  Export all unsuppressed findings from a complete report, including findings
+  below the display threshold. Supply a nonempty `:owner` and `:reason`.
+  Optional `:expires` is the first inactive UTC date in ISO 8601 format.
+  """
+  def export(%{status: :complete} = report, options) do
+    review = %{
+      "owner" => options[:owner],
+      "reason" => options[:reason],
+      "expires" => options[:expires]
+    }
+
+    if review?(review) do
+      entries =
+        Enum.map(report.findings, fn finding ->
+          Map.merge(review, %{
+            "id" => finding.semantic_id,
+            "file" => finding.path,
+            "rule_id" => finding.rule.id()
+          })
+        end)
+
+      Jason.encode(%{version: 2, entries: entries}, pretty: true)
+    else
+      {:error,
+       %ScanError{message: "Expected a baseline owner, reason and optional YYYY-MM-DD expiry"}}
+    end
+  end
+
+  def export(_, _), do: {:error, %ScanError{message: "A baseline requires a complete scan"}}
+
+  @doc false
+  def read!(%{baseline: nil}), do: []
+
+  def read!(request) do
+    path = Path.expand(request.baseline, request.root)
+
+    with {:ok, bytes} <- File.read(path),
+         {:ok, %{"version" => 2, "entries" => entries}} when is_list(entries) <-
+           Jason.decode(bytes),
+         true <- Enum.all?(entries, &entry?/1),
+         true <- Enum.uniq_by(entries, & &1["id"]) == entries do
+      entries
+    else
+      _ -> raise ScanError, "Cannot read a valid version 2 baseline from #{path}"
+    end
+  end
+
+  defp entry?(%{"id" => id, "file" => file, "rule_id" => rule} = entry) do
+    text?(id) and Regex.match?(~r/\Av2:[a-f0-9]{64}\z/, id) and
+      text?(file) and text?(rule) and review?(entry)
+  end
+
+  defp entry?(_), do: false
+
+  defp review?(entry) do
+    text?(entry["owner"]) and text?(entry["reason"]) and valid_date?(entry["expires"])
+  end
+
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
+  defp valid_date?(nil), do: true
+  defp valid_date?(date), do: is_binary(date) and match?({:ok, _}, Date.from_iso8601(date))
+
+  @doc false
+  def match([], _, _, _, _), do: {%{}, @empty}
+
+  def match(entries, findings, request, rules, status) do
+    by_id = Map.new(findings, &{&1.semantic_id, &1})
+    checked = MapSet.new(rules, & &1.id())
+    today = request.as_of || Date.utc_today()
+
+    results =
+      for entry <- entries do
+        id = entry["id"]
+        finding = Map.get(by_id, id)
+
+        state =
+          cond do
+            expired?(entry["expires"], today) ->
+              :expired
+
+            finding && finding.path == entry["file"] && finding.rule.id() == entry["rule_id"] ->
+              :matched
+
+            status != :complete or not MapSet.member?(checked, entry["rule_id"]) ->
+              :unexamined
+
+            excluded?(entry["file"], request) ->
+              :unexamined
+
+            true ->
+              :stale
+          end
+
+        {state, id, entry}
+      end
+
+    matches =
+      for {:matched, id, entry} <- results,
+          into: %{},
+          do: {id, Map.take(entry, ~w(owner reason expires))}
+
+    groups = Enum.group_by(results, &elem(&1, 0), &elem(&1, 1))
+    {matches, Map.merge(@empty, groups)}
+  end
+
+  defp expired?(nil, _), do: false
+  defp expired?(date, today), do: Date.compare(Date.from_iso8601!(date), today) != :gt
+
+  defp excluded?(file, request) do
+    path = Path.expand(file, request.root)
+
+    (not request.include_scripts and String.starts_with?(file, ["scripts/", "priv/"])) or
+      (not request.include_mix_tasks and String.contains?(file, "/mix/tasks/")) or
+      Enum.any?(request.ignore_files, &(Path.expand(&1, request.root) == path))
+  end
+end

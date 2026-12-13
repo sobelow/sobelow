@@ -14,9 +14,12 @@ defmodule Sobelow.Report do
     :status,
     :exit_status,
     :threshold,
+    :exit,
+    :strict,
     :counts,
     :stats,
     :rules,
+    :baseline,
     findings: [],
     suppressed: [],
     diagnostics: []
@@ -37,13 +40,18 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  def build(request, findings, suppressed, rules, coverage, stats) do
+  def build(request, results, rules, coverage, stats, {entries, keys}) do
     status = status(coverage, stats)
+    {matched, baseline} = Sobelow.Baseline.match(entries, results, request, rules, status)
+    {findings, suppressed} = partition(results, matched, keys)
 
     %__MODULE__{
       root: request.root,
+      baseline: baseline,
       rules: rules,
       threshold: request.threshold,
+      strict: request.strict,
+      exit: request.exit,
       findings: Enum.sort_by(findings, &order/1),
       suppressed: Enum.sort_by(suppressed, &order(&1.finding)),
       diagnostics: coverage.diagnostics,
@@ -52,6 +60,25 @@ defmodule Sobelow.Report do
       status: status,
       exit_status: decision(request, findings, status)
     }
+  end
+
+  defp partition(findings, matched, keys) do
+    Enum.reduce(findings, {[], []}, fn finding, {kept, suppressed} ->
+      review = Map.get(matched, finding.semantic_id)
+
+      reason =
+        cond do
+          finding.suppression -> finding.suppression
+          review -> :baseline
+          MapSet.member?(keys, finding.fingerprint) -> :fingerprint
+          MapSet.member?(keys, finding.legacy_fingerprint) -> :legacy_fingerprint
+          true -> nil
+        end
+
+      if reason,
+        do: {kept, [%{finding: finding, reason: reason, review: review} | suppressed]},
+        else: {[finding | kept], suppressed}
+    end)
   end
 
   defp order(finding) do

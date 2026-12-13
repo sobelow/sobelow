@@ -1,0 +1,95 @@
+defmodule Sobelow.Render.Structured do
+  @moduledoc false
+
+  alias Sobelow.Identity
+
+  # Explicit field selection keeps AST, snippets, literal values and the
+  # caller's incremental cache out of serialized reports.
+  def json(report, visible, version) do
+    Jason.encode!(
+      %{
+        schema_version: 2,
+        sobelow_version: version,
+        engine: "next",
+        status: report.status,
+        coverage: report.counts,
+        rules: Enum.map(report.rules, & &1.id()),
+        diagnostics: Enum.map(report.diagnostics, &diagnostic(&1, report.root)),
+        policy: %{
+          threshold: report.threshold,
+          exit: report.exit,
+          strict: report.strict,
+          exit_status: report.exit_status,
+          unsuppressed: length(report.findings),
+          by_confidence: Enum.frequencies_by(report.findings, & &1.confidence),
+          displayed: length(visible),
+          suppressed: length(report.suppressed)
+        },
+        findings: Enum.map(visible, &finding(&1, report.root)),
+        suppressed: Enum.map(report.suppressed, &suppression/1),
+        baseline: report.baseline
+      },
+      pretty: true
+    )
+  end
+
+  defp diagnostic(%{file: nil} = item, _root), do: item
+
+  defp diagnostic(%{file: file} = item, root) do
+    relative = Identity.relative(file, root)
+    %{item | file: relative, message: String.replace(item.message, file, relative)}
+  end
+
+  defp finding(item, root) do
+    %{
+      id: item.semantic_id,
+      rule_id: item.rule.id(),
+      type: item.type,
+      confidence: item.confidence,
+      location: location(item),
+      variable: label(item.vuln_variable),
+      attributes: attributes(item.attributes, root),
+      function: signature(item.scope),
+      call: signature(item.call),
+      evidence: %{
+        basis: item.evidence,
+        argument: item.argument,
+        paths: for(path <- item.code_flows, do: Enum.map(path, &step(&1, root)))
+      },
+      fingerprints: %{phash2: item.fingerprint, md5: item.legacy_fingerprint}
+    }
+  end
+
+  defp suppression(%{finding: item, reason: reason, review: review}) do
+    %{
+      id: item.semantic_id,
+      rule_id: item.rule.id(),
+      location: location(item),
+      reason: reason,
+      review: review
+    }
+  end
+
+  defp location(item) do
+    %{file: item.path, line: item.vuln_line_no, column: item.vuln_col_no}
+  end
+
+  defp step({path, line, column, message}, root) do
+    %{file: Identity.relative(path, root), line: line, column: column, message: message}
+  end
+
+  defp signature(%{module: parts} = info) when is_list(parts),
+    do: %{info | module: Enum.join(parts, ".")}
+
+  defp signature(info), do: info
+
+  defp attributes(attrs, root) do
+    Map.new(attrs, fn
+      {:template, path} -> {:template, Identity.relative(path, root)}
+      {k, v} -> {k, label(v)}
+    end)
+  end
+
+  defp label(value) when is_atom(value) or is_binary(value) or is_number(value), do: value
+  defp label(_), do: "dynamic"
+end

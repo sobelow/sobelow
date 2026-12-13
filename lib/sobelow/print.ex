@@ -7,6 +7,8 @@ defmodule Sobelow.Print do
     Enum.each(findings, fn finding -> add_finding(%{finding | rule: rule || finding.rule}) end)
   end
 
+  def add_finding(%Finding{suppression: :inline}), do: :ok
+
   def add_finding(%Finding{} = finding) do
     finding = Finding.fetch_fingerprint(finding)
 

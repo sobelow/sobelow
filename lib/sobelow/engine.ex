@@ -1,8 +1,10 @@
 defmodule Sobelow.Engine do
   @moduledoc false
 
-  alias Sobelow.Evidence
+  alias Sobelow.{Baseline, Evidence}
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
+  alias Sobelow.Identity
+  alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
   alias Sobelow.{ScanError, SkipFile}
   alias Sobelow.XSS.Raw
@@ -15,16 +17,18 @@ defmodule Sobelow.Engine do
   end
 
   defp run(request) do
+    entries = Baseline.read!(request)
     program = Program.prepare(request)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =
       settings(program) ++ dependencies(program) ++ functions(program) ++ templates(program)
 
-    {kept, suppressed} = partition(results, keys)
+    results = Identity.assign(results, request.root)
     Scan.finish_discovery()
 
-    {:ok, Report.build(request, kept, suppressed, program.rules, Scan.report(), Scan.stats())}
+    {:ok,
+     Report.build(request, results, program.rules, Scan.report(), Scan.stats(), {entries, keys})}
   end
 
   defp settings(%{settings: settings}) do
@@ -43,7 +47,7 @@ defmodule Sobelow.Engine do
       Enum.flat_map(file.scan_contexts, fn context ->
         meta =
           file
-          |> Map.take([:filename, :file_path, :live_renders])
+          |> Map.take([:filename, :file_path, :live_renders, :signatures])
           |> Map.merge(Map.delete(context, :functions))
           |> Map.put(:templates, &Scan.templates/1)
 
@@ -62,6 +66,8 @@ defmodule Sobelow.Engine do
         fun -> {fun, []}
       end
 
+    scope = Map.get(meta.signatures, Metadata.definition_key(fun))
+
     Lexical.with_context(meta.lexical, fn ->
       FunctionAnalysis.with_fun(fun, fn ->
         Enum.flat_map(checks, fn check ->
@@ -69,7 +75,7 @@ defmodule Sobelow.Engine do
 
           findings =
             invoke(check, args, meta.filename, fn finding ->
-              finding |> Evidence.grade(fun, meta) |> Script.original(meta)
+              %{finding | scope: scope} |> Evidence.grade(fun, meta) |> Script.original(meta)
             end)
 
           if check in skips or Registry.category(check) in skips,
@@ -113,22 +119,6 @@ defmodule Sobelow.Engine do
         |> prepare.()
         |> Finding.fetch_fingerprint()
       end)
-    end)
-  end
-
-  defp partition(findings, keys) do
-    Enum.reduce(findings, {[], []}, fn finding, {kept, suppressed} ->
-      reason =
-        finding.suppression ||
-          cond do
-            MapSet.member?(keys, finding.fingerprint) -> :fingerprint
-            MapSet.member?(keys, finding.legacy_fingerprint) -> :legacy_fingerprint
-            true -> nil
-          end
-
-      if reason,
-        do: {kept, [%{finding: finding, reason: reason} | suppressed]},
-        else: {[finding | kept], suppressed}
     end)
   end
 end

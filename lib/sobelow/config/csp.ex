@@ -52,10 +52,9 @@ defmodule Sobelow.Config.CSP do
     meta_file = Parse.ast(router) |> Parse.get_meta_funs()
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
-    Config.get_unskipped_pipelines(router, __MODULE__)
-    |> Enum.map(&check_vuln_pipeline(&1, meta_file))
-    |> Enum.map(&pipeline_finding(&1, finding))
-    |> Enum.reject(&is_nil/1)
+    Config.pipeline_findings(router, __MODULE__, fn pipeline ->
+      pipeline |> check_vuln_pipeline(meta_file) |> pipeline_finding(finding)
+    end)
   end
 
   def check_vuln_pipeline({:pipeline, _, [_name, [do: block]]} = pipeline, meta_file) do
