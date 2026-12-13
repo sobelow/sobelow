@@ -7,7 +7,7 @@ defmodule Sobelow.SkipFile do
   alias Sobelow.Fingerprint
 
   def clear(project_root) do
-    cfile = project_root <> @skips
+    cfile = Path.join(project_root, @skips)
 
     Sobelow.SafeWrite.transaction!(cfile, fn ->
       case File.rm(cfile) do
@@ -42,7 +42,7 @@ defmodule Sobelow.SkipFile do
   end
 
   def load(project_root) do
-    cfile = project_root <> @skips
+    cfile = Path.join(project_root, @skips)
 
     case read_skips(cfile) do
       {:ok, lines} ->
@@ -56,7 +56,7 @@ defmodule Sobelow.SkipFile do
   end
 
   def mark_all(project_root) do
-    cfile = project_root <> @skips
+    cfile = Path.join(project_root, @skips)
 
     case Fingerprint.new_skips() do
       [] ->
@@ -70,12 +70,25 @@ defmodule Sobelow.SkipFile do
           |> Map.new(fn {_details, finding, _} -> {finding.fingerprint, finding} end)
 
         skip_entries = Enum.map(new_fingerprints, &skip_entry(&1, Map.get(findings, &1)))
-        write_skips(cfile, skip_entries)
+        write_skips(cfile, skip_entries, Sobelow.get_env(:legacy_skips))
     end
   end
 
+  # The isolated engine already selected the visible findings and resolved
+  # their relative paths. It has no process-global fingerprint collector.
+  def mark_all(_root, [], _append?), do: :ok
+
+  def mark_all(root, findings, append?) do
+    entries =
+      findings
+      |> Enum.uniq_by(& &1.fingerprint)
+      |> Enum.map(&skip_entry(&1.fingerprint, &1))
+
+    write_skips(Path.join(root, @skips), entries, append?)
+  end
+
   defp skip_entry(fingerprint, %Finding{} = finding) do
-    filename = Sobelow.Scan.relative_filename(finding.filename)
+    filename = finding.path || Sobelow.Scan.relative_filename(finding.filename)
 
     if String.contains?(filename, [",", "\n", "\r"]) do
       fingerprint
@@ -86,7 +99,7 @@ defmodule Sobelow.SkipFile do
 
   defp skip_entry(fingerprint, nil), do: fingerprint
 
-  defp write_skips(cfile, entries) do
+  defp write_skips(cfile, entries, append?) do
     Sobelow.SafeWrite.transaction!(cfile, fn ->
       existing =
         case read_skips(cfile) do
@@ -99,7 +112,7 @@ defmodule Sobelow.SkipFile do
 
       cond do
         entries == [] -> :ok
-        Sobelow.get_env(:legacy_skips) -> append_skips(cfile, entries)
+        append? -> append_skips(cfile, entries)
         true -> rewrite_skips(cfile, existing, entries)
       end
     end)

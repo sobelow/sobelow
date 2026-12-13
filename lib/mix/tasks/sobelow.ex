@@ -12,7 +12,7 @@ defmodule Mix.Tasks.Sobelow do
 
   ## Command line options
 
-  * `--engine` - Select `legacy` (default) or the experimental offline `next` analyzer
+  * `--engine` - Select the offline `next` analyzer (default) or `legacy`
   * `--workspace` - Scan conventional umbrella children and shared config once (next)
   * `--baseline PATH` - Read reviewed v2 suppressions relative to the project root (next)
   * `--write-baseline PATH` - Create a new v2 baseline from a complete next scan
@@ -29,8 +29,9 @@ defmodule Mix.Tasks.Sobelow do
   * `--all-details` - Get all module details
   * `--private` - Skip update checks
   * `--summary` - Print file scan counts on stderr
-  * `--strict` - Exit when bad syntax is encountered
-  * `--mark-skip-all` - Mark all printed findings as skippable
+  * `--strict` - Return 2 for a partial scan after reporting available results
+  * `--out PATH` - Write a report to an explicit path relative to the working directory
+  * `--mark-skip-all` - Mark displayed findings as skippable after a complete single-project scan
   * `--clear-skip` - Clear configuration added by `--mark-skip-all`
   * `--legacy-skips` - Append to `.sobelow-skips` instead of rewriting it sorted
   * `--skip` - Skip functions/Phoenix pipelines flagged with `#sobelow_skip` or tagged with `--mark-skip-all`
@@ -107,6 +108,7 @@ defmodule Mix.Tasks.Sobelow do
     version: :boolean
   ]
 
+  @booleans for {key, :boolean} <- @switches, do: key
   @aliases [v: :verbose, r: :root, i: :ignore, d: :details, f: :format]
 
   # `.sobelow-conf` can configure a scan, but it cannot select an action that
@@ -151,6 +153,7 @@ defmodule Mix.Tasks.Sobelow do
 
     explicit_out = Keyword.get(opts, :out)
     root = Keyword.get(opts, :root, ".")
+    if root == "", do: fail("Expected a nonempty --root")
     config = Keyword.get(opts, :config, true)
     conf_file = root <> "/.sobelow-conf"
     save_config = Keyword.get(opts, :save_config)
@@ -174,14 +177,10 @@ defmodule Mix.Tasks.Sobelow do
     validate_scan_options!(opts)
 
     settings = get_opts(opts, root)
-    engine = opts |> Keyword.get(:engine, "legacy") |> String.downcase()
+    engine = opts |> Keyword.get(:engine, "next") |> String.downcase()
 
     if engine == "next" do
-      if settings.out not in [nil, ""] and is_nil(explicit_out) do
-        fail("The next engine requires an explicit --out. Pass --no-config to print to stdout.")
-      end
-
-      next(settings, opts)
+      Sobelow.CLI.run(settings, opts, conf_file, snapshot, explicit_out)
     else
       if settings.format == "json-v2" or Keyword.take(opts, @next_options) != [] do
         fail("Use --engine next for workspaces, v2 reporting and baselines.")
@@ -227,25 +226,6 @@ defmodule Mix.Tasks.Sobelow do
     end
   end
 
-  defp next(settings, opts) do
-    cond do
-      settings.version ->
-        Sobelow.version()
-
-      opts[:all_details] ->
-        Sobelow.all_details()
-
-      settings.details ->
-        Sobelow.details(settings.details)
-
-      opts[:diff] || opts[:save_config] || settings.mark_skip_all || settings.clear_skip ->
-        fail("Use --engine legacy for --diff, --save-config or editing .sobelow-skips.")
-
-      true ->
-        Sobelow.CLI.scan(settings, opts)
-    end
-  end
-
   defp fail(message) do
     if Code.ensure_loaded?(Mix) do
       Mix.raise(message)
@@ -273,6 +253,12 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp validate_scan_options!(opts) do
+    # CLI values have been checked by OptionParser. A quoted config can also
+    # contain AST nodes. Validate the merged values before expanding paths.
+    for {key, value} <- opts, not valid_setting?(key, value) do
+      fail("Invalid value for --#{String.replace(to_string(key), "_", "-")} in scan settings.")
+    end
+
     validate_choice!(opts, :engine, [], ["legacy", "next"])
     validate_choice!(opts, :exit, [false, nil, :low, :medium, :high], ["low", "medium", "high"])
     validate_choice!(opts, :threshold, [:low, :medium, :high], ["low", "medium", "high"])
@@ -288,6 +274,15 @@ defmodule Mix.Tasks.Sobelow do
       "github"
     ])
   end
+
+  defp valid_setting?(key, value) when key in @booleans, do: is_boolean(value)
+  defp valid_setting?(:router, value), do: value in [nil, :none] or is_binary(value)
+  defp valid_setting?(:out, value), do: is_nil(value) or is_binary(value)
+
+  defp valid_setting?(key, value) when key in [:ignore, :only, :ignore_files],
+    do: is_binary(value) or (is_list(value) and Enum.all?(value, &is_binary/1))
+
+  defp valid_setting?(_, _), do: true
 
   defp validate_choice!(opts, key, atoms, strings) do
     if Keyword.has_key?(opts, key) do
@@ -312,30 +307,9 @@ defmodule Mix.Tasks.Sobelow do
   def run_diff(argv) do
     {target, args} = diff_args(argv)
 
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "sobelow-diff-" <> Base.encode16(:crypto.strong_rand_bytes(12))
-      )
-
-    File.mkdir!(dir)
-
-    try do
-      case System.cmd("mix", ["sobelow" | args]) do
-        {output, 0} ->
-          path = Path.join(dir, "scan")
-          File.write!(path, output)
-
-          case System.cmd("diff", ["--", path, Path.expand(target)]) do
-            {diff, status} when status in [0, 1] -> IO.write(diff)
-            {_, status} -> fail("Could not compare Sobelow output: diff exited #{status}.")
-          end
-
-        {_, status} ->
-          fail("Could not compare Sobelow output: scan exited #{status}.")
-      end
-    after
-      File.rm_rf(dir)
+    case System.cmd("mix", ["sobelow" | args]) do
+      {output, 0} -> Sobelow.CLI.diff(target, output)
+      {_, status} -> fail("Could not compare Sobelow output: scan exited #{status}.")
     end
   end
 
@@ -494,7 +468,7 @@ defmodule Mix.Tasks.Sobelow do
 
     ignored =
       case Keyword.get(opts, :ignore, []) do
-        ignore_str when is_binary(ignore_str) -> String.split(ignore_str, ",")
+        ignore_str when is_binary(ignore_str) -> String.split(ignore_str, ",", trim: true)
         ignore -> ignore
       end
 

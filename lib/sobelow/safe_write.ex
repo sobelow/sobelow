@@ -25,6 +25,29 @@ defmodule Sobelow.SafeWrite do
     end
   end
 
+  # A report must not overwrite its review input, including via a hard link,
+  # a file symlink, or two names for the same parent of a new file.
+  def same_file?(left, right) do
+    Path.expand(left) == Path.expand(right) or same_inode?(left, right) or
+      same_destination?(target(left, 0), target(right, 0))
+  end
+
+  defp same_destination?({:ok, left, _}, {:ok, right, _}) do
+    Path.basename(left) == Path.basename(right) and
+      same_inode?(Path.dirname(left), Path.dirname(right))
+  end
+
+  defp same_destination?(_, _), do: false
+
+  defp same_inode?(left, right) do
+    with {:ok, a} <- File.stat(left), {:ok, b} <- File.stat(right) do
+      a.inode != 0 and a.inode == b.inode and a.major_device == b.major_device and
+        a.minor_device == b.minor_device
+    else
+      _ -> false
+    end
+  end
+
   def write(path, contents) do
     with {:ok, target, mode} <- target(path, 0) do
       suffix = :crypto.strong_rand_bytes(12) |> Base.encode16(case: :lower)

@@ -86,7 +86,10 @@ defmodule SobelowTest.E2E.GithubTest do
   test "an absolute root works outside Actions without changing logged findings" do
     {_stdout, _stderr} = scan_io("basic", format: "github")
     original = Sobelow.FindingLog.log()
-    output = cli_scan(Path.expand(fixture_path("basic")))
+    absolute_root = Path.expand(fixture_path("basic"))
+    output = cli_scan(absolute_root)
+    assert Sobelow.FindingLog.log() == original
+    assert output == cli_scan(absolute_root, ["--engine", "legacy"])
 
     assert output =~
              "file=test/fixtures/apps/basic/lib/basic_web/controllers/page_controller.ex,"

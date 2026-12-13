@@ -11,6 +11,11 @@ defmodule Sobelow.CLIBehaviorTest do
       end)
 
     assert output =~ "--with-code is deprecated"
+
+    assert capture_io(fn ->
+             Mix.Tasks.Sobelow.run(~w(--engine legacy --version --private --verbose))
+           end) =~ to_string(Application.spec(:sobelow, :vsn))
+
     assert Sobelow.get_env(:verbose)
   end
 
@@ -35,7 +40,16 @@ defmodule Sobelow.CLIBehaviorTest do
 
   test "an empty output path retains the selected human output format" do
     capture_io(fn ->
-      Mix.Tasks.Sobelow.run(["--private", "--version", "--out", "", "--format", "txt"])
+      Mix.Tasks.Sobelow.run([
+        "--engine",
+        "legacy",
+        "--private",
+        "--version",
+        "--out",
+        "",
+        "--format",
+        "txt"
+      ])
     end)
 
     assert Sobelow.get_env(:format) == "txt"
