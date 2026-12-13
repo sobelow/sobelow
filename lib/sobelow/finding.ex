@@ -18,6 +18,9 @@ defmodule Sobelow.Finding do
     :argument,
     :evidence,
     :call,
+    :scope,
+    :semantic_id,
+    :path,
     :suppression,
     attributes: %{},
     code_flows: []

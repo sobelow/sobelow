@@ -26,9 +26,15 @@ defmodule Sobelow.Config.TLSOptions do
     ast = Parse.ast(path)
 
     Lexical.with_context(Lexical.index(path, ast).calls, fn ->
-      ast
-      |> check.parse_def(skipped)
-      |> Enum.map(&finding(type, path, &1))
+      matches = check.parse_def(ast, skipped)
+      active = Enum.map(matches, &finding(type, path, &1))
+
+      if Sobelow.Scan.next?() and MapSet.size(skipped) > 0 do
+        ignored = check.parse_def(ast) -- matches
+        active ++ Enum.map(ignored, &%{finding(type, path, &1) | suppression: :inline})
+      else
+        active
+      end
     end)
   end
 

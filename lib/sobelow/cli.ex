@@ -1,11 +1,14 @@
 defmodule Sobelow.CLI do
   @moduledoc false
 
-  alias Sobelow.{Report, Request, ScanError}
+  alias Sobelow.{Baseline, Report, Request, ScanError}
 
-  def scan(settings) do
+  def scan(settings, opts) do
+    validate_baseline!(settings, opts)
+
     request = %Request{
       root: settings.root,
+      baseline: opts[:baseline],
       only: settings.only,
       ignore: settings.ignored,
       ignore_files: settings.ignored_files,
@@ -20,8 +23,54 @@ defmodule Sobelow.CLI do
 
     case Sobelow.scan(request) do
       {:ok, report} ->
+        if opts[:write_baseline], do: create_baseline!(report, opts)
         render(report, settings)
         if report.exit_status != 0, do: System.halt(report.exit_status)
+
+      {:error, error} ->
+        raise error
+    end
+  end
+
+  defp validate_baseline!(settings, opts) do
+    path = opts[:write_baseline] || opts[:baseline]
+    review = Keyword.take(opts, [:baseline_owner, :baseline_reason, :baseline_expires])
+
+    cond do
+      opts[:write_baseline] && opts[:baseline] ->
+        raise ScanError, "Choose either --write-baseline or --baseline"
+
+      opts[:write_baseline] == "" ->
+        raise ScanError, "Expected a path for --write-baseline"
+
+      is_nil(opts[:write_baseline]) and review != [] ->
+        raise ScanError, "Review options require --write-baseline"
+
+      path && settings.out not in [nil, ""] &&
+          Path.expand(path, settings.root) == Path.expand(settings.out) ->
+        raise ScanError, "A report and its baseline must have different paths"
+
+      true ->
+        :ok
+    end
+  end
+
+  defp create_baseline!(report, opts) do
+    path = Path.expand(opts[:write_baseline], report.root)
+
+    case Baseline.export(report,
+           owner: opts[:baseline_owner],
+           reason: opts[:baseline_reason],
+           expires: opts[:baseline_expires]
+         ) do
+      {:ok, bytes} ->
+        case File.write(path, bytes <> "\n", [:exclusive]) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            raise ScanError, "Could not create #{path}: #{:file.format_error(reason)}"
+        end
 
       {:error, error} ->
         raise error

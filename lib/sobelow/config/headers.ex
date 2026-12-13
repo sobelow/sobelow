@@ -39,9 +39,9 @@ defmodule Sobelow.Config.Headers do
   def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
-    Config.get_unskipped_pipelines(router, __MODULE__)
-    |> Stream.filter(&vuln_pipeline?/1)
-    |> Enum.map(&pipeline_finding(&1, finding))
+    Config.pipeline_findings(router, __MODULE__, fn pipeline ->
+      if vuln_pipeline?(pipeline), do: pipeline_finding(pipeline, finding)
+    end)
   end
 
   defp vuln_pipeline?(pipeline) do
