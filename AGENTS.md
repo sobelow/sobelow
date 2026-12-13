@@ -11,19 +11,32 @@ Sobelow is a security-focused static analyser for Elixir and Phoenix. It parses
 source to AST with `Code.string_to_quoted/2`, walks it with `Macro.prewalk/3`
 looking for known-dangerous shapes, and reports findings with a confidence level.
 
-It ships two entry points that share all logic:
+Both command-line entry points select `legacy` by default and accept `--engine next`.
 
 - `mix sobelow` — the Mix task (`lib/mix/tasks/sobelow.ex`)
 - an escript — same module, via `main/1`
+
+`Sobelow.scan/1` runs the isolated engine directly. Keep the default selection
+and existing CLI contracts intact during the comparison. Run the two-executable
+comparison from this checkout as described in `bench/README.md`.
 
 ## Layout
 
 ```
 lib/
   mix/tasks/sobelow.ex      CLI: option parsing, .sobelow-conf merge, dispatch
-  sobelow.ex                Public facade, reporting options, module-name registry
+  sobelow.ex                Public facade, library scan API and legacy reporting options
   sobelow/
-    scanner.ex              Scan phases, worker lifecycle, output and exit status
+    scanner.ex              Legacy phases, worker lifecycle, output and exit status
+    cli.ex                  Next CLI output, baseline creation and process exit
+    request.ex, report.ex   Validated library input, coverage and CI decisions
+    engine.ex, program.ex   Isolated orchestration, prepared files and rule inputs
+    registry.ex             Canonical categories, aliases, inputs and argument indices
+    workspace.ex            Conventional umbrella child discovery
+    evidence.ex             Argument-specific confidence and its basis
+    identity.ex, baseline.ex  Semantic IDs and explicit versioned reviews
+    snapshot.ex             Caller-owned, content-keyed local artifacts
+    render/                 Legacy fields, machine formats and versioned JSON
     scan.ex                 Scan-local cache, settings, diagnostics and statistics
     scan/discovery.ex       Source discovery, file/module metadata, router selection
     skip_file.ex            Skip-file loading, sorting and persistence
@@ -36,7 +49,7 @@ lib/
     parse/template.ex       EEx/HEEx expressions and render assignments
     print.ex                Human-readable output and confidence grading
     finding.ex              %Finding{} struct, fingerprints, `use Sobelow.Finding`
-    finding_log.ex          Findings collector; json/1 and sarif/1 renderers
+    finding_log.ex          Legacy collector and renderer adapters
     meta_log.ex             Template state
     fingerprint.ex          Skip-list state
     config.ex               Config-file category + config parsing helpers
@@ -75,7 +88,8 @@ is a breaking change for downstream users and belongs in its own PR.
 ## Adding a check
 
 A check is a module that sets two attributes, calls `use Sobelow.Finding`, and
-implements `run/N`. `lib/sobelow/traversal/send_file.ex` is a representative example:
+implements `findings/N` and a compatible `run/N` wrapper. This example follows
+`lib/sobelow/traversal/send_file.ex`.
 
 ```elixir
 defmodule Sobelow.Traversal.SendFile do
@@ -94,12 +108,16 @@ defmodule Sobelow.Traversal.SendFile do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  alias Sobelow.Parse.Flow
+
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
     Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
-    |> Enum.each(&Print.add_finding(&1))
+    |> Finding.multi_from_def(fun, parse_def(fun), Flow.for_argument(meta_file, 2))
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)
@@ -113,11 +131,11 @@ end
 `use Sobelow.Finding` aliases `Finding`, `Parse`, `Print`, and `Utils` for you, and
 defines `details/0`, `id/0`, and `rule/0`.
 
-**The arity of `run/N` is set by the parent category, not by convention.** Each
-category module defines `get_vulns/4` and decides what to pass along —
-`Sobelow.Traversal` calls `run/2`, `Sobelow.XSS` calls `run/4`, and the
-config-file categories call `run/1` or `run/2` with paths instead of an AST. Match
-the sibling checks in the category you are adding to.
+**Use the same inputs for `run/N` and `findings/N`.** The parent category
+controls legacy invocation. Match its existing arity and the registered input
+kind. Most function checks take a definition and metadata. `XSS.Raw` takes
+four arguments, and the TLS checks take three. The isolated engine calls
+`findings/N` directly and expects a list of `%Sobelow.Finding{}` values.
 
 The index passed to `Parse.get_fun_vars_and_meta/3,4` is the zero-based position of
 the tainted argument in the function being flagged. Note the comment above
@@ -131,37 +149,29 @@ index is explained.
 grep -rh "@uid" lib/ | sort -n -k2
 ```
 
-**`@finding_type` must be `"<Module.Check>: <description>"`.** The `:`-split is
-load-bearing — `Sobelow.Finding.rule/0` uses it to build the SARIF rule name, and
-`FindingLog.format_sarif/1` uses the prefix to look the module back up.
+Keep `@finding_type` in the form `"<Module.Check>: <description>"`.
+Rule help and the fallback for callers that provide only a type depend on
+that prefix. Preserve stable names, UIDs and legacy aliases.
 
-### Register the check in all three places
+### Register the check
 
-Missing any one of these fails silently:
-
-1. `@submodules` in the parent category module (e.g. `lib/sobelow/traversal.ex`) —
-   without this the check never runs.
-2. `Sobelow.get_mod/1` in `lib/sobelow.ex` — without this `--ignore`,
-   `# sobelow_skip`, and the SARIF `ruleId` all silently stop working for it.
-3. The "Supported modules" list in the `@moduledoc` of
-   `lib/mix/tasks/sobelow.ex` — this is what `mix help sobelow` prints.
+Add the module to its ordered group in `Sobelow.Registry`. Select its input
+kind and use `{:function, index}` for a fixed zero-based argument position.
+For checks that examine multiple positions, set `argument` on each finding.
+The registry supplies category membership, lookups, CLI help and selection.
+Add positive and negative controls to the migration fixtures and test the
+check individually, in the full scan and with skips. If extending TLS option
+matching, update the shared literal prefilter and test nested inputs.
 
 ### Output formats
 
-Do not call `IO.puts` from a check. Route findings through `Print.add_finding/1`,
-which dispatches on `Sobelow.format()`. If a check needs extra fields beyond
-type/file/line/variable, follow the pattern in `Sobelow.Config.Secrets.add_finding/5`:
-a `case Sobelow.format()` with a branch per format, using
-`Print.print_custom_finding_metadata/2` for `"txt"`.
-
-Every branch must be handled: `"json"`, `"txt"`, `"compact"`, `"flycheck"`, and a
-catch-all `_` that only logs. `"sarif"` is rendered from the log, not per-finding —
-`Sobelow.format/0` maps it to `"json"`.
-
-The `"github"` format also renders from the collected log, via
-`FindingLog.github/0`. The catch-all branch retains findings for this format.
-Rewrite GitHub annotation locations only when rendering; original finding
-filenames and fingerprints must stay intact.
+Keep `findings/N` independent of rendering, logging and process exits. Put
+rule-specific data into `attributes`. `Sobelow.Render.Fields` maps it to the
+historical JSON and text fields. `Sobelow.Render.Machine` owns JSON, SARIF,
+GitHub annotations and quiet output. `Sobelow.Print` formats human output.
+`Sobelow.Render.Structured` explicitly selects v2 fields. Keep raw source,
+configuration values, snapshots and exception payloads out of that format.
+Rewrite annotation locations only during rendering.
 
 ### Confidence
 
@@ -174,6 +184,10 @@ enclosing function's parameters (or `conn.params`), i.e. plausibly user-controll
 - an explicit atom (`:low`) — pin it, skipping the grading
 
 The common idiom is to pin `:low` outside controllers and let it grade inside them.
+
+The next engine applies `Sobelow.Evidence` to function results. Test the basis,
+argument, confidence and available paths separately. Changes in renderer must
+not alter any of these decisions.
 
 Sobelow deliberately over-reports; when unsure, emit a low-confidence finding
 rather than nothing.
@@ -194,6 +208,11 @@ These are the invariants the crash-class bug fixes established. Preserve them.
 - **Prefer total functions over pattern matches that assume success.** Several past
   bugs were `{a, b} = some_call()` where `some_call()` had a scalar fallback.
 
+The library never halts, mutates application settings or writes files. Record
+diagnostics in the scan and let `Report` evaluate strictness. Rebuild links
+and policy on every invocation. Cache only successful file-local artifacts
+and bump the snapshot schema when their shape or meaning changes.
+
 ## Fingerprints and skips
 
 `Finding.fingerprint/1` is `:erlang.phash2([type, vuln_source, filename, vuln_line_no])`.
@@ -205,6 +224,10 @@ change moves reported line numbers, say so explicitly in the CHANGELOG. There is
 `legacy_fingerprint` (md5) kept for backwards compatibility with older skip files —
 follow that precedent rather than breaking people.
 
+`Sobelow.Identity` adds a separate v2 key. Keep the inputs to both historical
+hashes untouched. Exercise path relocation, duplicates and argument identity
+when changing review behavior.
+
 ## Tests
 
 - End-to-end: `use Sobelow.ScanCase`, then `scan("<fixture app>")` returns the
@@ -212,7 +235,9 @@ follow that precedent rather than breaking people.
   `findings_for/2`, `scan_io/2` for raw stdout/stderr, `temp_fixture_file/3` for
   files that must not be committed in a broken state.
 - These tests must be `async: false` — the scan pipeline uses named processes and
-  application env.
+  application env. Isolated scans also have a concurrent-request stress test.
+  Run the standalone smoke script separately because some ExUnit cases
+  temporarily add files under the shared fixture roots.
 - Unit: single-file fixtures under `test/fixtures/<check>/` exercising the check's
   parsing helpers directly. See `test/config/csrf_test.exs`.
 

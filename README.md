@@ -45,6 +45,7 @@ features or security checks, please open an issue!
 ## Table of Contents
 - [Installation](#installation)
   - [To Use](#to-use)
+- [Experimental analysis engine](#experimental-analysis-engine)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
 - [False Positives](#false-positives)
@@ -83,10 +84,53 @@ following from the project root:
 
     $ mix sobelow
 
+## Experimental analysis engine
+
+This branch keeps `legacy` as the default. To try the new engine on the
+same project, run both commands from this checkout after `mix deps.get`.
+Use a trusted scanner build and set `--root` to the directory to inspect.
+
+```sh
+mix sobelow --engine legacy --private --no-config --root test/fixtures/apps/basic --format json
+mix sobelow --engine next --no-config --root test/fixtures/apps/basic --format json-v2
+```
+
+Use `--format json` on both sides to compare the existing JSON contract.
+The additional `json-v2` format reports coverage, diagnostics, checked
+arguments, evidence paths, stable review IDs, suppressions and the CI decision.
+See `bench/README.md` for the two-executable comparison, including how to
+compare against an independent build of the base revision.
+
+**Try the new engine outside a blocking CI job first.** It can change confidence
+when it follows an argument through helpers. With `--include-scripts` it also
+checks top-level expressions. The `--threshold` display filter never hides a
+finding from the `--exit` decision in `next`. A partial strict scan returns the
+available results with status 2. Empty and failed scans always return 2.
+
+The library API works offline and supports concurrent requests. It reads files
+without loading the target Mix project, starting named collectors, writing
+output or halting the VM. A completed report can be rendered more than once.
+
+```elixir
+{:ok, report} = Sobelow.scan(root: "test/fixtures/apps/basic", strict: true, exit: :high)
+visible = Sobelow.Report.visible(report)
+json = Sobelow.Report.render(report, "json-v2")
+sarif = Sobelow.Report.render(report, "sarif")
+{report.status, report.exit_status, length(visible)}
+```
+
+Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
+optional `Sobelow.Snapshot` values private. They may contain source code.
+For review files and workspace rules, see [Usage Rules](usage-rules.md).
+
 ## Options
 
-**Note:** Any path arguments should be absolute paths, or
-relative to the application root.
+Resolve `--root` and `--out` from the working directory. File exclusions,
+review files and router paths are relative to the application root, or
+can use absolute paths.
+
+  * `--engine legacy|next` - Select the scan engine explicitly on the command line.
+  `next` is offline. `--workspace` and the v2 baseline options require `next`.
 
   * `--root` or `-r` - Specify the application root directory.
   Accepts a path argument, e.g. `../my_project`.
@@ -142,7 +186,7 @@ relative to the application root.
   of `low` (default), `medium`, or `high`.
 
   * `--format` or `-f` - Specify findings output format. Accepts `txt`, `json`,
-  `sarif`, `github`, `quiet`, `compact`, or `flycheck`.
+  `sarif`, `github`, `quiet`, `compact`, or `flycheck`. The next engine adds `json-v2`.
 
       Note that options such as `--verbose` will not work with the `json` format.
       All `json` formatted findings contain a `type`, `file`, and `line` key.
@@ -275,7 +319,12 @@ projects using an AI coding assistant can pull it into their agent's context:
 
 ## Umbrella Apps
 
-In order to run Sobelow against all child apps within an umbrella app with a single command, you can add an alias for sobelow in your root `mix.exs` file:
+The experimental `--engine next --workspace` option scans conventional
+`apps/*/mix.exs` children in isolation and combines the results. It also
+checks shared root configuration and dependency metadata. It reads a single
+root `.sobelow-conf` unless given `--no-config`.
+
+For legacy scans, add an alias to the umbrella's `mix.exs` to run each app separately.
 
 ```elixir
 defp aliases do
