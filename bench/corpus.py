@@ -11,6 +11,17 @@ import tempfile
 
 BENCH = Path(__file__).resolve().parent
 CHECKOUT = BENCH.parent
+FROZEN = "e1b5b89aeec1450c29b5530e3cbe9938dec4d395"
+
+
+def original(scanner):
+    # Use the trusted scanner history only. Discovery runs without any rules.
+    scanner.mkdir()
+    archive = subprocess.check_output(
+        ["git", "archive", FROZEN, "lib", "mix.exs", "mix.lock"], cwd=CHECKOUT
+    )
+    subprocess.run(["tar", "-xf", "-"], cwd=scanner, input=archive, check=True)
+    return driver(scanner, "frozen_layout.exs")
 
 
 def build(scanner):
@@ -37,10 +48,18 @@ def build(scanner):
     inputs = "  @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))"
     source = source.replace(inputs, "  @inputs Map.merge(@inputs, Map.new(Enum.flat_map(@groups, &elem(&1, 1))))")
     registry.write_text(source[:index] + inputs + "\n" + probe + source[index:])
+    return driver(scanner, "corpus.exs")
+
+
+def driver(scanner, script):
     env = dict(os.environ, MIX_ENV="prod", MIX_DEPS_PATH=str(CHECKOUT / "deps"),
                MIX_BUILD_PATH=str(scanner / "_build/prod"))
     subprocess.run(["mix", "compile"], env=env, cwd=scanner, check=True,
                    stdout=subprocess.DEVNULL)
+    command = ["elixir"]
+    for path in sorted((scanner / "_build/prod/lib").glob("*/ebin")):
+        command.extend(["-pa", str(path)])
+    return [*command, str(BENCH / script)]
 
 
 def sources(cache, root, repo, revision, subdir, offline):
@@ -101,14 +120,13 @@ def main(work):
     parser.add_argument("--group", choices=("initial", "holdout", "all"), default="all")
     args = parser.parse_args()
     scanner = work / "scanner"
-    build(scanner)
-    command = ["elixir"]
-    for path in sorted((scanner / "_build/prod/lib").glob("*/ebin")):
-        command.extend(["-pa", str(path)])
-    command.append(str(BENCH / "corpus.exs"))
+    command = build(scanner)
+    frozen = work / "frozen"
+    history = original(frozen)
     failures = []
     print("project\trevision\tbase_inputs\tdefinitions\ttemplates\tscripts\t"
-          "script_definitions\tscript_bodies\tconfigs\tignored_configs\thidden_files\tscanned",
+          "script_definitions\tscript_bodies\tconfigs\tignored_configs\thidden_files\tscanned\t"
+          "frozen_definitions\tadded_impl\tadded_protocol\tsplit_impl",
           flush=True)
     for pin in (BENCH / "corpus.lock").read_text().splitlines():
         repo, revision, subdir, group, files, definitions, templates = pin.split()
@@ -117,8 +135,11 @@ def main(work):
         root = work / "inputs" / repo
         count = sources(args.cache, root, repo, revision, subdir, args.offline)
         print(f"Comparing {repo} at {revision}", file=os.sys.stderr, flush=True)
+        records = work / "frozen.json"
+        subprocess.run([*history, root, records], cwd=frozen, check=True)
         run = subprocess.run(
-            [*command, root, str(count), revision, files, definitions, templates], cwd=scanner
+            [*command, root, records, str(count), revision, files, definitions, templates],
+            cwd=scanner
         )
         if run.returncode:
             failures.append(repo)

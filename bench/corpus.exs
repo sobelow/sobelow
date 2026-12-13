@@ -10,7 +10,7 @@ defmodule Corpus do
   @only ["XSS.LayoutProbe", "Config.FileProbe"]
   @excluded ~w(config/dev.exs config/test.exs config/dev.secret.exs config/test.secret.exs)
 
-  def run([root, size, revision | pins]) do
+  def run([root, reference, size, revision | pins]) do
     @probes = Sobelow.finding_modules()
     counts = inventory(root, String.to_integer(size))
     pinned = Enum.map(pins, &String.to_integer/1)
@@ -68,10 +68,99 @@ defmodule Corpus do
           counts.ignored,
           counts.hidden,
           counts.scanned
-        ],
+        ] ++ historical(root, reference, common, counts),
         "\t"
       )
     )
+  end
+
+  # The two branch engines share parser changes. Check corresponding inputs
+  # against unmodified discovery on the base before accepting their agreement.
+  defp historical(root, reference, common, counts) do
+    rows = reference |> File.read!() |> Jason.decode!()
+    before = Map.new(rows, fn [file, line, col, hash] -> {{file, line, col}, hash} end)
+    current = Map.new(common, &{{&1.path, &1.vuln_line_no, &1.vuln_col_no}, &1.vuln_variable})
+
+    if map_size(before) != length(rows) or map_size(current) != length(common),
+      do: raise("duplicate discovery location")
+
+    for site <- Map.keys(before),
+        not Map.has_key?(current, site),
+        do: raise("missing frozen location #{inspect(site)}")
+
+    changes =
+      for {{file, line, col} = site, hash} <- current, before[site] != hash do
+        {file, {{line, col}, {before[site], hash}}}
+      end
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.flat_map(fn {file, diffs} -> classify(parse(root, file), file, Map.new(diffs)) end)
+      |> Enum.frequencies()
+
+    [
+      map_size(before) - counts.templates - counts.configs
+      | Enum.map([:defimpl, :defprotocol, :split], &Map.get(changes, &1, 0))
+    ]
+  end
+
+  # Look up the parent in the independently parsed tree. Only definitions
+  # within protocol or implementation bodies may be new. A changed input must
+  # reproduce both digests by separating a nested implementation.
+  defp classify(ast, file, diffs) do
+    {_, {[], changes}} =
+      Macro.traverse(
+        ast,
+        {[], []},
+        fn
+          {kind, _, _} = node, {stack, changes}
+          when kind in [:defmodule, :defimpl, :defprotocol] ->
+            {node, {[kind | stack], changes}}
+
+          {kind, loc, [_ | _]} = node, {stack, changes} = acc when kind in [:def, :defp] ->
+            case diffs[{loc[:line], loc[:column]}] do
+              nil -> {node, acc}
+              pair -> {node, {stack, [change(List.first(stack), file, node, pair) | changes]}}
+            end
+
+          node, acc ->
+            {node, acc}
+        end,
+        fn
+          {kind, _, _} = node, {[_ | rest], changes}
+          when kind in [:defmodule, :defimpl, :defprotocol] ->
+            {node, {rest, changes}}
+
+          node, acc ->
+            {node, acc}
+        end
+      )
+
+    if length(changes) != map_size(diffs), do: raise("unexplained input change in #{file}")
+    changes
+  end
+
+  defp change(parent, file, {kind, loc, _} = fun, {old, new}) do
+    digest = fn node ->
+      :crypto.hash(:sha256, :erlang.term_to_binary({kind, node, nil, false}))
+      |> Base.encode16()
+    end
+
+    cond do
+      is_nil(old) and parent in [:defimpl, :defprotocol] and digest.(fun) == new ->
+        parent
+
+      parent == :defmodule and digest.(fun) == old and digest.(separate_impl(fun)) == new ->
+        :split
+
+      true ->
+        raise "unexplained change at #{file}:#{loc[:line]}:#{loc[:column]}"
+    end
+  end
+
+  defp separate_impl(fun) do
+    Macro.prewalk(fun, fn
+      {:defimpl, _, _} -> {}
+      node -> node
+    end)
   end
 
   defp verify(report, counts) do
