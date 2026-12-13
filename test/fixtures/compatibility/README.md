@@ -44,7 +44,7 @@ independent escript at `e1b5b89`. It was captured from the `basic` scan's
 rules while keeping every existing pair stable.
 
 `65303a5_reviews.json` is an actual v2 baseline from the initial candidate
-at `65303a5` for `test/fixtures/apps/quality`. It uses a synthetic owner and
-reason and has no expiry. The refinement test checks that reviewed findings
-keep their identity and only changed evidence reopens. Do not apply this
-file to other projects.
+at `65303a5` on Elixir 1.20.5 and OTP 29 for `test/fixtures/apps/quality`.
+It uses a synthetic owner and reason and has no expiry. The refinement test
+checks that reviewed findings keep their identity and only changed evidence
+reopens. Do not apply this file to other projects.

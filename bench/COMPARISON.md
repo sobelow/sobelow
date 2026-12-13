@@ -6,7 +6,11 @@ decision. Shared fixes account for much of the speed difference from the
 original. These fixtures cannot tell us how often new findings will be useful
 to maintainers.
 
-[Reproduction commands](README.md) · [Engine and limitations](ENGINE.md)
+[Reproduction commands](README.md) · [Engine and limitations](ENGINE.md) · [Extension and quality results](EVOLUTION.md)
+
+This page preserves the earlier measurements at the revisions below.
+The later comparison measures rule authoring, confidence, trace quality
+and review continuity independently of execution time.
 
 ## What was compared
 

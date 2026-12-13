@@ -1,5 +1,11 @@
 # Scan benchmarks
 
+For rule authoring, confidence, evidence and review compatibility, start
+with [the extension and quality comparison](EVOLUTION.md). Run
+`bash bench/evolution.sh` after `mix deps.get` from a trusted checkout with
+branch history. It uses the same labeled input on three revisions and
+compares the work required to register a check that reports a trace.
+
 ## Compare the engines
 
 Start with a trusted checkout of this branch. Use the same immutable project
