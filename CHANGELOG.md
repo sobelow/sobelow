@@ -18,9 +18,13 @@
     in both `web` and `lib`.
     An ancestor named `mix/tasks` no longer excludes the project.
   * Include `defimpl` and `defprotocol` beside ordinary modules. This can
-    add findings without shifting existing line numbers. Keep independent
-    scalar field choices separate during flow analysis. A truncated set of
-    branches can no longer establish that an argument is a fixed literal.
+    add findings without shifting existing line numbers. A nested implementation
+    now owns its calls so its enclosing function does not report them again.
+    Quoted `use` and `import` declarations in web helpers no longer assign
+    the caller's role to the helper. This can lower confidence on those helpers.
+  * Keep independent scalar field choices separate during flow analysis.
+    A truncated set of branches can no longer establish that an argument
+    is a fixed literal.
   * On `next`, grade checked arguments using bounded request paths independently
     of output. Helper calls can change confidence. `--threshold` filters display
     while `--exit` considers all unsuppressed findings. Strict partial scans
