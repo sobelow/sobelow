@@ -19,6 +19,34 @@ defmodule Sobelow.FlowAnalysisTest do
 
   defp result(source), do: elem(evaluate(source), 0)
 
+  test "independent map fields retain their own alternatives without multiplying shapes" do
+    choice = Value.union([Value.literal(:a), Value.literal(:b)])
+    request = Value.union([Value.input(), Value.literal(:other)])
+
+    maps =
+      Value.aggregate(:map, a: choice, b: choice, c: choice, d: choice, e: request)
+      |> Value.step(:site)
+
+    assert length(maps) <= 8
+    assert Value.field(maps, :d) == choice
+    assert Value.field(maps, :e) == Value.step(request, :site)
+    assert maps |> Value.put(:e, Value.literal(0)) |> Value.field(:e) == Value.literal(0)
+    assert Value.known?(hd(maps), ast("%{d: :c}")) == :no
+    assert Value.known?(hd(maps), ast("%{d: :a}")) == :maybe
+    assert Value.known?(hd(maps), ast("%{d: any}")) == :yes
+
+    nested = Value.aggregate(:map, inner: maps)
+    assert nested |> Value.field(:inner) |> Value.field(:e) == Value.step(request, :site)
+    assert Value.map_call(:fetch!, [maps, Value.literal(:d)]) == choice
+  end
+
+  test "overflow cannot turn a late input or unknown into proof of a constant" do
+    literals = Enum.map(1..10, &Value.literal/1)
+    assert Value.trails(Value.union(literals ++ [Value.input()])) == [[]]
+    assert hd(Value.unknown()) in Value.union(literals ++ [Value.unknown()])
+    assert Value.union(literals) |> length() == 8
+  end
+
   test "unknown fields preserve explicit overwrites and literal Map.get defaults" do
     key = Value.literal(:name)
     unknown_map = Value.input()

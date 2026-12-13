@@ -130,6 +130,32 @@ defmodule Sobelow.EvidenceTest do
     assert %{confidence: :medium, evidence: :request_path} = by_rule[Sobelow.Misc.BinToTerm]
   end
 
+  test "a wide map of defaulted values retains independent projections in strict mode" do
+    fields = Enum.map_join(1..16, ", ", &~s(k#{&1}: input["#{&1}"] || "default"))
+
+    temp_fixture_file("no_router", "lib/wide.ex", """
+    defmodule WideController do
+      use Web, :controller
+      def show(_conn, input) do
+        choice = %{#{fields}, fixed: "known"}
+        from_param(choice.k16)
+        from_constant(choice.fixed)
+      end
+      defp from_param(path), do: File.read(path)
+      defp from_constant(path), do: File.read(path)
+    end
+    """)
+
+    {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), router: :none, strict: true)
+    assert report.status == :complete
+    assert report.diagnostics == []
+
+    assert [
+             %{evidence: :request_path, confidence: :high, code_flows: [_]},
+             %{evidence: :literal_argument, confidence: :low}
+           ] = report.findings
+  end
+
   test "helper call count and depth limits are independently attributed to entry points" do
     many = Enum.map_join(1..260, "\n", fn _ -> "helper(input)" end)
     chain = Enum.map_join(1..13, "\n", fn i -> "defp chain#{i}(x), do: chain#{i + 1}(x)" end)

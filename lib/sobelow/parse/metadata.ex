@@ -152,7 +152,7 @@ defmodule Sobelow.Parse.Metadata do
 
         {node, metadata}
 
-      {kind, _, _} when kind in [:defmodule, :defimpl, :defprotocol] ->
+      {kind, _, _} when kind in [:defmodule, :defprotocol, :defimpl] ->
         {node, %{metadata | fallback?: true}}
 
       _ ->
