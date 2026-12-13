@@ -1,22 +1,24 @@
 defmodule Sobelow.Parse.Source do
   @moduledoc false
 
-  alias Sobelow.Parse.Directives
+  alias Sobelow.Parse.{Directives, Literals}
 
-  def ast(filepath), do: load(filepath, false)
+  def ast(filepath), do: elem(load(filepath, false), 0)
+
+  def literals(filepath), do: elem(load(filepath, false), 1)
 
   @doc false
-  def ast_with_skip_warnings(filepath), do: load(filepath, true)
+  def ast_with_skip_warnings(filepath), do: elem(load(filepath, true), 0)
 
   defp load(filepath, warn?) do
     path = Path.expand(filepath)
     skip? = Sobelow.get_env(:skip)
 
-    {ast, warnings} =
+    {ast, warnings, literals} =
       Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
         case Sobelow.Scan.source(filepath) do
           {:ok, content} -> parse(content, filepath, skip?)
-          {:error, reason} -> {unreadable_source(filepath, reason), []}
+          {:error, reason} -> {unreadable_source(filepath, reason), [], %{}}
         end
       end)
 
@@ -26,7 +28,7 @@ defmodule Sobelow.Parse.Source do
       end)
     end
 
-    ast
+    {ast, literals}
   end
 
   defp unreadable_source(filepath, reason) do
@@ -54,22 +56,31 @@ defmodule Sobelow.Parse.Source do
         do: [emit_warnings: false, warn_on_unnecessary_quotes: false] ++ opts,
         else: opts
 
-    result =
+    parse =
       if skip? && String.contains?(content, "sobelow_skip"),
-        do: Directives.parse(content, opts),
-        else: Code.string_to_quoted(content, opts)
+        do: &Directives.parse/2,
+        else: &Code.string_to_quoted/2
+
+    {result, locations} =
+      if Path.extname(filepath) == ".exs" and String.contains?(content, "config") do
+        Literals.index(content, fn encoder ->
+          parse.(content, [literal_encoder: encoder] ++ opts)
+        end)
+      else
+        {parse.(content, opts), %{}}
+      end
 
     case result do
       {:ok, ast} ->
         Sobelow.Scan.record(filepath, :scanned)
-        {ast, []}
+        {ast, [], locations}
 
       {:ok, ast, warnings} ->
         Sobelow.Scan.record(filepath, :scanned)
-        {ast, warnings}
+        {ast, warnings, locations}
 
       {:error, {location, err, token}} ->
-        {syntax_error(filepath, location, err, token), []}
+        {syntax_error(filepath, location, err, token), [], %{}}
     end
   end
 

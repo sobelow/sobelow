@@ -15,6 +15,7 @@ defmodule Sobelow.Config.Secrets do
       $ mix sobelow -i Config.Secrets
   """
   alias Sobelow.Config
+  alias Sobelow.Parse.Source
 
   @uid 10
   @finding_type "Config.Secrets: Hardcoded Secret"
@@ -37,9 +38,11 @@ defmodule Sobelow.Config.Secrets do
             {key, value} <- values,
             do: {fun, key, value}
 
+      locations = Source.literals(path)
+
       for {fun, key, value} <- exact ++ fuzzy,
           is_binary(value) and value != "" and not env_var?(value) do
-        secret_finding(path, Parse.get_fun_line(fun), key, value)
+        secret_finding(path, Parse.get_fun_line(fun), key, Map.get(locations, value, []))
       end
     end)
   end
@@ -50,8 +53,9 @@ defmodule Sobelow.Config.Secrets do
 
   def env_var?(_), do: false
 
-  defp secret_finding(file, line_no, key, val) do
-    {vuln_line_no, vuln_line_col} = get_vuln_line(file, line_no, val)
+  defp secret_finding(file, line_no, key, positions) do
+    {vuln_line_no, vuln_line_col} =
+      Enum.find(positions, {line_no, 0}, fn {line, _} -> line >= line_no end)
 
     %Finding{
       type: @finding_type,
@@ -66,38 +70,4 @@ defmodule Sobelow.Config.Secrets do
       confidence: :high
     }
   end
-
-  # Locates the line/column of the secret value itself, which may differ from the
-  # line the enclosing `config` call starts on.
-  #
-  # The secret is located by substituting its literal source representation. That
-  # heuristic only matches plainly double-quoted strings, so it legitimately finds
-  # nothing for heredocs, escaped quotes, sigils, and the like. In that case we fall
-  # back to the line of the `config` call rather than failing the scan.
-  defp get_vuln_line(file, config_line_no, secret) do
-    case Sobelow.Scan.source(file) do
-      {:ok, contents} -> locate(contents, config_line_no, secret)
-      _ -> {config_line_no, 0}
-    end
-  end
-
-  defp locate(contents, config_line_no, secret) do
-    {_, secrets} =
-      contents
-      |> String.replace("\"#{secret}\"", "@sobelow_secret")
-      |> Code.string_to_quoted(columns: true)
-      |> Macro.prewalk([], &get_vuln_line/2)
-
-    secrets
-    |> Enum.sort()
-    |> Enum.find({config_line_no, 0}, fn {line_no, _col} -> line_no >= config_line_no end)
-  end
-
-  defp get_vuln_line({:@, _, [{:sobelow_secret, _, _}]} = ast, acc) do
-    line_no = Parse.get_fun_line(ast)
-    line_col = Parse.get_fun_column(ast)
-    {ast, [{line_no, line_col} | acc]}
-  end
-
-  defp get_vuln_line(ast, acc), do: {ast, acc}
 end

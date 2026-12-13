@@ -332,6 +332,7 @@ defmodule Sobelow.Scan do
     end
   end
 
+  defp count_miss(table, {:lexical, _}), do: count(table, :lexical_indexes)
   defp count_miss(table, {:source, _}), do: count(table, :source_reads)
   defp count_miss(table, {:ast, _, _}), do: count(table, :ast_parses)
   defp count_miss(table, _), do: count(table, :cache_misses)

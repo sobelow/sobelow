@@ -14,14 +14,27 @@ defmodule Sobelow.Lexical do
   def functions(ast), do: analyze(ast).functions
 
   def function_scopes(ast, opts \\ []) do
-    Map.new(analyze(ast, opts).functions, fn {fun, scope} ->
+    scopes(analyze(ast, opts))
+  end
+
+  def file_calls(ast), do: all_calls(analyze(ast))
+
+  # A source's scope table serves both per-definition and file-wide rules.
+  # The latter include TLS calls outside definitions, e.g. in a config file.
+  def index(path, ast) do
+    Sobelow.Scan.fetch({:lexical, Path.expand(path)}, fn ->
+      analysis = analyze(ast, project_modules: Sobelow.Scan.next?())
+      %{scopes: scopes(analysis), calls: all_calls(analysis)}
+    end)
+  end
+
+  defp scopes(analysis) do
+    Map.new(analysis.functions, fn {fun, scope} ->
       {Metadata.definition_key(fun), scope}
     end)
   end
 
-  def file_calls(ast) do
-    analysis = analyze(ast)
-
+  defp all_calls(analysis) do
     Enum.reduce(analysis.functions, analysis.calls, fn {_fun, calls}, acc ->
       Map.merge(acc, calls)
     end)

@@ -25,7 +25,7 @@ defmodule Sobelow.Config.TLSOptions do
   defp scan_file(check, type, path, skipped) do
     ast = Parse.ast(path)
 
-    Lexical.with_context(Lexical.file_calls(ast), fn ->
+    Lexical.with_context(Lexical.index(path, ast).calls, fn ->
       ast
       |> check.parse_def(skipped)
       |> Enum.map(&finding(type, path, &1))

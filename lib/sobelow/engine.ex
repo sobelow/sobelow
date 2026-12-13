@@ -2,6 +2,7 @@ defmodule Sobelow.Engine do
   @moduledoc false
 
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
+  alias Sobelow.Program.Script
   alias Sobelow.{ScanError, SkipFile}
   alias Sobelow.XSS.Raw
 
@@ -64,7 +65,7 @@ defmodule Sobelow.Engine do
       FunctionAnalysis.with_fun(fun, fn ->
         Enum.flat_map(checks, fn check ->
           args = arguments(check, fun, meta, root)
-          findings = invoke(check, args, meta.filename)
+          findings = invoke(check, args, meta.filename) |> Enum.map(&Script.original(&1, meta))
 
           if check in skips or Registry.category(check) in skips,
             do: Enum.map(findings, &%{&1 | suppression: :inline}),
