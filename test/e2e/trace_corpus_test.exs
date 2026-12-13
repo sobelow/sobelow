@@ -1,0 +1,142 @@
+defmodule Sobelow.TraceCorpusTest do
+  use Sobelow.ScanCase, async: false
+
+  @app "trace_corpus"
+  @labels "test/fixtures/apps/trace_corpus/labels.json"
+  @external_resource @labels
+  @corpus @labels |> File.read!() |> Jason.decode!()
+  @sink @corpus["sink"]
+  @only [only: ["Traversal.FileModule"]]
+
+  for label <- @corpus["cases"] do
+    test "#{label["name"]} — #{label["reason"]}" do
+      label = unquote(Macro.escape(label))
+
+      if filename = label["overlay"] do
+        source = File.read!(fixture_path(@app) <> "/variants/#{label["name"]}.ex")
+        temp_fixture_file(@app, "lib/" <> filename, source)
+      end
+
+      report = scan(@app, @only)
+      expected = if label["finding"], do: 1, else: 0
+      assert report["total_findings"] == expected, "#{label["name"]} changed the finding count"
+      assert [finding] = findings(report)
+      assert finding["type"] == @sink["type"]
+      assert finding["file"] == fixture_path(@app) <> "/" <> @sink["file"]
+      assert finding["line"] == @sink["line"]
+      assert finding["variable"] == "path"
+      assert finding["confidence"] == @sink["confidence"]
+
+      {sarif, _} = scan_io(@app, [format: "sarif"] ++ @only)
+      assert [%{"results" => [result]}] = Jason.decode!(sarif)["runs"]
+      assert result["ruleId"] == @sink["rule"]
+      assert result["level"] == "warning"
+      assert [loc] = result["locations"]
+      assert site(loc) == {@sink["file"], @sink["line"], @sink["column"]}
+      assert_fingerprints(result)
+
+      {text, _} = scan_io(@app, [format: "txt", verbose: true] ++ @only)
+      assert text =~ @sink["type"]
+      assert text =~ @sink["call"]
+      assert_trace(label, result, text)
+    end
+  end
+
+  test "only the first handle_params argument supplies URL data, including through a helper" do
+    temp_fixture_file(@app, "lib/other.ex", """
+    defmodule TraceCorpus.OtherLive do
+      use TraceCorpusWeb, :live_view
+
+      def handle_params(params, uri, socket) do
+        File.read(uri)
+        File.read(socket.assigns.path)
+        File.read(selected(params))
+        {:noreply, socket}
+      end
+
+      defp selected(params), do: params["upload"]["name"]
+      def handle_params(params, _uri), do: File.read(params["upload"])
+    end
+
+    defmodule TraceCorpus.Child do
+      use Phoenix.LiveComponent
+      def handle_params(params, _, _), do: File.read(params["child"])
+    end
+    """)
+
+    {sarif, _} = scan_io(@app, [format: "sarif"] ++ @only)
+    [run] = Jason.decode!(sarif)["runs"]
+
+    traced =
+      for %{"codeFlows" => flows, "locations" => [loc]} <- run["results"], do: {site(loc), flows}
+
+    assert [{{"lib/other.ex", 7, _}, [%{"threadFlows" => [%{"locations" => [source | _]}]}]}] =
+             traced
+
+    assert source["location"]["message"]["text"] =~ ~s|params["upload"]["name"]|
+  end
+
+  test "the pre-existing user skip hides the same read with URL evidence" do
+    source = File.read!(fixture_path(@app) <> "/variants/live_url.ex")
+    temp_fixture_file(@app, "lib/file_live.ex", source)
+    temp_fixture_file(@app, ".sobelow-skips", current_fingerprint() <> "\n")
+    assert [] == findings(scan(@app, [skip: true] ++ @only))
+  end
+
+  defp fingerprint_parts do
+    ast = Code.string_to_quoted!("\n\n    File.read(path)", columns: true)
+    [@sink["type"], ast, @sink["file"], @sink["line"]]
+  end
+
+  defp current_fingerprint, do: fingerprint_parts() |> :erlang.phash2() |> Integer.to_string(16)
+
+  defp site(%{"physicalLocation" => physical}) do
+    {physical["artifactLocation"]["uri"], physical["region"]["startLine"],
+     physical["region"]["startColumn"]}
+  end
+
+  defp assert_fingerprints(result) do
+    # Freeze the pre-change source independently of the analyzed node. The
+    # Erlang external term encoding used by the old digest can vary with OTP.
+    parts = fingerprint_parts()
+    current = current_fingerprint()
+    legacy = parts |> :erlang.term_to_binary() |> :erlang.md5() |> Base.encode16()
+    assert result["partialFingerprints"]["primaryLocationLineHash"] == current
+    assert [{_, finding, _}] = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
+    assert finding.fingerprint == current
+    assert finding.legacy_fingerprint == legacy
+  end
+
+  defp assert_trace(%{"trace" => false} = label, result, text) do
+    refute Map.has_key?(result, "codeFlows"),
+           "#{label["name"]} wrongly attributed #{@sink["call"]} to #{label["input"]}"
+
+    refute text =~ "Possible path"
+  end
+
+  defp assert_trace(label, result, text) do
+    assert [%{"threadFlows" => [%{"locations" => locations}]}] = result["codeFlows"],
+           "#{label["name"]} lost the trace from #{label["input"]} to #{@sink["call"]}"
+
+    assert [first, call, binding, sink] = Enum.map(locations, & &1["location"])
+    assert elem(site(first), 0) == "lib/" <> label["overlay"]
+    assert elem(site(call), 0) == "lib/" <> label["overlay"]
+    assert elem(site(binding), 0) == @sink["file"]
+    assert site(sink) == site(hd(result["locations"]))
+    assert first["message"]["text"] =~ label["callback"]
+    assert call["message"]["text"] =~ "passes #{label["passed"]} as argument 1 of read/1"
+    assert binding["message"]["text"] =~ "Argument 1 binds path in read/1"
+    assert sink["message"]["text"] =~ "path is used as argument #{@sink["argument"]} here"
+
+    origin = if label["callback"] == "handle_params/3", do: first, else: call
+
+    assert origin["message"]["text"] =~ label["input"],
+           "#{label["name"]} attributed the read to the wrong input. Expected #{label["input"]}"
+
+    assert text =~ "Possible path"
+
+    for step <- locations do
+      assert text =~ step["location"]["message"]["text"]
+    end
+  end
+end

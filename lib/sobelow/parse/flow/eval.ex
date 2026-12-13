@@ -38,6 +38,11 @@ defmodule Sobelow.Parse.Flow.Eval do
     [Value.aggregate(:map, fields), Value.input()]
   end
 
+  defp inputs(%{kind: :live_view, name: :handle_params, arity: 3} = fun) do
+    location = site(fun, fun.head, "handle_params/3 receives URL parameter data in params")
+    [Value.input(location), Value.unknown(), Value.unknown()]
+  end
+
   defp inputs(%{kind: :live_view, name: :handle_event, arity: 3} = fun) do
     payload =
       Value.step(Value.input(), site(fun, fun.head, "handle_event/3 receives the event payload"))

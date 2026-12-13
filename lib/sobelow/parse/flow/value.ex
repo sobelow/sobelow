@@ -9,6 +9,7 @@ defmodule Sobelow.Parse.Flow.Value do
   @depth 12
   def unknown, do: tag(:unknown)
   def input, do: [%{[] => {:input, []}}]
+  def input(site), do: tag({:input, [{:input_site, site, []}]})
   def literal(value), do: [%{[] => {:literal, value}}]
   def tag(shape), do: [%{[] => shape}]
 
@@ -40,7 +41,7 @@ defmodule Sobelow.Parse.Flow.Value do
       fields = for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
 
       case {map_size(fields), Map.get(shape, [])} do
-        {0, {:input, _} = origin} -> %{[] => origin}
+        {0, {:input, trail}} -> %{[] => {:input, select_param(trail, key)}}
         {0, _} -> %{[] => :unknown}
         _ -> fields
       end
@@ -58,7 +59,28 @@ defmodule Sobelow.Parse.Flow.Value do
     end)
   end
 
-  def trails(values), do: for(%{[] => {:input, trail}} <- values, do: trail)
+  # The first URL selection can happen in a callback pattern, a later
+  # field access, or a helper. Refine the original site instead of adding
+  # a synthetic location or changing the finding's AST.
+  defp select_param(trail, key) do
+    Enum.map(trail, fn
+      {:input_site, site, path} when length(path) < @depth ->
+        {:input_site, site, [key | path]}
+
+      step ->
+        step
+    end)
+  end
+
+  def trails(values),
+    do: for(%{[] => {:input, trail}} <- values, do: Enum.map(trail, &location/1))
+
+  defp location({:input_site, {file, line, column, text}, fields}) do
+    path = fields |> Enum.reverse() |> Enum.map_join(&"[#{inspect(&1, printable_limit: 64)}]")
+    {file, line, column, text <> path}
+  end
+
+  defp location(site), do: site
 
   def map_call(:put, [map, [%{[] => {:literal, key}}], value]),
     do: put(Enum.filter(map, &possible_map?/1), key, value)

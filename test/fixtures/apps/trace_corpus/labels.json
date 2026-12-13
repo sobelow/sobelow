@@ -1,0 +1,71 @@
+{
+  "sink": {
+    "file": "lib/reader.ex",
+    "line": 3,
+    "column": 10,
+    "argument": 1,
+    "call": "File.read(path)",
+    "type": "Traversal.FileModule: Directory Traversal in `File.read`",
+    "rule": "SBLW019",
+    "confidence": "low"
+  },
+  "cases": [
+    {
+      "name": "controller_input",
+      "overlay": "file_controller.ex",
+      "finding": true,
+      "trace": true,
+      "callback": "show/2",
+      "input": "params[\"path\"]",
+      "passed": "params[\"path\"]",
+      "reason": "The controller passes the request field directly to Reader.read/1. Its argument is the path read from disk."
+    },
+    {
+      "name": "controller_server",
+      "overlay": "file_controller.ex",
+      "finding": true,
+      "trace": false,
+      "callback": "show/2",
+      "input": "params[\"path\"]",
+      "reason": "The controller sends the field as response text. Only the configured document enters Reader.read/1."
+    },
+    {
+      "name": "live_url",
+      "overlay": "file_live.ex",
+      "finding": true,
+      "trace": true,
+      "callback": "handle_params/3",
+      "input": "params[\"path\"]",
+      "passed": "params[\"path\"]",
+      "reason": "The routed LiveView uses the URL path field as the reader argument and as display text."
+    },
+    {
+      "name": "live_pattern",
+      "overlay": "file_live.ex",
+      "finding": true,
+      "trace": true,
+      "callback": "handle_params/3",
+      "input": "params[\"path\"]",
+      "passed": "requested",
+      "reason": "The callback head binds the path to requested. The other field, title, only reaches the display assign."
+    },
+    {
+      "name": "live_server",
+      "overlay": null,
+      "finding": true,
+      "trace": false,
+      "callback": "handle_params/3",
+      "input": "params[\"path\"]",
+      "reason": "The URL path supplies a title. Application configuration chooses the document passed to the same reader."
+    },
+    {
+      "name": "ordinary",
+      "overlay": "ordinary.ex",
+      "finding": true,
+      "trace": false,
+      "callback": "handle_params/3",
+      "input": "params[\"path\"]",
+      "reason": "Ordinary.handle_params/3 forwards a local argument. Its module does not use LiveView, so there is no URL source."
+    }
+  ]
+}
