@@ -16,7 +16,8 @@ objects. The second uses that cache without network access.
 mix deps.get
 cache=$(mktemp -d)
 python3 bench/corpus.py --cache "$cache"
-python3 bench/corpus.py --cache "$cache" --offline
+python3 bench/corpus.py --cache "$cache" --offline > "$cache/replay.tsv"
+diff -u bench/results/corpus.tsv "$cache/replay.tsv"
 ```
 
 The [manifest](corpus.lock) records repository, commit, subdirectory,
@@ -25,15 +26,24 @@ Use `--group initial` or `--group holdout` to replay a subset. The
 holdout group first ran after the protocol and map fixes. All 17 are
 regression cases now. Keep future evaluation projects separate.
 
-The runner reads regular blobs under `lib` and `web` ending in `.ex`,
-`.html.eex` or `.html.heex`. It reads `mix.exs` only for metadata.
+The runner reads regular source blobs under `lib`, `web`, `priv` and
+`scripts` plus `.html.eex` and `.html.heex` under the first two directories
+and direct `config/*.exs` files. It reads `mix.exs` only for metadata.
 It never checks out or runs a target or installs its dependencies. In a
-disposable scanner build it replaces the selectable checks with a single
-[input probe](layout_probe.ex). The [driver](corpus.exs) verifies that
-inventory, enables Mix task sources and starts each project in a fresh VM.
-The TSV columns give project, revision, input count, definition sites
-and templates. Templates count toward inputs. Definitions count `def`
-and `defp` nodes including multiple clauses and protocol declarations.
+disposable scanner build it replaces all selectable checks with two
+[input probes](layout_probe.ex). The [driver](corpus.exs) verifies the
+inventory and starts each project in a fresh VM. Both CLI invocations
+enable Mix task sources and scripts. It also runs the library with new
+and reused inputs. The default must agree with that library. The only
+extra observations allowed on the default are independently enumerated
+top-level script bodies.
+
+The [recorded TSV](results/corpus.tsv) includes the base input count
+(`.ex` files and HTML templates), `def` and `defp` sites including multiple
+clauses and protocol declarations, and separate script and config counts.
+The scanned count sums base inputs, visible scripts and selected configs.
+The eight excluded configs are for development or tests. Hidden files
+are outside discovery. Project descriptors are outside the file totals.
 
 The replay fails on a count or location mismatch against a separate
 syntax walk, a missing or extra probe observation, changed probe inputs,
