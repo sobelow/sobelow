@@ -122,9 +122,9 @@ defmodule Sobelow.Config do
   end
 
   defp get_pipelines_with_skips(filepath) do
-    filepath
-    |> Parse.ast()
-    |> Parse.get_pipelines_with_skips()
+    Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
+      filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()
+    end)
   end
 
   # A pipeline skip matches either the specific check (`Config.CSRF`) or the
@@ -196,10 +196,8 @@ defmodule Sobelow.Config do
 
   @doc false
   def effective_app_configs(filepath) do
-    ast = Parse.ast(filepath)
-
-    ast
-    |> effective_configs(%{}, false)
+    filepath
+    |> settings()
     |> Enum.reject(&unrelated_app_config?/1)
     |> Enum.map(fn {_group, options} -> options end)
   end
@@ -216,8 +214,7 @@ defmodule Sobelow.Config do
   def effective_endpoint_config(key, filepath, endpoint_module) do
     if File.regular?(filepath) do
       filepath
-      |> Parse.ast()
-      |> effective_configs(%{}, false)
+      |> settings()
       |> Enum.find_value(:error, fn
         {{_app, ^endpoint_module}, options} -> Keyword.fetch(options, key)
         _ -> nil
@@ -225,6 +222,12 @@ defmodule Sobelow.Config do
     else
       :error
     end
+  end
+
+  defp settings(filepath) do
+    Sobelow.Scan.fetch({:settings, Path.expand(filepath), Sobelow.get_env(:app_name)}, fn ->
+      filepath |> Parse.ast() |> effective_configs(%{}, false)
+    end)
   end
 
   defp effective_configs({:config, _, opts}, groups, conditional?) when is_list(opts) do

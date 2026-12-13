@@ -9,7 +9,7 @@ defmodule Sobelow.Parse.Flow do
 
   def definitions(ast, file, scopes) do
     scopes =
-      if nested_modules?(ast),
+      if not Sobelow.Scan.next?() and nested_modules?(ast),
         do: Sobelow.Lexical.function_scopes(ast, project_modules: true),
         else: scopes
 

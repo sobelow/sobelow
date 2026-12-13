@@ -4,6 +4,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Parse
   alias Sobelow.Parse.Flow
   alias Sobelow.Parse.Metadata
+  alias Sobelow.Program.Script
   alias Sobelow.Scan
   alias Sobelow.Utils
 
@@ -185,7 +186,8 @@ defmodule Sobelow.Scan.Discovery do
     use_funs = meta_funs.use_funs
     import_funs = meta_funs.import_funs
 
-    lexical = Sobelow.Lexical.function_scopes(ast)
+    index = Sobelow.Lexical.index(filename, ast)
+    lexical = index.scopes
 
     skips = Metadata.function_skips(ast)
 
@@ -218,6 +220,13 @@ defmodule Sobelow.Scan.Discovery do
           ecto_repo?: Utils.uses?(context.use_funs, [:Ecto, :Repo])
         }
       end)
+
+    scan_contexts =
+      if Scan.next?() and Path.extname(filename) == ".exs" do
+        Script.contexts(ast, index.calls) ++ scan_contexts
+      else
+        scan_contexts
+      end
 
     %{
       filename: Utils.normalize_path(filename),
