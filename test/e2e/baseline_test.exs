@@ -2,7 +2,7 @@ defmodule Sobelow.BaselineTest do
   use Sobelow.ScanCase, async: false
   import ExUnit.CaptureIO
 
-  alias Sobelow.{Baseline, Report, ScanError}
+  alias Sobelow.{Baseline, Identity, Report, ScanError}
 
   @review [owner: "app-team", reason: "Approved example", expires: "2030-01-02"]
   @name "review.json"
@@ -58,6 +58,34 @@ defmodule Sobelow.BaselineTest do
     assert expired.suppressed == []
     assert expired.exit_status == 1
     assert expired.baseline.expired == [first.semantic_id]
+  end
+
+  test "adding descriptor metadata does not invalidate reviews or split duplicate groups", %{
+    root: root
+  } do
+    {:ok, report} = Sobelow.scan(root: root)
+    [first, _] = report.findings
+    id = first.semantic_id
+
+    richer = %{
+      first
+      | call: Map.put(first.call, :label, "copy file"),
+        scope: Map.put(first.scope, :end_line, 18)
+    }
+
+    assert [%{semantic_id: ^id}] = Identity.assign([richer], root)
+
+    [a, b] = Identity.assign([first, richer], root)
+    refute id in [a.semantic_id, b.semantic_id]
+    assert a.semantic_id != b.semantic_id
+
+    for distinct <- [
+          %{richer | call: %{richer.call | kind: :pipe}},
+          %{richer | scope: %{richer.scope | visibility: :defp}}
+        ] do
+      assert [changed] = Identity.assign([distinct], root)
+      assert changed.semantic_id != id
+    end
   end
 
   test "new identical occurrences and edits force re-review", %{
