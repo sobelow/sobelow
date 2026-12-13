@@ -39,6 +39,21 @@ defmodule Sobelow.Program do
     }
   end
 
+  # Both engines construct the same inputs for a render-aware check.
+  def function_arguments(check, fun, meta, root) do
+    case Registry.input(check) do
+      :function ->
+        [fun, meta]
+
+      :render ->
+        controller =
+          if meta.controller?,
+            do: meta.filename |> String.replace_suffix("_controller.ex", "") |> Path.basename()
+
+        [fun, meta, root, controller]
+    end
+  end
+
   defp discover(_, :shared) do
     %{
       app_name: nil,

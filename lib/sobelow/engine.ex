@@ -6,7 +6,6 @@ defmodule Sobelow.Engine do
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
   alias Sobelow.{ScanError, SkipFile, Workspace}
-  alias Sobelow.XSS.Raw
 
   def scan(input) do
     request = Request.new!(input)
@@ -118,7 +117,7 @@ defmodule Sobelow.Engine do
     Lexical.with_context(meta.lexical, fn ->
       FunctionAnalysis.with_fun(fun, fn ->
         Enum.flat_map(checks, fn check ->
-          args = arguments(check, fun, meta, root)
+          args = Program.function_arguments(check, fun, meta, root)
 
           findings =
             invoke(check, args, meta.filename, fn finding ->
@@ -133,26 +132,18 @@ defmodule Sobelow.Engine do
     end)
   end
 
-  defp arguments(Raw, fun, meta, root) do
-    controller =
-      if meta.controller?,
-        do: meta.filename |> String.replace_suffix("_controller.ex", "") |> Path.basename()
-
-    [fun, meta, root, controller]
-  end
-
-  defp arguments(_, fun, meta, _), do: [fun, meta]
-
   defp templates(%{templates: templates, rules: rules}) do
-    if Raw in rules do
-      templates
-      |> Map.values()
-      |> Scan.map(fn meta ->
-        Enum.flat_map(meta.raw, &invoke(Raw, [[&1], meta, nil, nil], meta.filename))
-      end)
-      |> List.flatten()
-    else
-      []
+    case Registry.with_input(rules, :render) do
+      [] ->
+        []
+
+      checks ->
+        templates
+        |> Map.values()
+        |> Scan.map(fn meta ->
+          Enum.flat_map(checks, &invoke(&1, [meta], meta.filename))
+        end)
+        |> List.flatten()
     end
   end
 

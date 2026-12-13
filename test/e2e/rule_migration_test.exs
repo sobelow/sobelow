@@ -50,7 +50,7 @@ defmodule Sobelow.RuleMigrationTest do
     assert Enum.uniq(Enum.map(report.findings, & &1.rule)) |> Enum.sort() ==
              Enum.sort(report.rules)
 
-    assert length(report.rules) == 47
+    assert report.rules == Sobelow.finding_modules()
 
     scan_io("all_rules", format: "sarif")
     original = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding

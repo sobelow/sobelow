@@ -7,6 +7,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Parse.Metadata
   alias Sobelow.Parse.Source
   alias Sobelow.Program.Script
+  alias Sobelow.Registry
   alias Sobelow.Scan
   alias Sobelow.Utils
 
@@ -272,7 +273,7 @@ defmodule Sobelow.Scan.Discovery do
 
     if !router_disabled?(), do: Scan.warn(message, :missing_router)
 
-    [Sobelow.Config.CSRF, Sobelow.Config.CSRFRoute, Sobelow.Config.Headers, Sobelow.Config.CSP]
+    Sobelow.Config |> Registry.checks() |> Registry.with_input(:router)
   end
 
   defp file_error do

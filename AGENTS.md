@@ -133,9 +133,12 @@ defines `details/0`, `id/0`, and `rule/0`.
 
 **Use the same inputs for `run/N` and `findings/N`.** The parent category
 controls legacy invocation. Match its existing arity and the registered input
-kind. Most function checks take a definition and metadata. `XSS.Raw` takes
-four arguments, and the TLS checks take three. The isolated engine calls
-`findings/N` directly and expects a list of `%Sobelow.Finding{}` values.
+kind. Most function checks take a definition and metadata. TLS checks take
+three arguments. XSS checks registered as `:render` implement both arities.
+`findings/4` receives the definition, metadata, root and controller name
+(or `nil` outside controllers). `findings/1` receives an external template's
+metadata once, including `meta.ast`. Keep `run/4` and `run/1` as legacy
+wrappers. The isolated engine expects a list of `%Sobelow.Finding{}` values.
 
 The index passed to `Parse.get_fun_vars_and_meta/3,4` is the zero-based position of
 the tainted argument in the function being flagged. Note the comment above
@@ -162,6 +165,13 @@ The registry supplies category membership, lookups, CLI help and selection.
 Add positive and negative controls to the migration fixtures and test the
 check individually, in the full scan and with skips. If extending TLS option
 matching, update the shared literal prefilter and test nested inputs.
+
+The smoke suite builds a disposable scanner with three example checks from
+`bench/extensions.ex`. It edits only the registry in that copy. Run the
+experiment independently after building the production escript with
+`elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs`. Keep those
+checks out of the shipped registry. Existing rule names and IDs are pinned
+independently of the number of new checks.
 
 ### Output formats
 
