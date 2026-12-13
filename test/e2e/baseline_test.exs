@@ -279,13 +279,21 @@ defmodule Sobelow.BaselineTest do
   end
 
   test "an excluded script review remains unexamined", %{root: root, review_file: file} do
-    File.write!(Path.join(root, "lib/example.exs"), "File.read(input)")
+    paths = ["lib/example.exs", "scripts/task.exs", "priv/setup.ex"]
+
+    for path <- paths do
+      file = Path.join(root, path)
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, "def read(input), do: File.read(input)")
+    end
+
     {:ok, a} = Sobelow.scan(root: root, include_scripts: true)
-    script = Enum.find(a.findings, &(&1.path == "lib/example.exs"))
+    scripts = Enum.filter(a.findings, &(&1.path in paths))
+    assert length(scripts) == length(paths)
     {:ok, bytes} = Baseline.export(a, @review)
     File.write!(file, bytes)
     {:ok, b} = Sobelow.scan(root: root, baseline: @name, as_of: ~D[2030-01-01])
-    assert b.baseline.unexamined == [script.semantic_id]
+    assert Enum.sort(b.baseline.unexamined) == Enum.sort(Enum.map(scripts, & &1.semantic_id))
     assert b.baseline.stale == []
   end
 

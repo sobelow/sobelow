@@ -391,10 +391,8 @@ defmodule Mix.Tasks.Sobelow do
     Sobelow.IO.warn("""
     Ignoring `#{key}` in #{conf_file}.
 
-    `--#{String.replace(to_string(key), "_", "-")}` chooses what Sobelow does \
-    rather than configuring a scan, and a configuration file that sets one \
-    stops the scan from running at all. Remove it from the file and pass it on \
-    the command line when you want it.
+    Pass `--#{String.replace(to_string(key), "_", "-")}` on the command line \
+    when you want it. Remove the setting from the configuration file.
     """)
   end
 
@@ -524,8 +522,8 @@ defmodule Mix.Tasks.Sobelow do
     }
   end
 
-  # `--ignore` passes unknown names over in silence, but an allow-list that
-  # names nothing real would run no checks at all and report a clean scan.
+  # Both engines require an active allow-list. The default also validates
+  # ignored names, including historical aliases, when building its request.
   defp validate_only!(only) do
     case Enum.reject(only, &Sobelow.Registry.active?/1) do
       [] -> :ok

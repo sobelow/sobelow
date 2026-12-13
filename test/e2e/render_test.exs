@@ -86,7 +86,7 @@ defmodule Sobelow.RenderTest do
   test "next rejects invalid requests" do
     for {args, error} <- [
           {["--out", fixture_path("basic")], ~r/Could not write/},
-          {["--ignore", "Unexpected"], ~r/Invalid scan option/}
+          {["--ignore", "Unexpected"], ~r/^Invalid --ignore module: Unexpected$/}
         ] do
       assert_raise Mix.Error, error, fn -> Mix.Tasks.Sobelow.run(@args ++ args) end
     end
