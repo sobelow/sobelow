@@ -1,6 +1,58 @@
 defmodule Sobelow.DynamicInputsTest do
   use Sobelow.ScanCase, async: false
 
+  test "a web helper returning quoted setup does not become a controller" do
+    temp_fixture_file("no_router", "lib/builder.ex", """
+    defmodule ExampleWeb do
+      def controller do
+        quote do
+          use Phoenix.Controller
+          import Ecto.Adapters.SQL
+        end
+      end
+      def read(_conn, params), do: File.read(params["name"])
+    end
+
+    defmodule ExampleWeb.DirectController do
+      use Phoenix.Controller, formats: [:html]
+      def read(_conn, params), do: File.read(params["name"])
+    end
+    """)
+
+    opts = [router: :none, only: ["Traversal.FileModule"]]
+
+    assert Enum.sort(for f <- findings(scan("no_router", opts)), do: {f["line"], f["confidence"]}) ==
+             [{8, "low"}, {13, "high"}]
+
+    request = [root: fixture_path("no_router"), snapshot: true] ++ opts
+    assert {:ok, fresh} = Sobelow.scan(request)
+    assert {:ok, replay} = Sobelow.scan(Keyword.put(request, :snapshot, fresh.snapshot))
+    assert fresh.findings == replay.findings
+    assert [%{code_flows: []}, %{evidence: :request_path, code_flows: [_]}] = fresh.findings
+  end
+
+  test "a nested implementation owns its calls without duplicating its parent's results" do
+    temp_fixture_file("no_router", "lib/install.ex", """
+    defmodule Installer do
+      def build do
+        defimpl Sample, for: BitString do
+          def read(path), do: File.read(path)
+        end
+      end
+    end
+    """)
+
+    opts = [router: :none, only: ["Traversal.FileModule"]]
+    assert [%{"line" => 4}] = findings(scan("no_router", opts))
+    assert {:ok, report} = Sobelow.scan([root: fixture_path("no_router")] ++ opts)
+    assert [%{fun_name: :read} = result] = report.findings
+
+    for key <- [result.fingerprint, result.legacy_fingerprint] do
+      temp_fixture_file("no_router", ".sobelow-skips", key <> "\n")
+      assert [] == findings(scan("no_router", [skip: true] ++ opts))
+    end
+  end
+
   test "mixed files keep each implementation exactly once in both engines and honor inline skips" do
     temp_fixture_file("no_router", "lib/mixed.ex", """
     defmodule Outer do

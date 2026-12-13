@@ -38,6 +38,41 @@ defmodule Sobelow.MetadataTest do
     end
   end
 
+  test "quoted declarations cannot set roles or imports for their enclosing module" do
+    for extra <- ["", "defimpl Show, for: Integer, do: def(format(x), do: x)"] do
+      ast =
+        Code.string_to_quoted!("""
+        defmodule Builder do
+          use Real
+          def controller do
+            quote do
+              use Web, :controller
+              quote do
+                use Phoenix.Endpoint
+                import Ecto.Adapters.SQL
+              end
+              use Phoenix.Router
+            end
+          end
+          import Local
+          def echo(quote), do: quote
+        end
+        #{extra}
+        """)
+
+      {file, [builder | _] = modules} = Parse.file_metadata(ast)
+      assert file == Parse.get_meta_funs(ast)
+      assert modules == Parse.get_module_meta_funs(ast)
+
+      for meta <- [file, builder] do
+        assert [{:use, _, [{:__aliases__, _, [:Real]}]}] = meta.use_funs
+        assert [{:import, _, [{:__aliases__, _, [:Local]}]}] = meta.import_funs
+      end
+
+      assert [_, {:def, _, [_, [do: {:quote, _, _}]]}] = builder.def_funs
+    end
+  end
+
   test "each protocol and implementation has its own definitions and imports" do
     ast =
       Code.string_to_quoted!("""

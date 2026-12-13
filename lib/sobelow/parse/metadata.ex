@@ -14,7 +14,7 @@ defmodule Sobelow.Parse.Metadata do
 
   def get_meta_funs(ast) do
     init_acc = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
-    {_, acc} = Macro.prewalk(ast, init_acc, &get_meta_funs(&1, &2))
+    {_, acc} = Macro.traverse(ast, init_acc, &collect/2, &leave/2)
 
     # Pipeline skips must not also attach to the next function. Most files have
     # none, so avoid a second traversal unless a skip attribute was collected.
@@ -25,6 +25,23 @@ defmodule Sobelow.Parse.Metadata do
       acc
     end
   end
+
+  # Phoenix web helpers return quoted declarations for their callers. A
+  # quoted use/import cannot assign a role to the helper itself. Keep every
+  # definition and its original syntax, including the quoted expression.
+  defp collect({:quote, _, args} = node, acc) when is_list(args),
+    do: {node, Map.update(acc, :quotes, 1, &(&1 + 1))}
+
+  defp collect({kind, _, _} = node, %{quotes: _} = acc) when kind in [:use, :import],
+    do: {node, acc}
+
+  defp collect(node, acc), do: get_meta_funs(node, acc)
+
+  defp leave({:quote, _, args} = node, acc) when is_list(args), do: {node, leave_quote(acc)}
+  defp leave(node, acc), do: {node, acc}
+
+  defp leave_quote(%{quotes: 1} = acc), do: Map.delete(acc, :quotes)
+  defp leave_quote(acc), do: %{acc | quotes: acc.quotes - 1}
 
   @doc false
   # `use` and `import` belong to a module, not a whole source file. Keep
@@ -121,7 +138,7 @@ defmodule Sobelow.Parse.Metadata do
   end
 
   defp metadata_pre(node, metadata) do
-    {_, file} = get_meta_funs(node, metadata.file)
+    {_, file} = collect(node, metadata.file)
 
     metadata = %{
       metadata
@@ -156,17 +173,19 @@ defmodule Sobelow.Parse.Metadata do
         {node, %{metadata | fallback?: true}}
 
       _ ->
-        modules =
-          if metadata.current != nil do
-            Map.update!(metadata.modules, metadata.current, fn meta ->
-              elem(get_meta_funs(node, meta), 1)
-            end)
-          else
-            metadata.modules
-          end
-
-        {node, %{metadata | modules: modules}}
+        {node, update_module(metadata, &elem(collect(node, &1), 1))}
     end
+  end
+
+  defp update_module(%{current: nil} = metadata, _fun), do: metadata
+
+  defp update_module(metadata, fun) do
+    %{metadata | modules: Map.update!(metadata.modules, metadata.current, fun)}
+  end
+
+  defp metadata_post({:quote, _, args} = node, metadata) when is_list(args) do
+    metadata = %{metadata | file: leave_quote(metadata.file)}
+    {node, update_module(metadata, &leave_quote/1)}
   end
 
   defp metadata_post({:defmodule, _, [_, [do: _]]} = node, metadata) do
