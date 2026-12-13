@@ -129,4 +129,22 @@ grep -q '"suppressed": 20' "$scan_tmp/stdout"
 grep -q '"unsuppressed": 0' "$scan_tmp/stdout"
 cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
 
+# The comparison driver runs real executables and must report missing
+# reference output separately from a measured difference.
+compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/compare.exs)
+"${compare[@]}" --fail-on-change test/fixtures/apps/basic > "$scan_tmp/comparison"
+grep -q '"changed": false' "$scan_tmp/comparison"
+comparison_status=0
+"${compare[@]}" --fail-on-change --threshold high --exit low "$scan_tmp/threshold" \
+  > "$scan_tmp/comparison" 2> "$scan_tmp/diagnostics" || comparison_status=$?
+test "$comparison_status" -eq 1
+grep -q '"changed": true' "$scan_tmp/comparison"
+printf 'def missing(' > "$scan_tmp/threshold/lib/broken.ex"
+comparison_status=0
+"${compare[@]}" --strict "$scan_tmp/threshold" > "$scan_tmp/comparison" \
+  2> "$scan_tmp/diagnostics" || comparison_status=$?
+test "$comparison_status" -eq 2
+grep -q '"status": "unavailable"' "$scan_tmp/comparison"
+grep -q '"candidate_status": "partial"' "$scan_tmp/comparison"
+
 printf 'Escript smoke checks passed\n'
