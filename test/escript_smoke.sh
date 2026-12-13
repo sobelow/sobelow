@@ -167,10 +167,16 @@ elixir -pa _build/prod/lib/jason/ebin -e '
   bytes = System.argv() |> hd() |> File.read!()
   false = String.contains?(bytes, ["quality-fixture", "Synthetic review", "message"])
   %{"counts" => %{"matched" => 8, "changed" => 7}, "queue" => items,
-    "changes" => %{"new_request_path" => 4, "lost_request_path" => 1, "changed_evidence" => 2}
+    "changes" => %{"new_path" => 4, "lost_path" => 1, "changed_evidence" => 2}
   } = Jason.decode!(bytes)
   7 = length(items)
-  true = items |> Enum.take(4) |> Enum.all?(&(&1["change"] == "new_request_path" and &1["to"] == "high"))
+  for item <- Enum.take(items, 4) do
+    "new_path" = item["change"]
+    %{"basis" => "request_path", "confidence" => "high"} = item["to"]
+  end
+  2 = Enum.count(items, &(&1["to"]["basis"] == "literal_argument"))
+  [%{"from" => %{"basis" => "request_path"}, "to" => %{"basis" => "unresolved"}}] =
+    Enum.filter(items, &(&1["change"] == "lost_path"))
 ' "$scan_tmp/queue"
 
 expect_incomplete_queue() {
