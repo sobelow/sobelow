@@ -9,6 +9,8 @@ defmodule Sobelow.Report do
   findings met the exit threshold and 2 means the scan could not satisfy policy.
   """
 
+  alias Sobelow.{Baseline, Identity, Scan}
+
   defstruct [
     :root,
     :status,
@@ -20,6 +22,7 @@ defmodule Sobelow.Report do
     :stats,
     :rules,
     :baseline,
+    projects: [],
     findings: [],
     suppressed: [],
     diagnostics: []
@@ -40,10 +43,47 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  def build(request, results, rules, coverage, stats, {entries, keys}) do
-    status = status(coverage, stats)
-    {matched, baseline} = Sobelow.Baseline.match(entries, results, request, rules, status)
-    {findings, suppressed} = partition(results, matched, keys)
+  def segment(app, path, results, rules, keys) do
+    Scan.finish_discovery()
+    coverage = Scan.report()
+    stats = Scan.stats()
+
+    %{
+      project: %{app: app, path: path, status: status(coverage, stats), counts: coverage.counts},
+      results: Enum.map(results, &mark_skip(&1, keys)),
+      diagnostics: coverage.diagnostics,
+      rules: rules,
+      stats: stats
+    }
+  end
+
+  defp mark_skip(finding, keys) do
+    cond do
+      finding.suppression ->
+        finding
+
+      MapSet.member?(keys, finding.fingerprint) ->
+        %{finding | suppression: :fingerprint}
+
+      MapSet.member?(keys, finding.legacy_fingerprint) ->
+        %{finding | suppression: :legacy_fingerprint}
+
+      true ->
+        finding
+    end
+  end
+
+  @doc false
+  def build(request, segments, entries) do
+    projects = Enum.map(segments, & &1.project)
+    rules = segments |> Enum.flat_map(& &1.rules) |> Enum.uniq()
+    stats = sum(segments, :stats)
+    diagnostics = Enum.flat_map(segments, & &1.diagnostics)
+    counts = sum(projects, :counts)
+    status = status(%{counts: counts, diagnostics: diagnostics}, stats)
+    results = segments |> Enum.flat_map(& &1.results) |> Identity.assign(request.root)
+    {matched, baseline} = Baseline.match(entries, results, request, rules, status)
+    {findings, suppressed} = partition(results, matched)
 
     %__MODULE__{
       root: request.root,
@@ -54,26 +94,27 @@ defmodule Sobelow.Report do
       exit: request.exit,
       findings: Enum.sort_by(findings, &order/1),
       suppressed: Enum.sort_by(suppressed, &order(&1.finding)),
-      diagnostics: coverage.diagnostics,
-      counts: coverage.counts,
+      projects: projects,
+      diagnostics: diagnostics,
+      counts: counts,
       stats: stats,
       status: status,
       exit_status: decision(request, findings, status)
     }
   end
 
-  defp partition(findings, matched, keys) do
+  defp sum(items, key) do
+    Enum.reduce(items, %{}, fn item, acc ->
+      Map.merge(acc, Map.fetch!(item, key), fn _, a, b -> a + b end)
+    end)
+  end
+
+  defp partition(findings, matched) do
     Enum.reduce(findings, {[], []}, fn finding, {kept, suppressed} ->
       review = Map.get(matched, finding.semantic_id)
 
       reason =
-        cond do
-          finding.suppression -> finding.suppression
-          review -> :baseline
-          MapSet.member?(keys, finding.fingerprint) -> :fingerprint
-          MapSet.member?(keys, finding.legacy_fingerprint) -> :legacy_fingerprint
-          true -> nil
-        end
+        if review && finding.suppression != :inline, do: :baseline, else: finding.suppression
 
       if reason,
         do: {kept, [%{finding: finding, reason: reason, review: review} | suppressed]},

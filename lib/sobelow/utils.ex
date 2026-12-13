@@ -4,16 +4,21 @@ defmodule Sobelow.Utils do
   alias Sobelow.Parse
 
   def controller?(uses) do
-    has_use_type?(uses, :controller)
+    has_use_type?(uses, :controller) or phoenix?(uses, :Controller)
   end
 
   def router?(uses) do
-    has_use_type?(uses, :router)
+    has_use_type?(uses, :router) or phoenix?(uses, :Router)
   end
 
-  def endpoint?([{:use, _, [{_, _, [:Phoenix, :Endpoint]}, _]} | _]), do: true
-  def endpoint?([_ | t]), do: endpoint?(t)
-  def endpoint?(_), do: false
+  def endpoint?(uses), do: phoenix?(uses, :Endpoint)
+
+  defp phoenix?(uses, module) do
+    Enum.any?(uses, fn
+      {:use, _, [{:__aliases__, _, [:Phoenix, ^module]} | _]} -> true
+      _ -> false
+    end)
+  end
 
   def has_use_type?([{:use, _, [_, type]} | _], type), do: true
   def has_use_type?([_ | t], type), do: has_use_type?(t, type)

@@ -4,15 +4,19 @@ defmodule Sobelow.Program do
   alias Sobelow.{Config, Registry, Scan, Vuln}
   alias Sobelow.Scan.Discovery
 
-  defstruct [:root, :files, :templates, :rules, :functions, :settings, :dependencies]
+  defstruct [:root, :app_name, :files, :templates, :rules, :functions, :settings, :dependencies]
 
-  def prepare(request) do
+  def prepare(request, kind) do
     Scan.configure_request(request)
     root = request.root <> "/"
-    project = Discovery.prepare(root, Registry.categories())
+    project = discover(root, kind)
     Scan.configure_request(request, project)
     Scan.index_templates(project.templates)
-    rules = Enum.flat_map(project.allowed, &Sobelow.allowed_checks(&1, Registry.checks(&1)))
+
+    rules =
+      project.allowed
+      |> Enum.flat_map(&Sobelow.allowed_checks(&1, Registry.checks(&1)))
+      |> Enum.filter(&(kind != :shared or Registry.input(&1) in [:config, :tls, :dependency]))
 
     settings =
       if Config in project.allowed do
@@ -25,6 +29,7 @@ defmodule Sobelow.Program do
 
     %__MODULE__{
       root: root,
+      app_name: project.app_name,
       files: project.files,
       templates: project.templates,
       rules: rules,
@@ -33,4 +38,21 @@ defmodule Sobelow.Program do
       dependencies: Enum.filter(rules, &(&1 in Registry.checks(Vuln)))
     }
   end
+
+  defp discover(_, :shared) do
+    %{
+      app_name: nil,
+      allowed: [Config, Vuln] -- Sobelow.get_ignored(),
+      files: [],
+      templates: %{},
+      routers: [],
+      endpoints: []
+    }
+  end
+
+  defp discover(root, {:child, shared}) do
+    root |> discover(:single) |> Map.put(:shared_root, shared)
+  end
+
+  defp discover(root, :single), do: Discovery.prepare(root, Registry.categories())
 end

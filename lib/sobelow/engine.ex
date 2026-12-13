@@ -3,32 +3,44 @@ defmodule Sobelow.Engine do
 
   alias Sobelow.{Baseline, Evidence}
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
-  alias Sobelow.Identity
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
-  alias Sobelow.{ScanError, SkipFile}
+  alias Sobelow.{ScanError, SkipFile, Workspace}
   alias Sobelow.XSS.Raw
 
   def scan(input) do
     request = Request.new!(input)
-    Scan.with_scan(fn -> run(request) end)
+    entries = Baseline.read!(request)
+
+    projects =
+      for {options, kind, path} <- Workspace.projects(request) do
+        Scan.with_scan(fn -> analyze(options, kind, path) end)
+      end
+
+    {:ok, Report.build(request, projects, entries)}
   rescue
     error in ScanError -> {:error, error}
   end
 
-  defp run(request) do
-    entries = Baseline.read!(request)
-    program = Program.prepare(request)
+  defp analyze(request, kind, path) do
+    program = Program.prepare(request, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =
       settings(program) ++ dependencies(program) ++ functions(program) ++ templates(program)
 
-    results = Identity.assign(results, request.root)
-    Scan.finish_discovery()
+    Report.segment(program.app_name, path, results, program.rules, keys)
+  rescue
+    error in ScanError ->
+      if kind == :single, do: reraise(error, __STACKTRACE__)
 
-    {:ok,
-     Report.build(request, results, program.rules, Scan.report(), Scan.stats(), {entries, keys})}
+      Scan.warn(
+        "Could not determine the child application",
+        :analysis_error,
+        Path.join(request.root, "mix.exs")
+      )
+
+      Report.segment(nil, path, [], [], MapSet.new())
   end
 
   defp settings(%{settings: settings}) do

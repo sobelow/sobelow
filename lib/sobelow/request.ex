@@ -3,6 +3,7 @@ defmodule Sobelow.Request do
   Input to `Sobelow.scan/1`. All paths are resolved from `root`. The library
   does not load `.sobelow-conf`, run the target, check for updates or write files.
 
+  `workspace` selects conventional umbrella children under `apps/*/mix.exs`.
   `only` and `ignore` contain category or check names. `skip` opts into inline
   annotations and historical `.sobelow-skips` entries. `threshold` selects the
   displayed findings. `exit` evaluates all unsuppressed findings independently.
@@ -13,6 +14,7 @@ defmodule Sobelow.Request do
 
   defstruct root: ".",
             baseline: nil,
+            workspace: false,
             as_of: nil,
             only: [],
             ignore: [],

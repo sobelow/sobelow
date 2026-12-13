@@ -68,11 +68,14 @@ defmodule Sobelow.Config.CSWH do
 
   defp endpoint_origin(module) do
     if module do
-      root = Sobelow.Utils.get_root()
+      roots = [Sobelow.get_env(:shared_root), Sobelow.Utils.get_root()] |> Enum.reject(&is_nil/1)
 
       values =
-        ["config.exs", "prod.exs", "runtime.exs"]
-        |> Enum.map(&Path.join([root, "config", &1]))
+        for(
+          root <- roots,
+          name <- ["config.exs", "prod.exs", "runtime.exs"],
+          do: Path.join([root, "config", name])
+        )
         |> Enum.reject(&Sobelow.Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files) || []))
         |> Enum.flat_map(fn path ->
           case Config.effective_endpoint_config(

@@ -22,7 +22,7 @@ defmodule Sobelow.Vuln do
   """
   @submodules Sobelow.Registry.checks(__MODULE__)
 
-  alias Sobelow.{Finding, Print, Utils}
+  alias Sobelow.{Finding, Print, Scan, Utils}
   use Sobelow.FindingType
 
   # Mix's `"plug": {...}` keys warn as unnecessarily quoted. As in Mix.Dep.Lock,
@@ -51,7 +51,7 @@ defmodule Sobelow.Vuln do
   defp read_dependency_version(root, package) do
     mixfile = Path.join([root, "deps", package, "mix.exs"])
 
-    case if(File.regular?(mixfile), do: Sobelow.Config.get_version(mixfile)) do
+    case if(selected?(mixfile), do: Sobelow.Config.get_version(mixfile)) do
       version when is_binary(version) -> {mixfile, version}
       _ -> locked_version(root, package)
     end
@@ -62,8 +62,7 @@ defmodule Sobelow.Vuln do
 
     with {:ok, {:%{}, _, entries}} <-
            Sobelow.Scan.fetch({:lockfile, Path.expand(lockfile)}, fn ->
-             with {:ok, source} <- Sobelow.Scan.source(lockfile),
-                  do: Code.string_to_quoted(source, @lockfile_parse_opts)
+             if selected?(lockfile), do: parse_lockfile(lockfile)
            end),
          {_name, {:{}, _, [:hex, hex_package, version | _]}} <-
            Enum.find(entries, &lock_entry?(&1, package)),
@@ -72,6 +71,30 @@ defmodule Sobelow.Vuln do
       {lockfile, version}
     else
       _ -> nil
+    end
+  end
+
+  defp selected?(path) do
+    if Scan.next?() and File.regular?(path) do
+      ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files))
+      Scan.discover([path], ignored?)
+      not ignored?.(path)
+    else
+      File.regular?(path)
+    end
+  end
+
+  defp parse_lockfile(path) do
+    with {:ok, source} <- Scan.source(path),
+         {:ok, {:%{}, _, _}} = result <- Code.string_to_quoted(source, @lockfile_parse_opts) do
+      Scan.record(path, :scanned)
+      result
+    else
+      {:error, reason} when is_atom(reason) ->
+        Scan.record(path, :unreadable, "Cannot read mix.lock")
+
+      _ ->
+        Scan.record(path, :unparseable, "Expected a literal mix.lock map")
     end
   end
 

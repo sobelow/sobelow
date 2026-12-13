@@ -13,6 +13,7 @@ defmodule Mix.Tasks.Sobelow do
   ## Command line options
 
   * `--engine` - Select `legacy` (default) or the experimental offline `next` analyzer
+  * `--workspace` - Scan conventional umbrella children and shared config once (next)
   * `--baseline PATH` - Read reviewed v2 suppressions relative to the project root (next)
   * `--write-baseline PATH` - Create a new v2 baseline from a complete next scan
   * `--baseline-owner`, `--baseline-reason` and optional `--baseline-expires YYYY-MM-DD`
@@ -68,6 +69,7 @@ defmodule Mix.Tasks.Sobelow do
   """
   @switches [
     engine: :string,
+    workspace: :boolean,
     baseline: :string,
     write_baseline: :string,
     baseline_owner: :string,
@@ -111,7 +113,14 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @next_options [:baseline, :write_baseline, :baseline_owner, :baseline_reason, :baseline_expires]
+  @next_options [
+    :workspace,
+    :baseline,
+    :write_baseline,
+    :baseline_owner,
+    :baseline_reason,
+    :baseline_expires
+  ]
   @cli_only_actions @next_options ++
                       [
                         :engine,
@@ -175,7 +184,7 @@ defmodule Mix.Tasks.Sobelow do
       next(settings, opts)
     else
       if settings.format == "json-v2" or Keyword.take(opts, @next_options) != [] do
-        fail("Use --engine next for v2 reporting and baselines.")
+        fail("Use --engine next for workspaces, v2 reporting and baselines.")
       end
 
       Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)
