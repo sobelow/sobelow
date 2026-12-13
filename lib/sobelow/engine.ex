@@ -28,7 +28,9 @@ defmodule Sobelow.Engine do
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =
-      settings(program) ++ dependencies(program) ++ functions(program) ++ templates(program)
+      settings(program) ++
+        dependencies(program) ++
+        functions(program) ++ project_findings(program) ++ templates(program)
 
     Report.segment(program.app_name, path, results, program.rules, keys)
   rescue
@@ -138,6 +140,22 @@ defmodule Sobelow.Engine do
     end)
   end
 
+  defp project_findings(%{files: files, rules: rules, root: root}) do
+    # A supplemental pass cannot turn an empty set of definitions into
+    # a successful scan.
+    checks = Registry.with_input(rules, :project)
+
+    if checks != [] and Enum.any?(files, &definitions?/1) do
+      Enum.flat_map(checks, fn check ->
+        collect(check, root, fn -> check.project_findings(files) end, &Function.identity/1)
+      end)
+    else
+      []
+    end
+  end
+
+  defp definitions?(file), do: Enum.any?(file.scan_contexts, &(&1.functions != []))
+
   defp templates(%{templates: templates, rules: rules}) do
     case Registry.with_input(rules, :render) do
       [] ->
@@ -154,8 +172,12 @@ defmodule Sobelow.Engine do
   end
 
   defp invoke(check, args, file, prepare \\ &Function.identity/1) do
+    collect(check, file, fn -> apply(check, :findings, args) end, prepare)
+  end
+
+  defp collect(check, file, run, prepare) do
     Scan.protect(file, check, [], fn ->
-      findings = apply(check, :findings, args)
+      findings = run.()
       Scan.checked()
 
       Enum.map(findings, fn finding ->

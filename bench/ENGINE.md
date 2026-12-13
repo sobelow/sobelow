@@ -44,6 +44,9 @@ contracts. The new structured format is explicitly versioned.
    arguments for pipes and captures. The checked argument uses zero-based
    indexing. `findings/N` returns data. Compatibility wrappers keep `run/N`.
    Workers return shared function source once per group of results.
+   A function check can also register a `:project` phase. After the workers
+   finish, `project_findings/1` receives the selected files once per project.
+   The optional phase shares the same selection, error reporting and rule ID.
 5. `Parse.Flow` links supported entry points, definitions and templates.
    `Evidence` grades the checked argument once. A controller request path
    can raise a helper finding to high confidence. A private argument seen only
@@ -140,11 +143,21 @@ as the caller keeps it.
 ## Analysis limits
 
 - The flow pass starts at public two-argument controller functions and
-  LiveView event handlers. It follows a supported subset of calls, branches
-  and data structures. It records the first supported path for an argument.
+  LiveView `handle_event/3` and `handle_params/3` callbacks. It follows a
+  subset of calls, branches and data structures. It records the first
+  supported path for an argument. When both URL and ordinary request paths
+  reach it, `next` retains one of each. The URL path explains the field
+  selection without raising confidence on its own.
   Dynamic dispatch, macros, multiple clauses and guards can prevent proof.
   Inspect the confidence and location of each change.
-- The current limits are 256 helper calls, depth 12, 8 value alternatives,
+- The ETF handoff pass makes its own bounded decisions using the shared
+  project scope and default argument resolver. It tracks up to five levels
+  of calls, 12 clauses per target, 256 evaluations and 256 branch choices
+  per entry point. A path connects the entry point to the original decoder.
+  It omits intermediate steps. An annotation on one caller cannot suppress
+  a second caller. The review records a digest of the observed paths and
+  ignores line numbers in the display variable.
+- The flow limits are 256 helper calls, depth 12, 8 value alternatives,
   128 fields, field depth 12 and 48 trail steps. Independent scalar choices
   in a new field can share one container. Distinct branch containers keep
   their own tags and payloads. When the alternative limit is reached, an

@@ -80,6 +80,13 @@ defmodule Sobelow.ScanCase do
   raw `{stdout, stderr}`, including its historical diagnostic wording.
   """
   def scan_io(fixture, opts \\ []) do
+    {report, settings, stdout, stderr} = scan_pair(fixture, opts)
+    assert_compatible(report, settings, stdout, stderr)
+    {stdout, stderr}
+  end
+
+  @doc false
+  def scan_pair(fixture, opts) do
     stop_state_processes()
     settings = @default_env |> Keyword.merge(opts) |> Keyword.put(:root, fixture_path(fixture))
 
@@ -96,8 +103,7 @@ defmodule Sobelow.ScanCase do
 
     receive do
       {:stdout, stdout} ->
-        assert_compatible(report, settings, stdout)
-        {stdout, stderr}
+        {report, settings, stdout, stderr}
     after
       0 -> flunk("The fallback did not return its captured output")
     end
@@ -172,11 +178,23 @@ defmodule Sobelow.ScanCase do
   # evidence can change confidence and add traces. An existing trace must
   # still describe the same occurrence. JSON fixtures also pin grades and
   # display order via the actual renderer.
-  defp assert_compatible(report, settings, stdout) do
+  defp assert_compatible(report, settings, stdout, stderr) do
     old = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
     current = Sobelow.Report.visible(report)
 
-    refute Enum.any?(report.diagnostics, &(&1.status in [:analysis_error, :analysis_limit]))
+    refute Enum.any?(report.diagnostics, &(&1.status == :analysis_error))
+    # The fallback prints bounded ETF analysis warnings to stderr. The
+    # library must report exactly those limits, without emitting any IO.
+    expected =
+      stderr
+      |> String.split("\n")
+      |> Enum.filter(&String.starts_with?(&1, "WARNING: ETF handoff analysis for "))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    limits = for %{status: :analysis_limit, message: message} <- report.diagnostics, do: message
+    assert Enum.sort(limits) == expected
+    if limits != [], do: assert(report.status == :partial)
     before = Enum.sort_by(old, &occurrence/1)
     after_scan = Enum.sort_by(current, &occurrence/1)
     assert Enum.map(before, &occurrence/1) == Enum.map(after_scan, &occurrence/1)

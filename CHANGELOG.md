@@ -35,6 +35,11 @@
     LiveView event paths from plain expressions in external templates. This
     can change confidence, review status and CI exits. The refinement keeps
     the reported source locations and both historical skip hash inputs.
+  * Both engines run the project phase of `Misc.BinToTerm`. On `next`,
+    a single decoder finding can show multiple request entry points.
+    A new caller reopens a review. An incomplete handoff analysis returns
+    a partial report, which exits 2 under `--strict`. LiveView URL evidence
+    alone leaves confidence unchanged, including in shared helpers.
   * Dispatch template and router checks by registered input. Template check
     invocations are counted per file, including files without `raw` expressions.
     Checks can keep their own confidence decisions alongside request traces.

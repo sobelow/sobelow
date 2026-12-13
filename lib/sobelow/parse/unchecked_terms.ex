@@ -4,6 +4,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   alias Sobelow.Parse
   alias Sobelow.Parse.Metadata
   alias Sobelow.Parse.Propagation
+  alias Sobelow.Scan
 
   @decoder [{[:Plug, :Crypto], :non_executable_binary_to_term, [2]}]
   @body_read [{[:Plug, :Conn], :read_body, [1, 2]}]
@@ -30,19 +31,52 @@ defmodule Sobelow.Parse.UncheckedTerms do
   # and the cached AST. Projects without a relevant decoder need neither a
   # project index nor diagnostics for unrelated request handlers.
   def project_handoffs(files) do
-    if Enum.any?(files, &decoder_file?/1) do
-      entries = Enum.flat_map(files, &definitions/1)
+    if Enum.any?(files, fn file -> protected(file, false, &decoder_file?/1) end) do
+      entries = Enum.flat_map(files, fn file -> protected(file, [], &definitions/1) end)
       project = Propagation.build(entries)
 
       entries
-      |> Enum.filter(
-        &(&1.visibility == :def and &1.body != :declaration and not ignored?(&1.skips))
-      )
-      |> Enum.flat_map(&project_handoffs_for(&1, project))
-      |> Enum.uniq_by(fn {node, origin, _, _} -> {origin.file, node} end)
+      |> Enum.filter(&(&1.visibility == :def and &1.body != :declaration))
+      |> Enum.flat_map(fn entry ->
+        Scan.protect(entry.file, __MODULE__, [], fn -> from_caller(entry, project) end)
+      end)
+      |> by_decoder()
     else
       []
     end
+  end
+
+  defp protected(file, fallback, run) do
+    Scan.protect(file.filename, __MODULE__, fallback, fn -> run.(file) end)
+  end
+
+  defp from_caller(entry, project) do
+    skipped = ignored?(entry.skips)
+
+    if skipped and not Scan.next?() do
+      []
+    else
+      caller = Map.take(entry, [:file, :head, :module, :name, :arity])
+
+      for use <- project_handoffs_for(entry, project) do
+        %{use: use, caller: caller, skipped?: skipped}
+      end
+    end
+  end
+
+  # A skipped caller cannot hide another route to the decoder. Keep one
+  # finding per original node and all the applicable callers for review.
+  defp by_decoder(uses) do
+    uses
+    |> Enum.group_by(fn %{use: {node, origin, _, _}} -> {origin.file, node} end)
+    |> Enum.map(fn {_, group} ->
+      {skipped, visible} = Enum.split_with(group, & &1.skipped?)
+      selected = if visible == [], do: skipped, else: visible
+      {node, origin, source, line} = hd(selected).use
+      callers = selected |> Enum.map(& &1.caller) |> Enum.uniq()
+      suppression = if visible == [], do: :inline
+      {node, Map.merge(origin, %{callers: callers, suppression: suppression}), source, line}
+    end)
   end
 
   defp decoder_file?(file) do
@@ -69,13 +103,23 @@ defmodule Sobelow.Parse.UncheckedTerms do
     contexts =
       for context <- file.scan_contexts, {definition, _} <- context.functions, into: %{} do
         {fun, skips} = unwrap(definition)
-        {Metadata.definition_key(fun), %{controller?: context.controller?, skips: skips}}
+        key = Metadata.definition_key(fun)
+        {key, %{controller?: context.controller?, skips: skips, signature: file.signatures[key]}}
       end
 
-    file.file_path
-    |> Parse.ast()
-    |> Propagation.entries(file.filename)
-    |> Enum.flat_map(fn entry ->
+    ast = Parse.ast(file.file_path)
+
+    # The isolated scan already indexed full module paths, even on a
+    # snapshot hit. The fallback's lexical index uses local scopes.
+    entries =
+      if Scan.next?() do
+        scopes = Sobelow.Lexical.index(file.file_path, ast).scopes
+        Propagation.entries(ast, file.filename, scopes)
+      else
+        Propagation.entries(ast, file.filename)
+      end
+
+    Enum.flat_map(entries, fn entry ->
       case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do
         {:ok, context} -> [Map.merge(entry, context)]
         :error -> []
@@ -102,7 +146,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       try do
         {_result, uses} = evaluate(entry, values, project, [], 0, true)
-        report_truncation(entry)
+        unless ignored?(entry.skips), do: report_truncation(entry)
         uses
       after
         Process.delete(@budget_key)
@@ -214,9 +258,10 @@ defmodule Sobelow.Parse.UncheckedTerms do
         |> Enum.sort()
         |> Enum.map_join(", ", fn reason -> reason |> to_string() |> String.replace("_", " ") end)
 
-      IO.puts(
-        :stderr,
-        "WARNING: ETF handoff analysis for #{entry.file} was incomplete (#{reasons})."
+      Scan.warn(
+        "WARNING: ETF handoff analysis for #{entry.file} was incomplete (#{reasons}).",
+        :analysis_limit,
+        entry.file
       )
     end
   end

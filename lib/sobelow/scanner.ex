@@ -5,7 +5,7 @@ defmodule Sobelow.Scanner do
   alias Sobelow.FindingLog
   alias Sobelow.Fingerprint
   alias Sobelow.MetaLog
-  alias Sobelow.Misc.BinToTerm
+  alias Sobelow.Registry
   alias Sobelow.Scan
   alias Sobelow.Scan.Discovery
   alias Sobelow.SkipFile
@@ -55,8 +55,13 @@ defmodule Sobelow.Scanner do
       end)
     end)
 
-    if Sobelow.Misc in allowed and BinToTerm in Sobelow.allowed_checks(Sobelow.Misc, [BinToTerm]) do
-      project.files |> BinToTerm.project_findings() |> Enum.each(&Sobelow.Print.add_finding/1)
+    for category <- allowed,
+        check <-
+          Registry.with_input(
+            Sobelow.allowed_checks(category, Registry.checks(category)),
+            :project
+          ) do
+      project.files |> check.project_findings() |> Sobelow.Print.add_findings(check)
     end
 
     if Sobelow.XSS in allowed do

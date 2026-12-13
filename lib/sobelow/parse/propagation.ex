@@ -14,9 +14,10 @@ defmodule Sobelow.Parse.Propagation do
   # Keep declaration scopes and original nodes available to analyses that
   # attach their own seed, skip and reporting policies to the same index.
   def entries(ast, file) do
-    scopes = Lexical.function_scopes(ast, project_modules: true)
-    definitions(ast, [], file, scopes)
+    entries(ast, file, Lexical.function_scopes(ast, project_modules: true))
   end
+
+  def entries(ast, file, scopes), do: definitions(ast, [], file, scopes)
 
   def align_arguments(params, arguments, defaults) do
     # Walk backwards. Omitted defaults are the rightmost optional

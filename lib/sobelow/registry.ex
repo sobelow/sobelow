@@ -31,7 +31,7 @@ defmodule Sobelow.Registry do
      ]},
     {Sobelow.Misc,
      [
-       {Sobelow.Misc.BinToTerm, {:function, 0}}
+       {Sobelow.Misc.BinToTerm, {:function, 0, :project}}
      ]},
     {Sobelow.Config,
      [
@@ -104,6 +104,7 @@ defmodule Sobelow.Registry do
 
   def input(module) do
     case Map.fetch!(@inputs, module) do
+      {input, _, :project} -> input
       {input, _} -> input
       input -> input
     end
@@ -112,12 +113,18 @@ defmodule Sobelow.Registry do
   # SQL and two-path file calls set their own argument on the finding.
   def argument(module) do
     case Map.fetch!(@inputs, module) do
+      {_, index, :project} -> index
       {_, index} -> index
       _ -> nil
     end
   end
 
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
+
+  # A project phase supplements the ordinary per-definition check. Both
+  # engines use this inventory after category, --only and --ignore selection.
+  def with_input(checks, :project),
+    do: Enum.filter(checks, &match?({_, _, :project}, Map.fetch!(@inputs, &1)))
 
   def with_input(checks, input), do: Enum.filter(checks, &(input(&1) == input))
 

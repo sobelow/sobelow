@@ -28,16 +28,41 @@ defmodule Sobelow.Evidence do
     policy = finding.rule.confidence_policy(finding)
 
     cond do
-      is_nil(index) -> finding
-      Lexical.uncertain?(node) -> %{finding | evidence: :ambiguous_owner, confidence: :low}
-      paths != [] -> traced(finding, policy)
-      policy == :rule -> %{finding | evidence: :rule}
-      fixed -> %{finding | confidence: :low, evidence: :literal_argument}
-      match?({:defp, _, _}, fun) -> private_argument(finding)
-      finding.confidence == :high -> %{finding | evidence: :parameter}
-      true -> %{finding | evidence: :unresolved}
+      is_nil(index) ->
+        finding
+
+      Lexical.uncertain?(node) ->
+        %{finding | evidence: :ambiguous_owner, confidence: :low}
+
+      get_in(meta, [:argument_flows, :url_only, {index, node}]) ->
+        url_evidence(finding, fun, policy)
+
+      paths != [] ->
+        traced(finding, policy)
+
+      policy == :rule ->
+        %{finding | evidence: :rule}
+
+      fixed ->
+        %{finding | confidence: :low, evidence: :literal_argument}
+
+      match?({:defp, _, _}, fun) ->
+        private_argument(finding)
+
+      finding.confidence == :high ->
+        %{finding | evidence: :parameter}
+
+      true ->
+        %{finding | evidence: :unresolved}
     end
   end
+
+  # URL-only paths must preserve the grade the argument had without a
+  # path, including the private-parameter adjustment.
+  defp url_evidence(finding, {:defp, _, _}, policy) when policy != :rule,
+    do: finding |> private_argument() |> traced(:ceiling)
+
+  defp url_evidence(finding, _, _), do: traced(finding, :ceiling)
 
   # Keep the proof even when an individual result has a confidence ceiling
   # or its rule grades something independent of provenance.

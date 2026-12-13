@@ -17,6 +17,7 @@ defmodule Sobelow.Parse.Flow.Eval do
         ctx = %{
           fun: fun,
           functions: functions,
+          url?: fun.kind == :live_view and fun.name == :handle_params,
           stack: [{fun.module, fun.name, fun.arity}],
           source: site(fun, fun.head, "#{fun.name}/#{fun.arity} receives request data")
         }
@@ -355,15 +356,44 @@ defmodule Sobelow.Parse.Flow.Eval do
             path =
               trail ++ [site(ctx.fun, node, "#{label(arg)} is used as argument #{i + 1} here")]
 
-            put_in(
-              acc,
-              [Access.key(ctx.fun.file, %{}), Access.key(i, %{}), Access.key(node)],
-              get_in(acc, [ctx.fun.file, i, node]) || [path]
-            )
+            record_path(acc, ctx, i, node, path)
         end
       end)
 
     %{st | flows: flows}
+  end
+
+  # URL evidence explains an existing finding without promoting it. If a
+  # second caller can establish a grade, retain that proof as well as the
+  # original trace. Bound this to the first path of each kind.
+  defp record_path(acc, ctx, index, node, path) do
+    file = ctx.fun.file
+    url? = Map.get(ctx, :url?, false)
+    previous = get_in(acc, [file, index, node])
+    path_key = [Access.key(file, %{}), Access.key(index, %{}), Access.key(node)]
+
+    cond do
+      not Scan.next?() ->
+        put_in(acc, path_key, previous || [path])
+
+      is_nil(previous) ->
+        acc = if url?, do: url_only(acc, file, index, node, true), else: acc
+        put_in(acc, path_key, [path])
+
+      length(previous) == 1 and url? != (get_in(acc, [file, :url_only, {index, node}]) == true) ->
+        acc |> url_only(file, index, node, false) |> put_in(path_key, previous ++ [path])
+
+      true ->
+        acc
+    end
+  end
+
+  defp url_only(acc, file, index, node, flag) do
+    put_in(
+      acc,
+      [Access.key(file, %{}), Access.key(:url_only, %{}), Access.key({index, node})],
+      flag
+    )
   end
 
   # Record a fixed argument only if every observed visit to this private
