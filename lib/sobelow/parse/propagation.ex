@@ -8,12 +8,31 @@ defmodule Sobelow.Parse.Propagation do
   # A scan supplies only its eligible sources. Identity includes the full literal
   # module path and *call* arity; neither a BEAM lookup nor macro expansion occurs.
   def index(sources) do
-    entries =
-      Enum.flat_map(sources, fn {ast, file} ->
-        scopes = Lexical.function_scopes(ast, project_modules: true)
-        definitions(ast, [], file, scopes)
+    sources |> Enum.flat_map(fn {ast, file} -> entries(ast, file) end) |> build()
+  end
+
+  # Keep declaration scopes and original nodes available to analyses that
+  # attach their own seed, skip and reporting policies to the same index.
+  def entries(ast, file) do
+    scopes = Lexical.function_scopes(ast, project_modules: true)
+    definitions(ast, [], file, scopes)
+  end
+
+  def align_arguments(params, arguments, defaults) do
+    # Walk backwards. Omitted defaults are the rightmost optional
+    # parameters, and required parameters always consume an argument.
+    {values, [], []} =
+      params
+      |> Enum.reverse()
+      |> Enum.reduce({[], Enum.reverse(arguments), Enum.reverse(defaults)}, fn
+        {:\\, _, _}, {values, args, [default | rest]} -> {[default | values], args, rest}
+        _, {values, [arg | rest], remaining} -> {[arg | values], rest, remaining}
       end)
 
+    values
+  end
+
+  def build(entries) do
     declarations =
       entries
       |> Enum.filter(&(&1.body == :declaration))
@@ -73,9 +92,18 @@ defmodule Sobelow.Parse.Propagation do
     end
   end
 
-  # Implementations may select target types dynamically; their generated
-  # module names are not statically defined by the protocol alias alone.
-  defp definitions({:defimpl, _, _}, _, _, _), do: []
+  # Generated implementations can call their own helpers. An opaque local
+  # identity avoids dispatching to the protocol or a sibling implementation.
+  defp definitions({:defimpl, meta, _} = node, _, file, scopes) do
+    case Metadata.module_body(node) do
+      {:ok, body} ->
+        identity = [{:defimpl, file, meta}]
+        body |> forms() |> Enum.flat_map(&definition(&1, identity, file, scopes))
+
+      :error ->
+        []
+    end
+  end
 
   defp definitions(_, _, _, _), do: []
 
@@ -85,13 +113,21 @@ defmodule Sobelow.Parse.Propagation do
       {name, _, params} when is_atom(name) and (is_list(params) or is_nil(params)) ->
         body =
           case rest do
-            [[do: value]] -> {:ok, value}
-            _ -> :declaration
+            # A function with implicit rescue/after clauses still has
+            # a normal return path. It is not a default declaration.
+            [options] when is_list(options) ->
+              if Keyword.has_key?(options, :do),
+                do: {:ok, Keyword.get(options, :do)},
+                else: :declaration
+
+            _ ->
+              :declaration
           end
 
         [
           %{
             module: module,
+            fun: node,
             name: name,
             arity: length(params || []),
             params: params || [],

@@ -94,28 +94,6 @@ defmodule Sobelow.Lexical do
 
   def kernel_call?(_), do: false
 
-  # Conservative ownership check for single-module, directly resolvable helpers.
-  # A matching import makes an unqualified call ambiguous to a local tracker.
-  def local_call?(node, extra \\ 0)
-
-  def local_call?({name, _, args} = node, extra)
-      when is_atom(name) and (is_list(args) or (is_nil(args) and extra > 0)) do
-    case resolution(node) do
-      %{imports: imports} ->
-        signature = {name, length(args || []) + extra}
-
-        not Enum.any?(imports, fn
-          {_module, {:only, functions}} -> signature in functions
-          _ -> false
-        end)
-
-      _ ->
-        false
-    end
-  end
-
-  def local_call?(_, _), do: false
-
   def index_inline(ast, sigil) do
     case resolution(sigil) do
       %{aliases: _} = env ->
@@ -304,16 +282,19 @@ defmodule Sobelow.Lexical do
   defp walk({kind, _, [name, [do: body]]}, env, acc)
        when kind in [:defmodule, :defprotocol], do: walk_module(name, body, env, acc)
 
-  defp walk({:defimpl, _, [_protocol | args]}, env, acc) when is_list(args) do
-    # Implementations generate their own module. Never introduce an alias
-    # for the protocol in the parent, even for an inline for: ..., do: ...
-    with options when is_list(options) <- List.last(args),
-         {:ok, body} <- Keyword.fetch(options, :do) do
-      inner = env |> Map.delete(:module_path) |> Map.put(:local_functions, local_functions(body))
-      {_inner, acc} = walk(body, inner, acc)
-      {env, acc}
-    else
-      _ -> {env, acc}
+  defp walk({:defimpl, _, args} = node, env, acc) when is_list(args) do
+    # An implementation has its own local definitions and cannot install
+    # an alias for the protocol in the parent.
+    case Metadata.module_body(node) do
+      {:ok, body} ->
+        inner =
+          env |> Map.delete(:module_path) |> Map.put(:local_functions, local_functions(body))
+
+        {_inner, acc} = walk(body, inner, acc)
+        {env, acc}
+
+      :error ->
+        {env, acc}
     end
   end
 

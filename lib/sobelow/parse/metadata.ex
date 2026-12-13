@@ -31,10 +31,11 @@ defmodule Sobelow.Parse.Metadata do
   def get_module_meta_funs(ast) do
     {_, modules} =
       Macro.prewalk(ast, [], fn
-        {:defmodule, _, [_, [do: body]]} = node, acc -> {node, [body | acc]}
-        {:defprotocol, _, [_, [do: body]]} = node, acc -> {node, [body | acc]}
-        {:defimpl, _, [_, _, [do: body]]} = node, acc -> {node, [body | acc]}
-        node, acc -> {node, acc}
+        node, acc ->
+          case module_body(node) do
+            {:ok, body} -> {node, [body | acc]}
+            :error -> {node, acc}
+          end
       end)
 
     case modules do
@@ -46,14 +47,27 @@ defmodule Sobelow.Parse.Metadata do
         |> Enum.reverse()
         |> Enum.map(fn body ->
           body
-          |> Macro.prewalk(fn
-            {kind, _, _} when kind in [:defmodule, :defimpl, :defprotocol] -> {}
-            node -> node
+          |> Macro.prewalk(fn node ->
+            if match?({:ok, _}, module_body(node)), do: {}, else: node
           end)
           |> get_meta_funs()
         end)
     end
   end
+
+  # Protocols and implementations also introduce a module, even beside a
+  # defmodule in the same file. A one-line defimpl can share its do keyword
+  # with the for option. Leave unrelated macros in the surrounding context.
+  def module_body({kind, _, [_, [do: body]]}) when kind in [:defmodule, :defprotocol],
+    do: {:ok, body}
+
+  def module_body({:defimpl, _, [_, _, [do: body]]}), do: {:ok, body}
+
+  def module_body({:defimpl, _, [_, opts]}) when is_list(opts) do
+    if Keyword.keyword?(opts), do: Keyword.fetch(opts, :do), else: :error
+  end
+
+  def module_body(_), do: :error
 
   @doc false
   def file_metadata(ast) do
@@ -103,15 +117,23 @@ defmodule Sobelow.Parse.Metadata do
 
     case node do
       {:defmodule, _, [name, [do: _body]]} ->
-        enter_module(node, metadata, name)
+        empty = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
+        %{count: id, current: parent} = metadata
 
-      {:defprotocol, _, [name, [do: _body]]} ->
-        enter_module(node, metadata, name)
+        metadata = %{
+          metadata
+          | modules: Map.put(metadata.modules, id, empty),
+            current: id,
+            count: id + 1,
+            parents: [parent | metadata.parents],
+            fallback?:
+              metadata.fallback? or metadata.captured_depth > 0 or
+                not literal_module_name?(name)
+        }
 
-      {:defimpl, _, [name, _options, [do: _body]]} ->
-        enter_module(node, metadata, name)
+        {node, metadata}
 
-      {kind, _, _} when kind in [:defmodule, :defprotocol, :defimpl] ->
+      {kind, _, _} when kind in [:defmodule, :defimpl, :defprotocol] ->
         {node, %{metadata | fallback?: true}}
 
       _ ->
@@ -128,43 +150,16 @@ defmodule Sobelow.Parse.Metadata do
     end
   end
 
-  defp metadata_post({:defmodule, _, [_, [do: _]]} = node, metadata),
-    do: leave_module(node, metadata)
-
-  defp metadata_post({:defprotocol, _, [_, [do: _]]} = node, metadata),
-    do: leave_module(node, metadata)
-
-  defp metadata_post({:defimpl, _, [_, _, [do: _]]} = node, metadata),
-    do: leave_module(node, metadata)
+  defp metadata_post({:defmodule, _, [_, [do: _]]} = node, metadata) do
+    [parent | rest] = metadata.parents
+    {node, %{metadata | current: parent, parents: rest}}
+  end
 
   defp metadata_post(node, metadata) do
     metadata =
       if captured_metadata?(node),
         do: %{metadata | captured_depth: metadata.captured_depth - 1},
         else: metadata
-
-    {node, metadata}
-  end
-
-  defp leave_module(node, metadata) do
-    [parent | rest] = metadata.parents
-    {node, %{metadata | current: parent, parents: rest}}
-  end
-
-  defp enter_module(node, metadata, name) do
-    empty = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
-    %{count: id, current: parent} = metadata
-
-    metadata = %{
-      metadata
-      | modules: Map.put(metadata.modules, id, empty),
-        current: id,
-        count: id + 1,
-        parents: [parent | metadata.parents],
-        fallback?:
-          metadata.fallback? or metadata.captured_depth > 0 or
-            not literal_module_name?(name)
-    }
 
     {node, metadata}
   end

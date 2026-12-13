@@ -988,6 +988,11 @@ defmodule SobelowTest.E2E.BinToTermTest do
     defmodule UnknownDefaultDecoder do
       def decode(body, module \\\\ choose_decoder())
       def decode(body, module), do: module.decode(body)
+      defp choose_decoder(), do: ChosenDecoder
+    end
+
+    defmodule ChosenDecoder do
+      def decode(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
     end
     """)
 
@@ -1077,7 +1082,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
             :ok
           else
             {:error, _} -> :invalid
-            _ -> :invalid
+            raw -> Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
           end
         end
       end
@@ -1190,6 +1195,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   test "recursive request helpers warn, without warning on untracked arguments" do
     temp_fixture_file("basic", "lib/recursive_parser.ex", """
     defmodule RecursiveParser do
+      defp recurse(raw) when is_binary(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
       defp recurse(body), do: recurse(body)
       def parse(conn), do: recurse(conn.params["cursor"])
       def unrelated(conn), do: recurse(:fixed) && conn

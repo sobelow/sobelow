@@ -2,6 +2,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   @moduledoc false
 
   alias Sobelow.Lexical
+  alias Sobelow.Parse.Propagation
 
   @max_depth 5
   @max_clauses 12
@@ -68,7 +69,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
 
               bindings =
                 declaration.params
-                |> align_arguments(arguments, defaults)
+                |> Propagation.align_arguments(arguments, defaults)
                 |> then_bind(entry.params)
 
               {:ok, body} = entry.body
@@ -427,20 +428,6 @@ defmodule Sobelow.Parse.Propagation.Eval do
   end
 
   defp module_values(_, _), do: []
-
-  defp align_arguments(params, arguments, defaults) do
-    # Walk backwards. Omitted defaults are the rightmost optional
-    # parameters, and required parameters always consume an argument.
-    {values, [], []} =
-      params
-      |> Enum.reverse()
-      |> Enum.reduce({[], Enum.reverse(arguments), Enum.reverse(defaults)}, fn
-        {:\\, _, _}, {values, args, [default | rest]} -> {[default | values], args, rest}
-        _, {values, [arg | rest], remaining} -> {[arg | values], rest, remaining}
-      end)
-
-    values
-  end
 
   defp then_bind(values, params) do
     Enum.zip(params, values)

@@ -3,6 +3,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   alias Sobelow.Parse
   alias Sobelow.Parse.Metadata
+  alias Sobelow.Parse.Propagation
 
   @decoder [{[:Plug, :Crypto], :non_executable_binary_to_term, [2]}]
   @body_read [{[:Plug, :Conn], :read_body, [1, 2]}]
@@ -25,122 +26,92 @@ defmodule Sobelow.Parse.UncheckedTerms do
   @branch_budget_key {__MODULE__, :project_branch_budget}
   @truncated_key {__MODULE__, :project_truncated}
 
-  # Index literal module/function identities without evaluating the inspected
-  # project. Only definitions from files selected for this scan are eligible.
-  def definitions(ast, filename, contexts, skips) do
-    scopes = Sobelow.Lexical.function_scopes(ast, project_modules: true)
+  # The rule runs once, after file selection. Reuse the prepared contexts
+  # and the cached AST. Projects without a relevant decoder need neither a
+  # project index nor diagnostics for unrelated request handlers.
+  def project_handoffs(files) do
+    if Enum.any?(files, &decoder_file?/1) do
+      entries = Enum.flat_map(files, &definitions/1)
+      project = Propagation.build(entries)
 
-    controllers =
-      for context <- contexts, fun <- context.def_funs, into: %{} do
-        {Metadata.definition_key(fun), Sobelow.Utils.controller?(context.use_funs)}
-      end
-
-    module_definitions(ast, [], filename, scopes, controllers, skips)
-  end
-
-  def project(files) do
-    entries = Enum.flat_map(files, & &1.term_definitions)
-
-    defaults =
       entries
-      |> Enum.reject(&body?/1)
-      |> Enum.group_by(&{&1.module, &1.name, &1.arity}, &{default_arguments(&1), &1.scope})
-
-    functions =
-      entries
-      |> Enum.filter(&body?/1)
-      |> Enum.flat_map(fn entry ->
-        declarations = Map.get(defaults, {entry.module, entry.name, entry.arity}, [])
-
-        declarations =
-          if declarations == [], do: [{default_arguments(entry), entry.scope}], else: declarations
-
-        for {declaration, scope} <- declarations,
-            missing <- 0..length(declaration),
-            trailing = Enum.take(declaration, -missing),
-            Enum.all?(trailing, &literal_default?/1) do
-          {{entry.module, entry.name, entry.arity - missing},
-           {entry, Enum.map(trailing, &default_value(&1, scope))}}
-        end
-      end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Map.new(fn {signature, clauses} -> {signature, Enum.uniq(clauses)} end)
-
-    unresolved_defaults =
-      entries
-      |> Enum.filter(&body?/1)
-      |> Enum.flat_map(fn entry ->
-        declarations = Map.get(defaults, {entry.module, entry.name, entry.arity}, [])
-
-        declarations =
-          if declarations == [], do: [{default_arguments(entry), entry.scope}], else: declarations
-
-        Enum.flat_map(declarations, fn {declaration, _scope} ->
-          if declaration == [] do
-            []
-          else
-            for missing <- 1..length(declaration),
-                not Enum.all?(Enum.take(declaration, -missing), &literal_default?/1),
-                do: {entry.module, entry.name, entry.arity - missing}
-          end
-        end)
-      end)
-      |> MapSet.new()
-
-    %{
-      functions: functions,
-      entries: Enum.filter(entries, &body?/1),
-      unresolved_defaults: unresolved_defaults
-    }
-  end
-
-  defp body?(entry) do
-    case List.last(elem(entry.fun, 2)) do
-      options when is_list(options) -> Keyword.has_key?(options, :do)
-      _ -> false
+      |> Enum.filter(
+        &(&1.visibility == :def and &1.body != :declaration and not ignored?(&1.skips))
+      )
+      |> Enum.flat_map(&project_handoffs_for(&1, project))
+      |> Enum.uniq_by(fn {node, origin, _, _} -> {origin.file, node} end)
+    else
+      []
     end
   end
 
-  defp literal_default?({:\\, _, [_param, literal]}), do: Macro.quoted_literal?(literal)
+  defp decoder_file?(file) do
+    Enum.any?(file.scan_contexts, fn context ->
+      Enum.any?(context.functions, fn {definition, scope} ->
+        {fun, _} = unwrap(definition)
+
+        possible_decoder?(fun) and
+          Sobelow.Lexical.with_context(scope, fn -> map_size(decoders(fun)) > 0 end)
+      end)
+    end)
+  end
+
+  # Check syntax before invoking scoped call resolution. This also covers
+  # imports, escaped identifiers, aliases and pipes without matching comments.
+  defp possible_decoder?({:non_executable_binary_to_term, _, _}), do: true
+  defp possible_decoder?({{:., _, [_, :non_executable_binary_to_term]}, _, _}), do: true
+  defp possible_decoder?({name, _, args}), do: possible_decoder?(name) or possible_decoder?(args)
+  defp possible_decoder?({left, right}), do: possible_decoder?(left) or possible_decoder?(right)
+  defp possible_decoder?(args) when is_list(args), do: Enum.any?(args, &possible_decoder?/1)
+  defp possible_decoder?(_), do: false
+
+  defp definitions(file) do
+    contexts =
+      for context <- file.scan_contexts, {definition, _} <- context.functions, into: %{} do
+        {fun, skips} = unwrap(definition)
+        {Metadata.definition_key(fun), %{controller?: context.controller?, skips: skips}}
+      end
+
+    file.file_path
+    |> Parse.ast()
+    |> Propagation.entries(file.filename)
+    |> Enum.flat_map(fn entry ->
+      case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do
+        {:ok, context} -> [Map.merge(entry, context)]
+        :error -> []
+      end
+    end)
+  end
+
+  defp unwrap({fun, skips}), do: {fun, skips}
+  defp unwrap(fun), do: {fun, []}
 
   # The project pass starts only at request-bearing public entry points. Its
   # facts are carried through a bounded set of literal project calls, never
   # inferred from trace rendering or from arbitrary dynamic dispatch.
   defp project_handoffs_for(entry, project) do
-    case head_params(hd(elem(entry.fun, 2))) do
-      params when is_list(params) ->
-        env = Enum.reduce(params, %{}, &seed_param(&1, &2, entry.controller?))
-        env = seed_resolver_args(env, :def, params)
+    params = entry.params
+    env = Enum.reduce(params, %{}, &seed_param(&1, &2, entry.controller?))
+    env = seed_resolver_args(env, :def, params)
 
-        if Enum.any?(env, fn {_key, value} -> value in [@conn, @request] end) do
-          values = Enum.map(params, &seeded_value(&1, env))
-          Process.put(@budget_key, @max_evaluations)
-          Process.put(@branch_budget_key, @max_branches)
-          Process.put(@truncated_key, MapSet.new())
+    if Enum.any?(env, fn {_key, value} -> value in [@conn, @request] end) do
+      values = Enum.map(params, &seeded_value(&1, env))
+      Process.put(@budget_key, @max_evaluations)
+      Process.put(@branch_budget_key, @max_branches)
+      Process.put(@truncated_key, MapSet.new())
 
-          try do
-            {_result, uses} = evaluate(entry, values, project, [], 0, true)
-            report_truncation(entry)
-            uses
-          after
-            Process.delete(@budget_key)
-            Process.delete(@branch_budget_key)
-            Process.delete(@truncated_key)
-          end
-        else
-          []
-        end
-
-      _ ->
-        []
+      try do
+        {_result, uses} = evaluate(entry, values, project, [], 0, true)
+        report_truncation(entry)
+        uses
+      after
+        Process.delete(@budget_key)
+        Process.delete(@branch_budget_key)
+        Process.delete(@truncated_key)
+      end
+    else
+      []
     end
-  end
-
-  def project_handoffs(%{entries: entries} = project) do
-    entries
-    |> Enum.filter(&(&1.visibility == :def and not ignored?(&1.skips)))
-    |> Enum.flat_map(&project_handoffs_for(&1, project))
-    |> Enum.uniq_by(fn {node, origin, _, _} -> {origin.filename, node} end)
   end
 
   defp ignored?(skips), do: Enum.any?(skips, &(&1 in ["Misc", "Misc.BinToTerm"]))
@@ -171,25 +142,22 @@ defmodule Sobelow.Parse.UncheckedTerms do
     signature = {entry.module, entry.name, entry.arity}
     Process.put(@budget_key, Process.get(@budget_key) - 1)
     fun = entry.fun
-    options = List.last(elem(fun, 2))
-    body = if is_list(options), do: Keyword.get(options, :do), else: nil
+    {:ok, body} = entry.body
 
     locals = %{
       project: project,
       stack: [signature | stack],
-      depth: depth + 1,
-      wrappers: %{},
-      scalars: MapSet.new()
+      depth: depth + 1
     }
 
     Sobelow.Lexical.with_context(entry.scope, fn ->
-      params = head_params(hd(elem(fun, 2)))
+      params = entry.params
 
       env =
         Enum.zip(params, values)
         |> Enum.reduce(%{}, fn {param, value}, acc -> bind(param, value, acc) end)
 
-      env = checked_guard(hd(elem(fun, 2)), env)
+      env = checked_guard(entry.head, env)
 
       {_env, uses, result} = walk(body, env, matches(fun), locals, entry, returning?)
       {result, uses}
@@ -205,10 +173,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp tracked_value?(@request), do: true
   defp tracked_value?(@conn), do: true
-  defp tracked_value?({:conn_field, _}), do: true
   defp tracked_value?({:decoded, _, _, _}), do: true
   defp tracked_value?({:field, value}), do: tracked_value?(value)
-  defp tracked_value?({:base64, source}), do: tracked_value?(source)
   defp tracked_value?({:parts, values}), do: Enum.any?(values, &tracked_value?/1)
   defp tracked_value?({:alternatives, values}), do: Enum.any?(values, &tracked_value?/1)
 
@@ -250,31 +216,26 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       IO.puts(
         :stderr,
-        "WARNING: ETF handoff analysis for #{entry.filename} was incomplete (#{reasons})."
+        "WARNING: ETF handoff analysis for #{entry.file} was incomplete (#{reasons})."
       )
     end
   end
 
-  defp project_call({name, _, _} = call, values, locals, fun, extra)
+  defp project_call({name, _, _} = call, values, locals, fun)
        when is_atom(name) do
-    signature = call_signature(call, extra)
+    signature = {name, length(values)}
+    key = {fun.module, name, length(values)}
 
     module =
-      cond do
-        Sobelow.Lexical.imported_module(call, signature) ->
-          Sobelow.Lexical.imported_module(call, signature)
-
-        Sobelow.Lexical.local_call?(call, extra) ->
-          fun.module
-
-        true ->
-          nil
-      end
+      if Map.has_key?(locals.project.functions, key) or
+           MapSet.member?(locals.project.unresolved_defaults, key),
+         do: fun.module,
+         else: Sobelow.Lexical.imported_module(call, signature)
 
     project_clauses(module, signature, values, locals, fun.module)
   end
 
-  defp project_call({{:., _, [receiver, name]}, _, _} = call, values, locals, fun, _extra)
+  defp project_call({{:., _, [receiver, name]}, _, _} = call, values, locals, fun)
        when is_atom(name) do
     signature = {name, length(values)}
 
@@ -306,18 +267,11 @@ defmodule Sobelow.Parse.UncheckedTerms do
         {result, uses}
 
       results ->
-        {{:alternatives, Enum.map(results, &elem(&1, 0))}, Enum.flat_map(results, &elem(&1, 1))}
+        {alternatives(Enum.map(results, &elem(&1, 0))), Enum.flat_map(results, &elem(&1, 1))}
     end
   end
 
-  defp project_call(_, _, _, _, _), do: nil
-
-  defp receiver_modules({:__aliases__, _, _} = receiver, _locals, _fun, _values) do
-    case Sobelow.Lexical.resolved_module(receiver) do
-      module when is_list(module) -> [module]
-      _ -> []
-    end
-  end
+  defp project_call(_, _, _, _), do: nil
 
   defp receiver_modules({name, _, context}, locals, _fun, values)
        when is_atom(name) and is_atom(context) do
@@ -329,11 +283,11 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp literal_modules({:module, parts}, _values) when is_list(parts), do: [parts]
 
-  defp literal_modules({:alternatives, options}, values) when length(options) <= @max_clauses do
+  defp literal_modules({:alternatives, options}, values) do
     options |> Enum.flat_map(&literal_modules(&1, values)) |> Enum.uniq()
   end
 
-  defp literal_modules({:alternatives, _}, values) do
+  defp literal_modules({__MODULE__, :too_many_choices}, values) do
     if tracked_values?(values), do: mark_truncated(:alternative_limit)
     []
   end
@@ -362,13 +316,18 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
     if clauses != [] and length(clauses) <= @max_clauses and
          Process.get(@budget_key, 0) >= length(clauses) and
-         (module == caller or Enum.all?(clauses, fn {entry, _} -> entry.visibility == :def end)) do
+         (module == caller or Enum.all?(clauses, fn {entry, _, _} -> entry.visibility == :def end)) do
       {results, uses} =
-        Enum.map_reduce(clauses, [], fn {entry, defaults}, uses ->
+        Enum.map_reduce(clauses, [], fn {entry, defaults, declaration}, uses ->
+          defaults =
+            Sobelow.Lexical.with_context(declaration.scope, fn ->
+              Enum.map(defaults, &default_value/1)
+            end)
+
           {result, more} =
             evaluate(
               entry,
-              values ++ defaults,
+              Propagation.align_arguments(declaration.params, values, defaults),
               locals.project,
               locals.stack,
               locals.depth,
@@ -380,7 +339,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       case results do
         [result] -> {result, uses}
-        _ -> {{:alternatives, results}, uses}
+        _ -> {alternatives(results), uses}
       end
     end
   end
@@ -391,121 +350,10 @@ defmodule Sobelow.Parse.UncheckedTerms do
     Map.get(project.functions, {module, name, arity}, [])
   end
 
-  defp default_arguments(entry) do
-    params = entry.fun |> elem(2) |> hd() |> head_params()
-    params |> Enum.reverse() |> Enum.take_while(&match?({:\\, _, _}, &1)) |> Enum.reverse()
-  end
+  defp default_value({:__aliases__, _, _} = literal),
+    do: {:module, Sobelow.Lexical.resolved_module(literal)}
 
-  defp default_value({:\\, _, [_param, {:__aliases__, _, _} = literal]}, scope) do
-    Sobelow.Lexical.with_context(scope, fn ->
-      case Sobelow.Lexical.resolved_module(literal) do
-        parts when is_list(parts) -> {:module, parts}
-        _ -> nil
-      end
-    end)
-  end
-
-  defp default_value({:\\, _, [_param, literal]}, _scope), do: literal
-
-  defp module_definitions({:__block__, _, nodes}, parent, filename, scopes, controllers, skips),
-    do:
-      Enum.flat_map(nodes, &module_definitions(&1, parent, filename, scopes, controllers, skips))
-
-  defp module_definitions(
-         {:defmodule, _, [{:__aliases__, _, parts}, [do: body]]},
-         parent,
-         filename,
-         scopes,
-         controllers,
-         skips
-       )
-       when is_list(parts) do
-    module = if List.first(parts) == :"Elixir", do: tl(parts), else: parent ++ parts
-
-    if module != [] and Enum.all?(module, &is_atom/1) do
-      body
-      |> forms()
-      |> Enum.flat_map(fn node ->
-        case node do
-          {visibility, _, [head | _]} = fun when visibility in [:def, :defp] ->
-            case unguard(head) do
-              {name, _, params} when is_atom(name) and is_list(params) ->
-                key = Metadata.definition_key(fun)
-
-                [
-                  %{
-                    module: module,
-                    name: name,
-                    arity: length(params),
-                    filename: filename,
-                    fun: fun,
-                    visibility: visibility,
-                    key: key,
-                    scope: Map.get(scopes, key),
-                    controller?: Map.get(controllers, key, false),
-                    skips: Map.get(skips, key, [])
-                  }
-                ]
-
-              _ ->
-                []
-            end
-
-          _ ->
-            module_definitions(node, module, filename, scopes, controllers, skips)
-        end
-      end)
-    else
-      []
-    end
-  end
-
-  defp module_definitions(_, _, _, _, _, _), do: []
-  defp forms({:__block__, _, nodes}), do: nodes
-  defp forms(node), do: [node]
-  defp unguard({:when, _, [head | _]}), do: head
-  defp unguard(head), do: head
-
-  # Only definitions in this lexical module participate. Multiple clauses of a
-  # decoder wrapper are ambiguous; a scalar extractor is trusted only when *all*
-  # its clauses return a guarded scalar (or a fixed rejection value).
-  def local_functions(functions) do
-    functions
-    |> Enum.group_by(fn {entry, _lexical} -> signature(definition(entry)) end)
-    |> Enum.reduce(%{wrappers: %{}, scalars: MapSet.new()}, fn
-      {nil, _}, acc ->
-        acc
-
-      {signature, entries}, acc ->
-        classify(entries, signature, acc)
-    end)
-  end
-
-  def handoffs(fun, locals, controller?) do
-    case fun do
-      {kind, _, [head, [do: body]]} when kind in [:def, :defp] ->
-        case head_params(head) do
-          params when is_list(params) ->
-            env =
-              params
-              |> Enum.reduce(%{}, fn
-                {:conn, _, _}, env -> Map.put(env, :conn, @conn)
-                {:params, _, _}, env when controller? -> Map.put(env, :params, @request)
-                _, env -> env
-              end)
-              |> seed_resolver_args(kind, params)
-
-            {_env, uses, _result} = walk(body, env, matches(fun), locals, fun, true)
-            Enum.uniq_by(uses, fn {node, _origin, _source, _line} -> node end)
-
-          _ ->
-            []
-        end
-
-      _ ->
-        []
-    end
-  end
+  defp default_value(literal), do: literal
 
   # An Absinthe resolver receives (parent, request arguments, resolution context).
   # Only a public three-argument resolver with an explicit context pattern has
@@ -518,10 +366,6 @@ defmodule Sobelow.Parse.UncheckedTerms do
   end
 
   defp seed_resolver_args(env, _, _), do: env
-
-  defp head_params({:when, _, [head | _]}), do: head_params(head)
-  defp head_params({_, _, params}), do: params
-  defp head_params(_), do: nil
 
   defp seed_param({:=, _, [pattern, {name, _, context}]}, env, _controller?)
        when is_atom(name) and is_atom(context) do
@@ -537,89 +381,9 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp plug_conn?(_), do: false
 
-  defp definition({fun, _skips}), do: fun
-  defp definition(fun), do: fun
-
-  defp signature({kind, _, [{:when, _, [head | _]} | _]}) when kind in [:def, :defp],
-    do: call_signature(head, 0)
-
-  defp signature({kind, _, [head | _]}) when kind in [:def, :defp],
-    do: call_signature(head, 0)
-
-  defp signature(_), do: nil
-
-  defp call_signature({name, _, args}, extra) when is_atom(name) and is_list(args),
-    do: {name, length(args) + extra}
-
-  defp call_signature({name, _, nil}, extra) when is_atom(name) and extra > 0,
-    do: {name, extra}
-
-  defp call_signature(_, _), do: nil
-
-  defp classify([{entry, lexical}], signature, acc) do
-    fun = definition(entry)
-
-    Sobelow.Lexical.with_context(lexical, fn ->
-      if wrapper = wrapper(fun),
-        do: put_in(acc, [:wrappers, signature], wrapper),
-        else: acc
-    end)
-  end
-
-  defp classify(entries, signature, acc) do
-    if Enum.all?(entries, fn {entry, lexical} ->
-         Sobelow.Lexical.with_context(lexical, fn -> scalar_extractor?(definition(entry)) end)
-       end),
-       do: %{acc | scalars: MapSet.put(acc.scalars, signature)},
-       else: acc
-  end
-
-  # A one-argument wrapper must return precisely the decoder result or {:ok,
-  # result}; intermediate assignments are fine, but no other use is summarized.
-  defp wrapper({kind, _, [{_name, _, [{param, _, context}]}, [do: body]]} = fun)
-       when kind in [:def, :defp] and is_atom(param) and is_atom(context) do
-    matches = matches(fun)
-    {_env, uses, result} = walk(body, %{param => @request}, matches, empty_locals(), fun, false)
-
-    case {uses, Map.keys(matches.decoder), result} do
-      {[], [node], {:decoded, decoded, ^fun, _}} when node == decoded ->
-        {node, fun, :direct}
-
-      {[], [node], {:parts, [:ok, {:decoded, decoded, ^fun, _}]}} when node == decoded ->
-        {node, fun, :ok}
-
-      _ ->
-        nil
-    end
-  end
-
-  defp wrapper(_), do: nil
-  defp empty_locals, do: %{wrappers: %{}, scalars: MapSet.new()}
-
-  # Recognize the narrow, common cursor extractor: a map field is guarded as a
-  # scalar, that scalar alone is returned, and every other clause has a literal
-  # rejection. An arbitrary validator call is never taken as proof of safety.
-  defp scalar_extractor?({kind, _, [head, [do: body]]}) when kind in [:def, :defp] do
-    case head do
-      {:when, _, [{_name, _, [{:%{}, _, [{_key, {field, _, context}}]}]}, guard]}
-      when is_atom(field) and is_atom(context) ->
-        scalar_guard?(guard, field) and scalar_result?(body, field)
-
-      {_name, _, [{:_, _, _}]} ->
-        Macro.quoted_literal?(body)
-
-      _ ->
-        false
-    end
-  end
-
-  defp scalar_extractor?(_), do: false
-
   defp request_value?(@request), do: true
   defp request_value?(@conn), do: true
-  defp request_value?({:conn_field, _}), do: true
   defp request_value?({:field, value}), do: request_value?(value)
-  defp request_value?({:base64, source}), do: request_value?(source)
   defp request_value?({:parts, values}), do: Enum.any?(values, &request_value?/1)
 
   defp request_value?({:map, fields}),
@@ -631,35 +395,25 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp request_value?({:alternatives, values}), do: Enum.any?(values, &request_value?/1)
   defp request_value?(_), do: false
 
-  defp scalar_guard?({guard, _, [{field, _, context}]} = call, field)
-       when guard in @scalar_guards and is_atom(context),
-       do: Sobelow.Lexical.kernel_call?(call)
-
-  defp scalar_guard?({guard, _, [left, right]}, field) when guard in [:and, :&&],
-    do: scalar_guard?(left, field) or scalar_guard?(right, field)
-
-  defp scalar_guard?(_, _), do: false
-  defp scalar_result?({field, _, context}, field) when is_atom(context), do: true
-  defp scalar_result?({:ok, {field, _, context}}, field) when is_atom(context), do: true
-  defp scalar_result?({:{}, _, [:ok, {field, _, context}]}, field) when is_atom(context), do: true
-  defp scalar_result?(_, _), do: false
+  defp decoders(fun) do
+    for {node, _, [_input, options]} <- Parse.calls_with_args(fun, @decoder),
+        not match?({:&, _, _}, node),
+        is_list(options) and :safe in options,
+        into: %{},
+        do: {node, true}
+  end
 
   defp matches(fun) do
     %{
-      decoder:
-        Map.new(
-          for {node, _, [_input, options]} <- Parse.calls_with_args(fun, @decoder),
-              not match?({:&, _, _}, node),
-              is_list(options) and :safe in options,
-              do: {node, true}
-        ),
+      decoder: decoders(fun),
       body: MapSet.new(for {node, _, _} <- Parse.calls_with_args(fun, @body_read), do: node),
       base64:
         Map.new(for {node, name, _} <- Parse.calls_with_args(fun, @base64), do: {node, name})
     }
   end
 
-  defp walk({:__block__, _, statements}, env, matches, locals, fun, returning?) do
+  defp walk({:__block__, _, statements}, env, matches, locals, fun, returning?)
+       when is_list(statements) do
     last = length(statements) - 1
 
     statements
@@ -687,7 +441,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
     {env, uses, result}
   end
 
-  defp walk({:with, _, parts} = with_node, env, matches, locals, fun, returning?) do
+  defp walk({:with, _, parts} = with_node, env, matches, locals, fun, returning?)
+       when is_list(parts) do
     case List.pop_at(parts, -1) do
       {options, clauses} when is_list(options) and is_list(clauses) ->
         {success_env, uses, failures} =
@@ -705,13 +460,12 @@ defmodule Sobelow.Parse.UncheckedTerms do
         {_env, success_uses, result} =
           walk(Keyword.get(options, :do), success_env, matches, locals, fun, returning?)
 
-        else_clauses = Keyword.get(options, :else, [])
+        else_clauses = clauses(options, :else)
 
         paths = length(failures) * max(length(else_clauses), 1)
 
-        if Map.has_key?(locals, :project) and
-             (paths > @max_clauses or
-                not branches_available?(paths, failures ++ Map.values(env))) do
+        if paths > @max_clauses or
+             not branches_available?(paths, failures ++ Map.values(env)) do
           if paths > @max_clauses and
                (tracked_values?(failures) or tracked_values?(Map.values(env))),
              do: mark_truncated(:alternative_limit)
@@ -733,7 +487,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
               if(else_clauses == [], do: failures, else: [])
 
           {env, uses ++ success_uses ++ failure_uses ++ Enum.flat_map(else_results, &elem(&1, 0)),
-           {:alternatives, results}}
+           alternatives(results)}
         end
 
       _ ->
@@ -744,11 +498,10 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp walk({:case, _, [expression, options]}, env, matches, locals, fun, returning?)
        when is_list(options) do
     {env, uses, result} = walk(expression, env, matches, locals, fun, false)
-    clauses = Keyword.get(options, :do, [])
+    clauses = clauses(options, :do)
 
-    if Map.has_key?(locals, :project) and
-         (length(clauses) > @max_clauses or
-            not branches_available?(length(clauses), [result | Map.values(env)])) do
+    if length(clauses) > @max_clauses or
+         not branches_available?(length(clauses), [result | Map.values(env)]) do
       if length(clauses) > @max_clauses and
            (tracked_value?(result) or tracked_values?(Map.values(env))),
          do: mark_truncated(:alternative_limit)
@@ -760,7 +513,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
             do: branch(clause, result, env, matches, locals, fun, returning?)
 
       {env, uses ++ Enum.flat_map(results, &elem(&1, 0)),
-       {:alternatives, Enum.map(results, &elem(&1, 1))}}
+       alternatives(Enum.map(results, &elem(&1, 1)))}
     end
   end
 
@@ -769,10 +522,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
     {env, uses, _result} = walk(condition, env, matches, locals, fun, false)
     checked = checked_condition(condition, env)
 
-    if Map.has_key?(locals, :project) and
-         not branches_available?(2, Map.values(env)) do
-      {env, uses, nil}
-    else
+    if branches_available?(2, Map.values(env)) do
       {_do_env, do_uses, do_result} =
         walk(Keyword.get(options, :do), checked, matches, locals, fun, returning?)
 
@@ -781,9 +531,15 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       # Elixir branch assignments are scoped to the branch; only the condition
       # can rebind variables in the surrounding function.
-      {env, uses ++ do_uses ++ else_uses, {:alternatives, [do_result, else_result]}}
+      {env, uses ++ do_uses ++ else_uses, alternatives([do_result, else_result])}
+    else
+      {env, uses, nil}
     end
   end
+
+  defp walk({kind, _, args}, env, _, _, _, _)
+       when kind in [:case, :with, :if, :=] and is_list(args),
+       do: {env, [], nil}
 
   defp walk(expression, env, matches, locals, fun, returning?) do
     {result, uses} = value(expression, env, matches, locals, fun)
@@ -791,21 +547,45 @@ defmodule Sobelow.Parse.UncheckedTerms do
     {env, uses, result}
   end
 
-  defp branch(clause, {:alternatives, values}, env, matches, locals, fun, returning?)
-       when length(values) <= @max_clauses do
-    if Map.has_key?(locals, :project) and
-         not branches_available?(length(values), values ++ Map.values(env)) do
-      {[], nil}
-    else
-      results = Enum.map(values, &branch(clause, &1, env, matches, locals, fun, returning?))
-
-      {Enum.flat_map(results, &elem(&1, 0)), {:alternatives, Enum.map(results, &elem(&1, 1))}}
+  defp clauses(options, key) do
+    case Keyword.get(options, key, []) do
+      clauses when is_list(clauses) -> clauses
+      _ -> []
     end
   end
 
-  defp branch(_clause, {:alternatives, values}, _env, _matches, _locals, _fun, _returning?) do
-    if tracked_values?(values), do: mark_truncated(:alternative_limit)
-    {[], nil}
+  # Normalize at the join, before a later pattern or consumer can expand
+  # equal branches repeatedly. Never select the first N branches as truth.
+  defp alternatives(values) do
+    choices =
+      values
+      |> Enum.flat_map(fn
+        {:alternatives, branches} -> branches
+        value -> [value]
+      end)
+      |> Enum.uniq()
+
+    case choices do
+      [single] ->
+        single
+
+      many when length(many) > @max_clauses ->
+        if tracked_values?(many), do: mark_truncated(:alternative_limit)
+        {__MODULE__, :too_many_choices}
+
+      many ->
+        {:alternatives, many}
+    end
+  end
+
+  defp branch(clause, {:alternatives, values}, env, matches, locals, fun, returning?) do
+    if branches_available?(length(values), values ++ Map.values(env)) do
+      results = Enum.map(values, &branch(clause, &1, env, matches, locals, fun, returning?))
+
+      {Enum.flat_map(results, &elem(&1, 0)), alternatives(Enum.map(results, &elem(&1, 1)))}
+    else
+      {[], nil}
+    end
   end
 
   defp branch({:->, _, [[pattern], body]}, result, env, matches, locals, fun, returning?) do
@@ -884,19 +664,14 @@ defmodule Sobelow.Parse.UncheckedTerms do
     if Map.get(env, {:guarded_field, field_key(expression)}), do: nil, else: result
   end
 
-  defp bind(pattern, {:alternatives, values}, env) when length(values) <= @max_clauses do
+  defp bind(pattern, {:alternatives, values}, env) do
     names = pattern_names(pattern)
     bound = Enum.map(values, &bind(pattern, &1, env))
 
     Enum.reduce(names, env, fn name, acc ->
-      alternatives = Enum.map(bound, &Map.get(&1, name))
-      Map.put(clear_guards(acc, name), name, {:alternatives, alternatives})
+      choices = Enum.map(bound, &Map.get(&1, name))
+      Map.put(clear_guards(acc, name), name, alternatives(choices))
     end)
-  end
-
-  defp bind(pattern, {:alternatives, values}, env) do
-    if tracked_values?(values), do: mark_truncated(:alternative_limit)
-    bind(pattern, nil, env)
   end
 
   defp bind({:\\, _, [pattern, _default]}, result, env), do: bind(pattern, result, env)
@@ -907,25 +682,28 @@ defmodule Sobelow.Parse.UncheckedTerms do
     if name == :_, do: env, else: Map.put(clear_guards(env, name), name, result)
   end
 
-  defp bind({:{}, _, patterns}, {:parts, results}, env)
-       when length(patterns) == length(results) do
-    bind_parts(patterns, results, env)
-  end
-
-  defp bind({:{}, _, patterns}, _result, env), do: bind_parts(patterns, [], env)
+  defp bind({:{}, _, patterns}, result, env), do: bind(patterns, result, env)
+  defp bind({left, right}, result, env), do: bind([left, right], result, env)
 
   defp bind(patterns, {:parts, results}, env)
-       when is_list(patterns) and length(patterns) == length(results),
-       do: bind_parts(patterns, results, env)
-
-  defp bind(patterns, _result, env) when is_list(patterns), do: bind_parts(patterns, [], env)
-
-  defp bind({left, right}, {:parts, [a, b]}, env) do
-    env = bind(left, a, env)
-    bind(right, b, env)
+       when is_list(patterns) and length(patterns) == length(results) do
+    Enum.zip(patterns, results)
+    |> Enum.reduce(env, fn {pattern, result}, env -> bind(pattern, result, env) end)
   end
 
-  defp bind({left, right}, _result, env), do: bind(right, nil, bind(left, nil, env))
+  defp bind(patterns, result, env) when is_list(patterns) do
+    # A tuple or list pattern constrains the container, not each element.
+    # Preserve a decoded element until that element is checked separately.
+    item =
+      case result do
+        {:decoded, _, _, _} -> field(result)
+        {:field, _} -> field(result)
+        @request -> @request
+        _ -> nil
+      end
+
+    Enum.reduce(patterns, env, &bind(&1, item, &2))
+  end
 
   defp bind({:%{}, _, fields}, result, env) do
     Enum.reduce(fields, env, fn {key, pattern}, env ->
@@ -948,26 +726,20 @@ defmodule Sobelow.Parse.UncheckedTerms do
     MapSet.to_list(names)
   end
 
-  defp bind_parts(patterns, results, env) do
-    patterns
-    |> Enum.zip(results ++ List.duplicate(nil, length(patterns)))
-    |> Enum.reduce(env, fn {pattern, result}, env -> bind(pattern, result, env) end)
-  end
-
   defp select_field({:alternatives, values}, key),
-    do: {:alternatives, Enum.map(values, &select_field(&1, key))}
+    do: alternatives(Enum.map(values, &select_field(&1, key)))
 
   defp select_field(result, _key) when result == @request, do: @request
 
   defp select_field({:map, fields}, key) do
-    case List.keyfind(fields, key, 0) do
+    case List.keyfind(Enum.reverse(fields), key, 0) do
       {_, result} -> result
       nil -> nil
     end
   end
 
   defp select_field({:map_update, original, fields}, key) do
-    case List.keyfind(fields, key, 0) do
+    case List.keyfind(Enum.reverse(fields), key, 0) do
       {_, result} -> result
       nil -> select_field(original, key)
     end
@@ -977,6 +749,9 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp select_field(result, _key), do: field(result)
 
   defp field(value), do: {:field, value}
+
+  defp value({kind, _, args}, _, _, _, _) when kind in [:fn, :&, :quote] and is_list(args),
+    do: {nil, []}
 
   defp value({:__aliases__, _, parts} = alias_node, _env, _matches, _locals, _fun)
        when is_list(parts) do
@@ -989,7 +764,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp value({name, _, context}, env, _matches, _locals, _fun)
        when is_atom(name) and is_atom(context), do: {Map.get(env, name), []}
 
-  defp value({:{}, _, items}, env, matches, locals, fun),
+  defp value({:{}, _, items}, env, matches, locals, fun) when is_list(items),
     do: parts(items, env, matches, locals, fun)
 
   defp value({left, right}, env, matches, locals, fun),
@@ -1031,8 +806,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
     {selected_field(select_field(result, key), access, env), uses}
   end
 
-  defp value({kind, _, _} = expression, env, matches, locals, fun)
-       when kind in [:if, :case, :with, :__block__, :=] do
+  defp value({kind, _, args} = expression, env, matches, locals, fun)
+       when is_list(args) and kind in [:if, :case, :with, :__block__, :=] do
     {_env, uses, result} = walk(expression, env, matches, locals, fun, false)
     {result, uses}
   end
@@ -1064,7 +839,6 @@ defmodule Sobelow.Parse.UncheckedTerms do
     {{:parts, values}, uses} = parts(args || [], env, matches, locals, fun)
     values = if piped == @none, do: values, else: [piped | values]
     source = List.first(values)
-    signature = call_signature(call, if(piped == @none, do: 0, else: 1))
 
     cond do
       Map.has_key?(matches.decoder, call) ->
@@ -1081,21 +855,11 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
         {result, uses}
 
-      Map.has_key?(locals.wrappers, signature) and
-          Sobelow.Lexical.local_call?(call, if(piped == @none, do: 0, else: 1)) ->
-        {node, origin, shape} = Map.fetch!(locals.wrappers, signature)
-        decoded = decode(source, node, origin)
-        {if(shape == :ok, do: {:parts, [:ok, decoded]}, else: decoded), uses}
-
-      MapSet.member?(locals.scalars, signature) and
-          Sobelow.Lexical.local_call?(call, if(piped == @none, do: 0, else: 1)) ->
-        {nil, uses}
-
       pure_check?(call) ->
         {nil, uses}
 
       true ->
-        case project_result(call, values, env, locals, fun, piped) do
+        case project_call(call, values, Map.put(locals, :receiver_env, env), fun) do
           {result, more} -> {result, uses ++ more}
           nil -> {nil, uses ++ Enum.flat_map(values, &handoff(&1, call))}
         end
@@ -1104,29 +868,14 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp call_value(_call, _env, _matches, _locals, _fun, _piped), do: {nil, []}
 
-  defp project_result(_call, _values, _env, %{project: project}, fun, _piped)
-       when not is_map(project) or not is_map(fun), do: nil
-
-  defp project_result(call, values, env, %{project: _} = locals, fun, piped) do
-    extra = if piped == @none, do: 0, else: 1
-    project_call(call, values, Map.put(locals, :receiver_env, env), fun, extra)
-  end
-
-  defp project_result(_call, _values, _env, _locals, _fun, _piped), do: nil
-
   defp pure_check?({name, _, _} = call)
        when name in @scalar_guards or name in [:is_map, :is_list, :match?],
        do: Sobelow.Lexical.kernel_call?(call)
 
   defp pure_check?(_), do: false
 
-  defp decode({:alternatives, values}, node, fun) when length(values) <= @max_clauses,
-    do: {:alternatives, Enum.map(values, &decode(&1, node, fun))}
-
-  defp decode({:alternatives, values}, _node, _fun) do
-    if tracked_values?(values), do: mark_truncated(:alternative_limit)
-    nil
-  end
+  defp decode({:alternatives, values}, node, fun),
+    do: alternatives(Enum.map(values, &decode(&1, node, fun)))
 
   defp decode(source, node, fun) when source == @request,
     do: {:decoded, node, fun, "request input"}
