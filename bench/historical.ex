@@ -1,0 +1,73 @@
+# Compiled only inside the two disposable copies in historical.py.
+defmodule Historical do
+  @moduledoc false
+
+  def start(context) do
+    Process.put(__MODULE__, {context.module, context.test, 0})
+  end
+
+  # Capture on the same bytes before the fallback can write a skip file.
+  # Only the branch exports the library functions. Resolve them at runtime.
+  def prepare(fixture) do
+    {module, test, index} = Process.get(__MODULE__)
+    Process.put(__MODULE__, {module, test, index + 1})
+    settings = Map.new(Application.get_all_env(:sobelow))
+
+    observation =
+      if System.fetch_env!("HISTORY_ENGINE") == "next" do
+        request = apply(Sobelow.CLI, :request, [settings, []])
+        {:ok, report} = apply(Sobelow, :scan, [request])
+        results = apply(Sobelow.Report, :visible, [report])
+
+        options = [
+          verbose: settings.verbose,
+          github_workspace: System.get_env("GITHUB_WORKSPACE") || File.cwd!()
+        ]
+
+        rendered = apply(Sobelow.Report, :render, [report, settings.format, options])
+        {report.status, results, rendered || ""}
+      end
+
+    {[inspect(module), test, index, fixture, settings.format], settings.out, observation}
+  end
+
+  # An expected write error never reaches this hook in either build.
+  def record({key, out, observation}, stdout) do
+    {status, results, rendered} = observation || {:original, original(), stdout}
+    format = List.last(key)
+    output = if out in [nil, ""], do: output(format, rendered)
+
+    rows =
+      for f <- results do
+        id =
+          digest(
+            {f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.vuln_source,
+             f.fingerprint, f.legacy_fingerprint}
+          )
+
+        trace = if f.code_flows != [], do: digest(f.code_flows)
+        [id, f.confidence, trace]
+      end
+
+    data = Jason.encode!(%{key: key, status: status, rows: rows, output: output})
+    File.write!(System.fetch_env!("HISTORY_FILE"), data <> "\n", [:append])
+  end
+
+  defp original do
+    for {_, group} <- Sobelow.FindingLog.log(), {_, finding, _} <- group, do: finding
+  end
+
+  defp output("json", bytes), do: digest(Jason.decode!(bytes))
+
+  defp output(format, bytes) when format in ["compact", "flycheck"],
+    do: bytes |> String.split("\n", trim: true) |> Enum.sort() |> digest()
+
+  defp output(format, bytes) when format in ["quiet", "github"],
+    do: digest(String.trim_trailing(bytes, "\n"))
+
+  # Text and SARIF include intentional changes to evidence and presentation.
+  defp output(_, _), do: nil
+
+  defp digest(term),
+    do: :crypto.hash(:sha256, :erlang.term_to_binary(term, [:deterministic])) |> Base.encode16()
+end
