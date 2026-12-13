@@ -28,12 +28,12 @@ defmodule Sobelow.Parse.Template do
       {:error, reason} ->
         message = "Could not read #{filepath}: #{:file.format_error(reason)}"
         Sobelow.Scan.record(filepath, :unreadable, message)
-        IO.puts(:stderr, message <> "; skipping it.")
+        unless Sobelow.Scan.next?(), do: IO.puts(:stderr, message <> "; skipping it.")
         :error
     end
   rescue
     e in [EEx.SyntaxError, SyntaxError, TokenMissingError] ->
-      Sobelow.Scan.record(filepath, :unparseable, Exception.message(e))
+      record_failure(filepath, e)
 
       if Sobelow.get_env(:strict) do
         IO.puts(:stderr, Exception.message(e))
@@ -78,7 +78,7 @@ defmodule Sobelow.Parse.Template do
     Sobelow.HEEx.ast(source, file, line)
   rescue
     e in [EEx.SyntaxError, SyntaxError, TokenMissingError] ->
-      Sobelow.Scan.record(file, :unparseable, Exception.message(e))
+      record_failure(file, e)
 
       if Sobelow.get_env(:strict) do
         IO.puts(:stderr, Exception.message(e))
@@ -86,6 +86,15 @@ defmodule Sobelow.Parse.Template do
       end
 
       {}
+  end
+
+  defp record_failure(file, error) do
+    detail =
+      if Sobelow.Scan.next?(),
+        do: "#{file}:#{Map.get(error, :line)} Could not parse template",
+        else: Exception.message(error)
+
+    Sobelow.Scan.record(file, :unparseable, detail)
   end
 
   defp shift_inline_columns(ast, sigil, literal, first_line) do

@@ -72,7 +72,7 @@ defmodule Sobelow.Utils do
       scanned for vulnerabilities.
       """
 
-      IO.puts(:stderr, warning)
+      Sobelow.Scan.warn(warning)
 
       []
     end

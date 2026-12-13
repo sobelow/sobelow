@@ -84,6 +84,7 @@ defmodule Sobelow.Registry do
   ]
 
   @categories Enum.map(@groups, &elem(&1, 0))
+  @parents for {category, pairs} <- @groups, {check, _} <- pairs, into: %{}, do: {check, category}
   @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))
   @modules Enum.flat_map(@groups, fn {category, pairs} ->
              [category | Enum.map(pairs, &elem(&1, 0))]
@@ -99,6 +100,7 @@ defmodule Sobelow.Registry do
   def names, do: @names
   def lookup(name), do: Map.get(@lookup, name)
   def active?(name), do: Map.has_key?(@active, name)
+  def category(module), do: Map.fetch!(@parents, module)
   def input(module), do: Map.fetch!(@inputs, module)
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 

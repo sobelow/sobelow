@@ -23,6 +23,24 @@ defmodule Sobelow.SkipFile do
     end)
   end
 
+  def fingerprints(root) do
+    path = Path.join(root, @skips)
+
+    case read_skips(path) do
+      {:ok, lines} ->
+        MapSet.new(for line <- lines, key = entry_fingerprint(line), do: key)
+
+      {:error, reason} ->
+        Sobelow.Scan.warn(
+          read_error(path, reason) <> "; continuing without saved skips.",
+          :skip_file,
+          path
+        )
+
+        MapSet.new()
+    end
+  end
+
   def load(project_root) do
     cfile = project_root <> @skips
 

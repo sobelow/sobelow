@@ -16,6 +16,7 @@ defmodule Sobelow.Finding do
     :legacy_fingerprint,
     :rule,
     :argument,
+    :suppression,
     attributes: %{},
     code_flows: []
   ]

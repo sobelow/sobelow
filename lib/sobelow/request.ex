@@ -1,0 +1,75 @@
+defmodule Sobelow.Request do
+  @moduledoc """
+  Input to `Sobelow.scan/1`. All paths are resolved from `root`. The library
+  does not load `.sobelow-conf`, run the target, check for updates or write files.
+
+  `only` and `ignore` contain category or check names. `skip` opts into inline
+  annotations and historical `.sobelow-skips` entries. `threshold` selects the
+  displayed findings. `exit` evaluates all unsuppressed findings independently.
+  `strict` makes incomplete coverage an error in the returned CI decision.
+  """
+
+  alias Sobelow.{Registry, ScanError}
+
+  defstruct root: ".",
+            only: [],
+            ignore: [],
+            ignore_files: [],
+            include_mix_tasks: false,
+            include_scripts: false,
+            router: nil,
+            skip: false,
+            strict: false,
+            threshold: :low,
+            exit: false
+
+  @type t :: %__MODULE__{}
+  @levels [:low, :medium, :high]
+
+  @doc false
+  def new!(%__MODULE__{} = request) do
+    for {key, value} <- Map.from_struct(request) do
+      unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
+    end
+
+    unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
+
+    ignored = Registry.ignored(request.only, request.ignore)
+
+    selected =
+      for category <- Registry.categories() -- ignored,
+          check <- Registry.checks(category) -- ignored,
+          do: check
+
+    if selected == [], do: raise(ScanError, "Scan options select no active checks")
+
+    request
+  end
+
+  def new!(opts) when is_list(opts) do
+    unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
+      raise ScanError, "Expected a keyword list with unique options"
+    end
+
+    defaults = %__MODULE__{}
+
+    for {key, _} <- opts, not Map.has_key?(Map.from_struct(defaults), key) do
+      raise ScanError, "Unknown scan option #{key}"
+    end
+
+    new!(struct!(defaults, opts))
+  end
+
+  def new!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+
+  defp valid?(:root, value), do: path?(value)
+  defp valid?(:router, value), do: value in [nil, :none] or path?(value)
+  defp valid?(:threshold, value), do: value in @levels
+  defp valid?(:exit, value), do: value in [false | @levels]
+  defp valid?(:ignore_files, value), do: is_list(value) and Enum.all?(value, &path?/1)
+  defp valid?(:only, value), do: is_list(value) and Enum.all?(value, &Registry.active?/1)
+  defp valid?(:ignore, value), do: is_list(value) and Enum.all?(value, &Registry.lookup/1)
+  defp valid?(_, value), do: is_boolean(value)
+
+  defp path?(path), do: is_binary(path) and path != "" and not String.contains?(path, <<0>>)
+end

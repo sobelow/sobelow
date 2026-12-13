@@ -36,12 +36,23 @@ defmodule Sobelow.Parse.Source do
       "Could not read #{filepath}: #{:file.format_error(reason)}"
     )
 
-    IO.puts(:stderr, "Could not read #{filepath}: #{:file.format_error(reason)}; skipping it.")
+    unless Sobelow.Scan.next?(),
+      do:
+        IO.puts(
+          :stderr,
+          "Could not read #{filepath}: #{:file.format_error(reason)}; skipping it."
+        )
+
     {}
   end
 
   defp parse(content, filepath, skip?) do
     opts = [columns: true, file: filepath]
+
+    opts =
+      if Sobelow.Scan.next?(),
+        do: [emit_warnings: false, warn_on_unnecessary_quotes: false] ++ opts,
+        else: opts
 
     result =
       if skip? && String.contains?(content, "sobelow_skip"),
@@ -63,7 +74,8 @@ defmodule Sobelow.Parse.Source do
   end
 
   defp syntax_error(filepath, location, err, token) do
-    message = "#{filepath}:#{format_location(location)} #{format_error(err, token)}"
+    detail = if Sobelow.Scan.next?(), do: "Could not parse source", else: format_error(err, token)
+    message = "#{filepath}:#{format_location(location)} #{detail}"
     Sobelow.Scan.record(filepath, :unparseable, message)
 
     if Sobelow.get_env(:strict) do
@@ -98,11 +110,12 @@ defmodule Sobelow.Parse.Source do
   def format_location(_), do: ""
 
   defp warn_unrecognised_skip(filepath, line_no) do
-    IO.puts(
-      :stderr,
+    Sobelow.Scan.warn(
       "#{filepath}:#{line_no}: could not read this `# sobelow_skip` comment, so it was " <>
         "ignored. Expected a list of double-quoted checks, " <>
-        ~s(for example: # sobelow_skip ["Config.CSRF"])
+        ~s(for example: # sobelow_skip ["Config.CSRF"]),
+      :invalid_directive,
+      filepath
     )
   end
 end
