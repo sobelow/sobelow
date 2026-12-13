@@ -76,6 +76,9 @@ rm "$scan_tmp/app/lib/basic_web/templates/page/broken.html.eex"
 printf 'defmodule BrokenInline do\n def show(body), do: ~H"{raw(@body)"\nend\n' > "$scan_tmp/app/lib/broken_inline.ex"
 expect_status 2 --private --root "$scan_tmp/app" --strict
 grep -q 'broken_inline.ex' "$scan_tmp/stderr"
+expect_status 2 --engine next --root "$scan_tmp/app" --strict --format json
+grep -q 'broken_inline.ex' "$scan_tmp/stderr"
+grep -q '"total_findings"' "$scan_tmp/stdout"
 rm "$scan_tmp/app/lib/broken_inline.ex"
 
 mkdir "$scan_tmp/baseline-only"
@@ -87,4 +90,25 @@ expect_status 0 --private --root "$scan_tmp/baseline-only" --clear-skip
 printf '[invalid(\n' > "$scan_tmp/app/.sobelow-conf"
 expect_status 1 --private --root "$scan_tmp/app"
 grep -q 'configuration file' "$scan_tmp/stderr"
+# The experimental engine must remain an explicit opt-in. Exercise exits in
+# separate VMs so a broken halt path cannot terminate the unit test runner.
+expect_status 0 --engine next --root test/fixtures/apps/basic --format json
+grep -q '"total_findings": 10' "$scan_tmp/stdout"
+expect_status 1 --engine next --root test/fixtures/apps/basic --exit high --format sarif
+grep -q '"codeFlows"' "$scan_tmp/stdout"
+expect_status 1 --engine next --root test/fixtures/apps/basic --only XSS.Raw --exit --format quiet
+expect_status 1 --engine next --root test/fixtures/apps/basic --only Misc.FilePath
+expect_status 2 --engine next --root test/fixtures/apps/no_router --only Config.CSRF --no-router
+grep -q 'empty' "$scan_tmp/stderr"
+
+cp -R test/fixtures/apps/no_router "$scan_tmp/threshold"
+printf 'defmodule Paths do\n def read(p), do: File.read(p)\nend\n' > "$scan_tmp/threshold/lib/path.ex"
+for engine in legacy next; do
+  expected=0
+  if [ "$engine" = next ]; then expected=1; fi
+  expect_status "$expected" --private --engine "$engine" --root "$scan_tmp/threshold" \
+    --no-router --threshold high --exit low --format json
+  grep -q '"total_findings": 0' "$scan_tmp/stdout"
+done
+
 printf 'Escript smoke checks passed\n'

@@ -24,6 +24,13 @@ defmodule Sobelow.Report do
 
   @type t :: %__MODULE__{}
 
+  @doc """
+  Render the same completed report multiple ways without repeating analysis.
+  Returns a string, or `nil` when a format has nothing to display. Options are
+  `:verbose` for text and `:github_workspace` for GitHub annotation paths.
+  """
+  defdelegate render(report, format, options \\ []), to: Sobelow.Render
+
   @doc "Findings selected for display, in deterministic file order."
   def visible(%__MODULE__{} = report) do
     Enum.filter(report.findings, &meets?(&1.confidence, report.threshold))

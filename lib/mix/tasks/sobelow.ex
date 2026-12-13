@@ -12,6 +12,7 @@ defmodule Mix.Tasks.Sobelow do
 
   ## Command line options
 
+  * `--engine` - Select `legacy` (default) or the experimental offline `next` analyzer
   * `--root -r` - Specify application root directory
   * `--verbose -v` - Show code snippets and available source-to-sink paths in text output
   * `--ignore -i` - Ignore modules
@@ -62,6 +63,7 @@ defmodule Mix.Tasks.Sobelow do
 
   """
   @switches [
+    engine: :string,
     verbose: :boolean,
     with_code: :boolean,
     root: :string,
@@ -101,6 +103,7 @@ defmodule Mix.Tasks.Sobelow do
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
   @cli_only_actions [
+    :engine,
     :version,
     :details,
     :all_details,
@@ -116,10 +119,6 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   def run(argv) do
-    Sobelow.Scan.exclusive(fn -> dispatch(argv) end)
-  end
-
-  defp dispatch(argv) do
     {opts, args, invalid} = OptionParser.parse(argv, aliases: @aliases, strict: @switches)
 
     # A bare `--exit` has always meant `--exit low`. OptionParser reports a
@@ -130,6 +129,7 @@ defmodule Mix.Tasks.Sobelow do
       fail("Invalid Sobelow arguments: #{inspect(args ++ invalid)}")
     end
 
+    explicit_out = Keyword.get(opts, :out)
     root = Keyword.get(opts, :root, ".")
     config = Keyword.get(opts, :config, true)
     conf_file = root <> "/.sobelow-conf"
@@ -153,37 +153,24 @@ defmodule Mix.Tasks.Sobelow do
 
     validate_scan_options!(opts)
 
-    {verbose, diff, details, private, strict, skip, mark_skip_all, clear_skip, router, exit_on,
-     format, ignored, only, ignored_files, all_details, out, threshold, version} =
-      get_opts(opts, root)
+    settings = get_opts(opts, root)
+    engine = opts |> Keyword.get(:engine, "legacy") |> String.downcase()
 
-    set_env(:verbose, verbose)
+    if engine == "next" do
+      if settings.out not in [nil, ""] and is_nil(explicit_out) do
+        fail("The next engine requires an explicit --out. Pass --no-config to print to stdout.")
+      end
 
-    if with_code = Keyword.get(opts, :with_code) do
-      Sobelow.IO.warn("WARNING: --with-code is deprecated, please use --verbose instead.\n")
-      set_env(:verbose, with_code)
+      next(settings, opts)
+    else
+      Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)
     end
+  rescue
+    error in Sobelow.ScanError -> fail(Exception.message(error))
+  end
 
-    set_env(:root, root)
-    set_env(:details, details)
-    set_env(:private, private)
-    set_env(:strict, strict)
-    set_env(:summary, Keyword.get(opts, :summary, false))
-    set_env(:skip, skip)
-    set_env(:mark_skip_all, mark_skip_all)
-    set_env(:clear_skip, clear_skip)
-    set_env(:legacy_skips, Keyword.get(opts, :legacy_skips, false))
-    set_env(:router, router)
-    set_env(:exit_on, exit_on)
-    set_env(:format, format)
-    set_env(:ignored, ignored)
-    set_env(:only, only)
-    set_env(:ignored_files, ignored_files)
-    set_env(:include_mix_tasks, Keyword.get(opts, :include_mix_tasks, false))
-    set_env(:include_scripts, Keyword.get(opts, :include_scripts, false))
-    set_env(:out, out)
-    set_env(:threshold, threshold)
-    set_env(:version, version)
+  defp legacy(settings, opts, argv, conf_file, snapshot) do
+    Enum.each(settings, fn {key, value} -> set_env(key, value) end)
 
     if function_exported?(Mix, :ensure_application!, 1) do
       Mix.ensure_application!(:ssl)
@@ -191,30 +178,47 @@ defmodule Mix.Tasks.Sobelow do
     end
 
     cond do
-      diff ->
+      opts[:diff] ->
         # coveralls-ignore-start
         # Developer-only comparison launches separate, uninstrumented Mix runs.
         run_diff(argv)
 
       # coveralls-ignore-stop
 
-      save_config ->
+      opts[:save_config] ->
         Sobelow.save_config(conf_file, snapshot)
 
-      all_details ->
+      opts[:all_details] ->
         Sobelow.all_details()
 
-      !is_nil(details) ->
+      !is_nil(settings.details) ->
         Sobelow.details()
 
-      version ->
+      settings.version ->
         Sobelow.version()
 
       true ->
         Sobelow.run()
     end
-  rescue
-    error in Sobelow.ScanError -> fail(Exception.message(error))
+  end
+
+  defp next(settings, opts) do
+    cond do
+      settings.version ->
+        Sobelow.version()
+
+      opts[:all_details] ->
+        Sobelow.all_details()
+
+      settings.details ->
+        Sobelow.details(settings.details)
+
+      opts[:diff] || opts[:save_config] || settings.mark_skip_all || settings.clear_skip ->
+        fail("Use --engine legacy for --diff, --save-config or editing .sobelow-skips.")
+
+      true ->
+        Sobelow.CLI.scan(settings)
+    end
   end
 
   defp fail(message) do
@@ -244,6 +248,7 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp validate_scan_options!(opts) do
+    validate_choice!(opts, :engine, [], ["legacy", "next"])
     validate_choice!(opts, :exit, [false, nil, :low, :medium, :high], ["low", "medium", "high"])
     validate_choice!(opts, :threshold, [:low, :medium, :high], ["low", "medium", "high"])
 
@@ -418,12 +423,14 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp get_opts(opts, root) do
-    verbose = Keyword.get(opts, :verbose, false)
+    if opts[:with_code] do
+      Sobelow.IO.warn("WARNING: --with-code is deprecated, please use --verbose instead.\n")
+    end
+
+    verbose = opts[:with_code] || Keyword.get(opts, :verbose, false)
     details = Keyword.get(opts, :details, nil)
-    all_details = Keyword.get(opts, :all_details)
     private = Keyword.get(opts, :private, false)
     strict = Keyword.get(opts, :strict, false)
-    diff = Keyword.get(opts, :diff, false)
     skip = Keyword.get(opts, :skip, false)
     mark_skip_all = Keyword.get(opts, :mark_skip_all, false)
     clear_skip = Keyword.get(opts, :clear_skip, false)
@@ -492,8 +499,29 @@ defmodule Mix.Tasks.Sobelow do
         _ -> :low
       end
 
-    {verbose, diff, details, private, strict, skip, mark_skip_all, clear_skip, router, exit_on,
-     format, ignored, only, ignored_files, all_details, out, threshold, version}
+    %{
+      root: root,
+      verbose: verbose,
+      details: details,
+      private: private,
+      strict: strict,
+      summary: Keyword.get(opts, :summary, false),
+      skip: skip,
+      mark_skip_all: mark_skip_all,
+      clear_skip: clear_skip,
+      legacy_skips: Keyword.get(opts, :legacy_skips, false),
+      router: router,
+      exit_on: exit_on,
+      format: format,
+      ignored: ignored,
+      only: only,
+      ignored_files: ignored_files,
+      include_mix_tasks: Keyword.get(opts, :include_mix_tasks, false),
+      include_scripts: Keyword.get(opts, :include_scripts, false),
+      out: out,
+      threshold: threshold,
+      version: version
+    }
   end
 
   # `--ignore` passes unknown names over in silence, but an allow-list that

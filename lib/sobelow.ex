@@ -38,10 +38,11 @@ defmodule Sobelow do
     end
   end
 
-  def details do
-    mod =
-      get_env(:details)
-      |> get_mod
+  def details, do: details(get_env(:details))
+
+  @doc false
+  def details(name) do
+    mod = get_mod(name)
 
     if is_nil(mod) do
       MixIO.error("A valid module was not selected.")
