@@ -42,3 +42,9 @@ facades, and the benchmark compares complete findings and output separately.
 independent escript at `e1b5b89`. It was captured from the `basic` scan's
 `runs[0].tool.driver.rules`. The compatibility assertion accepts additional
 rules while keeping every existing pair stable.
+
+`65303a5_reviews.json` is an actual v2 baseline from the initial candidate
+at `65303a5` for `test/fixtures/apps/quality`. It uses a synthetic owner and
+reason and has no expiry. The refinement test checks that reviewed findings
+keep their identity and only changed evidence reopens. Do not apply this
+file to other projects.

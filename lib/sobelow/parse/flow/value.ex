@@ -119,6 +119,17 @@ defmodule Sobelow.Parse.Flow.Value do
     |> union()
   end
 
+  # A known missing field in a closed map raises. It has no normal return
+  # path. Keep the other alternatives and never mix their sibling fields.
+  def map_call(:fetch!, [map, [%{[] => {:literal, key}}]]) do
+    for shape <- map,
+        possible_map?(shape),
+        Map.has_key?(shape, [key]) or Map.get(shape, []) != :map do
+      field([shape], key)
+    end
+    |> union()
+  end
+
   def map_call(:fetch, [map, [%{[] => {:literal, key}}]]) do
     for shape <- map, possible_map?(shape) do
       ok = aggregate({:tuple, 2}, [{0, literal(:ok)}, {1, field([shape], key)}])
@@ -135,7 +146,7 @@ defmodule Sobelow.Parse.Flow.Value do
   def map_call(_, _), do: unknown()
 
   defp possible_map?(%{[] => {:input, _}}), do: true
-  defp possible_map?(shape), do: Map.get(shape, []) in [:map, :socket, :unknown]
+  defp possible_map?(shape), do: Map.get(shape, []) in [:map, :open_map, :socket, :unknown]
 
   def text(values) do
     case Enum.flat_map(values, &trails/1) do
@@ -185,12 +196,16 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp match_fields(shape, tag, entries) do
     case Map.get(shape, []) do
-      ^tag ->
+      actual when actual == tag or (actual == :open_map and tag == :map) ->
         results =
           Enum.map(entries, fn {key, pattern} ->
             [sub] = field([shape], key)
 
-            if Map.has_key?(shape, [key]), do: known?(sub, pattern), else: :no
+            cond do
+              Map.has_key?(shape, [key]) -> known?(sub, pattern)
+              actual == :open_map -> :maybe
+              true -> :no
+            end
           end)
 
         cond do
@@ -205,7 +220,7 @@ defmodule Sobelow.Parse.Flow.Value do
       {:tuple, _} ->
         :no
 
-      :map ->
+      actual when actual in [:map, :open_map] ->
         :no
 
       _ ->
