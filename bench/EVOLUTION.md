@@ -87,6 +87,27 @@ exercises `Traversal.FileModule`, `Traversal.SendFile`, `SQL.Query` and
 confidence. Four unresolved cases and the unreachable helper remained
 visible at medium confidence.
 
+### Vary one feature at a time
+
+After implementing the refinement, we generated [1,152 more cases](field_matrix.exs)
+from a fixed grid. It combines three key types, four spellings of `Map`
+(including imported and aliased calls), direct and piped calls, with and
+without a projection helper, six field scenarios and four rules. Each case
+checks the individual rule, argument, grade, evidence type and path endpoints.
+The labels were fixed before the first run of this grid.
+
+| Scenarios | Sites | Initial `next` | Current `next` |
+| --- | ---: | --- | --- |
+| Selected input or overwritten with input | 384 | Unresolved | High with path |
+| Fixed sibling or overwritten with literal | 384 | Unresolved | Low with literal evidence |
+| Unknown key or missing field | 384 | Unresolved | Medium without a path |
+
+The smoke suite checks every case and a digest of all 1,152 file and ID
+pairs captured from `65303a5` on OTP 29. The history-based comparison also
+runs the earlier scanner and checks both historical fingerprints by file.
+These are variations of six examples. They measure consistency under small
+edits and cannot establish accuracy across projects.
+
 ## Use the result outside the scanner
 
 The [saved review file](../test/fixtures/compatibility/65303a5_reviews.json)

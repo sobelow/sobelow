@@ -197,5 +197,6 @@ expect_incomplete_queue
 # Build a disposable scanner with three extra checks. Keep its registrations
 # out of the shipped build and run both engines against the same project.
 elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
+elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
 
 printf 'Escript smoke checks passed\n'
