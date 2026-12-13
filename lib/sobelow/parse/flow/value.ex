@@ -121,6 +121,10 @@ defmodule Sobelow.Parse.Flow.Value do
       {:input_site, site, path} when length(path) < @depth ->
         {:input_site, site, [key | path]}
 
+      {:input_site, _, _} = step ->
+        Limits.reached(:field_depth)
+        step
+
       step ->
         step
     end)

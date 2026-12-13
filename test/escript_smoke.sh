@@ -133,6 +133,36 @@ for engine in legacy next; do
   grep -q '"total_findings": 0' "$scan_tmp/stdout"
 done
 
+# Project checks must run on the default command and its fallback.
+cp -R test/fixtures/apps/no_router "$scan_tmp/project"
+cat > "$scan_tmp/project/lib/reader.ex" <<'EX'
+defmodule Reader do
+  def decode(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
+end
+EX
+cat > "$scan_tmp/project/lib/caller.ex" <<'EX'
+defmodule Caller do
+  def read(conn), do: Reader.decode(conn.params["field"])
+end
+EX
+project=(--private --no-config --no-router --root "$scan_tmp/project" --only Misc.BinToTerm --exit high)
+expect_status 1 "${project[@]}" --format json
+grep -q 'unchecked handoff' "$scan_tmp/stdout"
+cp "$scan_tmp/stdout" "$scan_tmp/project.json"
+expect_status 1 "${project[@]}" --engine legacy --format json
+cmp "$scan_tmp/project.json" "$scan_tmp/stdout"
+
+cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
+defmodule Another do
+  def action(conn), do: continue(conn.params["cursor"])
+  defp continue(input), do: continue(input)
+end
+EX
+expect_status 2 "${project[@]}" --strict --format json-v2
+grep -q '"status": "partial"' "$scan_tmp/stdout"
+grep -q '"status": "analysis_limit"' "$scan_tmp/stdout"
+grep -q '"rule_id": "SBLW014"' "$scan_tmp/stdout"
+
 # Only explicit v2 baseline creation may write the review file.
 mkdir -p "$scan_tmp/workspace/apps"
 cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/one"

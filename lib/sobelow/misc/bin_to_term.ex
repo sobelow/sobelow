@@ -70,12 +70,48 @@ defmodule Sobelow.Misc.BinToTerm do
   def project_findings(files) do
     files
     |> Parse.UncheckedTerms.project_handoffs()
-    |> Enum.flat_map(fn {node, origin, source, use_line} ->
+    |> Enum.map(fn {node, origin, source, use_line} ->
       {params, declaration} = Parse.get_fun_declaration(origin.fun)
       variable = "#{source}; unchecked handoff at line #{use_line}"
 
-      Finding.init(@finding_type, origin.file, :high)
-      |> Finding.multi_from_def(origin.fun, {[{node, variable}], params, declaration})
+      Sobelow.Lexical.with_context(origin.scope, fn ->
+        [finding] =
+          Finding.init(@finding_type, origin.file, :high)
+          |> Finding.multi_from_def(origin.fun, {[{node, variable}], params, declaration})
+
+        if Sobelow.Scan.next?() do
+          %{
+            finding
+            | argument: 0,
+              scope: origin.signature,
+              call: Parse.Calls.describe(origin.fun, node),
+              identity_variable: source,
+              evidence: :request_path,
+              code_flows: paths(origin.callers, origin.file, node),
+              suppression: origin.suppression
+          }
+        else
+          finding
+        end
+      end)
+    end)
+  end
+
+  # The pass establishes a link from the public entry to the decoder.
+  # Do not invent intermediate steps for helper calls or branch joins.
+  defp paths(callers, file, node) do
+    decoder = Finding.flow_location(file, node, "The decoded term reaches an unchecked handoff")
+
+    callers
+    |> Enum.sort_by(&{&1.file, &1.module, &1.name, &1.arity})
+    |> Enum.map(fn caller ->
+      module =
+        if Enum.all?(caller.module, &is_atom/1),
+          do: Enum.join(caller.module, ".") <> ".",
+          else: ""
+
+      message = "#{module}#{caller.name}/#{caller.arity} supplies request input"
+      [Finding.flow_location(caller.file, caller.head, message), decoder]
     end)
   end
 

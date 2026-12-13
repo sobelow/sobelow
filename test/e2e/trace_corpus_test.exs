@@ -21,7 +21,7 @@ defmodule Sobelow.TraceCorpusTest do
         temp_fixture_file(@app, "lib/" <> filename, source)
       end
 
-      report = scan(@app, @only)
+      report = report_for(label)
       expected = if label["finding"], do: 1, else: 0
       assert report["total_findings"] == expected, "#{label["name"]} changed the finding count"
       assert [finding] = findings(report)
@@ -45,6 +45,29 @@ defmodule Sobelow.TraceCorpusTest do
       assert_trace(label, result, text)
     end
   end
+
+  # An independent controller path already qualified for promotion on
+  # next. Pin the entire JSON delta, including the empty confidence groups.
+  defp report_for(%{"name" => "controller_input"}) do
+    {report, _, stdout, ""} = scan_pair(@app, @only)
+    assert report.status == :complete
+
+    assert [%{confidence: :high, evidence: :request_path, code_flows: [[_ | _]]}] =
+             report.findings
+
+    legacy = Jason.decode!(stdout)
+    [row] = legacy["findings"]["low_confidence"]
+
+    promoted =
+      legacy
+      |> put_in(["findings", "low_confidence"], [])
+      |> put_in(["findings", "high_confidence"], [row])
+
+    assert report |> Sobelow.Report.render("json") |> Jason.decode!() == promoted
+    legacy
+  end
+
+  defp report_for(_), do: scan(@app, @only)
 
   test "only the first handle_params argument supplies URL data, including through a helper" do
     temp_fixture_file(@app, "lib/other.ex", """
@@ -78,6 +101,40 @@ defmodule Sobelow.TraceCorpusTest do
              traced
 
     assert source["location"]["message"]["text"] =~ ~s|params["upload"]["name"]|
+  end
+
+  for filename <- ["before_live.ex", "later_controller.ex"] do
+    test "both sources are retained when the controller is in #{filename}" do
+      live = File.read!(fixture_path(@app) <> "/variants/live_url.ex")
+      temp_fixture_file(@app, "lib/file_live.ex", live)
+      options = [root: fixture_path(@app), exit: :high] ++ @only
+      assert {:ok, first} = Sobelow.scan(options)
+      assert first.exit_status == 0
+      assert [%{confidence: :low, evidence: :request_path} = initial] = first.findings
+
+      controller = File.read!(fixture_path(@app) <> "/variants/controller_input.ex")
+      temp_fixture_file(@app, "lib/" <> unquote(filename), controller)
+      assert {:ok, both} = Sobelow.scan(options)
+      assert both.exit_status == 1
+      assert [%{confidence: :high, evidence: :request_path} = found] = both.findings
+      assert found.fingerprint == initial.fingerprint
+      assert found.semantic_id == initial.semantic_id
+      assert [_, _] = found.code_flows
+      messages = for [{_, _, _, message} | _] <- found.code_flows, do: message
+      assert Enum.any?(messages, &String.contains?(&1, "handle_params/3"))
+      assert Enum.any?(messages, &String.contains?(&1, "show/2"))
+    end
+  end
+
+  test "deeply nested URL parameters report a field limit and keep the finding" do
+    depth = Sobelow.Parse.Flow.Limits.bound(:field_depth)
+    keys = String.duplicate(~s|["path"]|, depth + 1)
+    source = File.read!(fixture_path(@app) <> "/variants/live_url.ex")
+    temp_fixture_file(@app, "lib/file_live.ex", String.replace(source, ~s|["path"]|, keys))
+    assert {:ok, report} = Sobelow.scan([root: fixture_path(@app), strict: true] ++ @only)
+    assert report.status == :partial and report.exit_status == 2
+    assert [%{status: :analysis_limit, limit: :field_depth, value: ^depth}] = report.diagnostics
+    assert [%{confidence: :low, code_flows: [_]}] = report.findings
   end
 
   test "the pre-existing user skip hides the same read with URL evidence" do

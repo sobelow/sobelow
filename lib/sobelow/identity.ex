@@ -77,7 +77,7 @@ defmodule Sobelow.Identity do
       signature(finding.call, @call),
       value(finding.argument),
       value(strip(finding.vuln_source)),
-      value(strip(finding.vuln_variable)),
+      value(strip(finding.identity_variable || finding.vuln_variable)),
       value(Enum.sort(for {k, v} <- attributes, do: {k, strip(v)}))
     ]
 

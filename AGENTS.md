@@ -162,6 +162,13 @@ that prefix. Preserve stable names, UIDs and legacy aliases.
 Add the module to its ordered group in `Sobelow.Registry`. Select its input
 kind and use `{:function, index}` for a fixed zero-based argument position.
 For checks that examine multiple positions, set `argument` on each finding.
+Use `{:function, index, :project}` for a function check that also implements
+`project_findings(files)`. Both engines invoke this phase once per selected
+project with the eligible inputs. Reuse the cached AST and lexical index.
+Return findings with the original site, scope, call and argument. Use
+`identity_variable` if the display variable includes a changing line number.
+Track the paths that support a decision separately so a new caller can
+reopen a review without changing either historical skip hash.
 The registry supplies category membership, lookups, CLI help and selection.
 Add positive and negative controls to the migration fixtures and test the
 check individually, in the full scan and with skips. If extending TLS option

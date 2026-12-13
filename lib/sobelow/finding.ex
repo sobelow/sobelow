@@ -20,6 +20,7 @@ defmodule Sobelow.Finding do
     :call,
     :scope,
     :semantic_id,
+    :identity_variable,
     :path,
     :suppression,
     attributes: %{},
