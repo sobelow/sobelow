@@ -154,6 +154,40 @@ test "$comparison_status" -eq 2
 grep -q '"status": "unavailable"' "$scan_tmp/comparison"
 grep -q '"candidate_status": "partial"' "$scan_tmp/comparison"
 
+# Consume only exported documents with Jason on the code path. The four
+# newly observed paths come first. A partial queue would mislead reviewers.
+review_fixture="$PWD/test/fixtures/compatibility/65303a5_reviews.json"
+cp -R test/fixtures/apps/quality "$scan_tmp/quality"
+reviewed=(--engine next --no-config --no-router --private --root "$scan_tmp/quality" \
+  --baseline "$review_fixture" --exit high --format json-v2)
+queue=(elixir -pa _build/prod/lib/jason/ebin bench/review.exs "$review_fixture" "$scan_tmp/stdout")
+expect_status 1 "${reviewed[@]}"
+"${queue[@]}" > "$scan_tmp/queue"
+elixir -pa _build/prod/lib/jason/ebin -e '
+  bytes = System.argv() |> hd() |> File.read!()
+  false = String.contains?(bytes, ["quality-fixture", "Synthetic review", "message"])
+  %{"counts" => %{"matched" => 8, "changed" => 7}, "queue" => items,
+    "changes" => %{"new_request_path" => 4, "lost_request_path" => 1, "changed_evidence" => 2}
+  } = Jason.decode!(bytes)
+  7 = length(items)
+  true = items |> Enum.take(4) |> Enum.all?(&(&1["change"] == "new_request_path" and &1["to"] == "high"))
+' "$scan_tmp/queue"
+
+expect_incomplete_queue() {
+  local status=0
+  "${queue[@]}" > "$scan_tmp/queue" 2> "$scan_tmp/review-error" || status=$?
+  test "$status" -eq 2
+  test ! -s "$scan_tmp/queue"
+  grep -q 'complete, unfiltered' "$scan_tmp/review-error"
+}
+expect_status 1 "${reviewed[@]}" --threshold high
+expect_incomplete_queue
+expect_status 1 "${reviewed[@]}" --only SQL.Query
+expect_incomplete_queue
+printf 'def invalid(' > "$scan_tmp/quality/lib/broken.ex"
+expect_status 2 "${reviewed[@]}" --strict
+expect_incomplete_queue
+
 # Build a disposable scanner with three extra checks. Keep its registrations
 # out of the shipped build and run both engines against the same project.
 elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
