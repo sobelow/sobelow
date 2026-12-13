@@ -54,6 +54,8 @@ defmodule Sobelow.Benchmark do
           run.()
           measurements = for _ <- 1..runs, do: measure(root, format, run)
           signatures = Enum.map(measurements, & &1.signature) |> Enum.uniq()
+          evidence = Enum.map(measurements, & &1.evidence_sha256) |> Enum.uniq()
+          if length(evidence) != 1, do: raise("nondeterministic evidence: #{profile}/#{format}")
 
           if length(signatures) != 1,
             do: raise("nondeterministic findings/output: #{profile}/#{format}")
@@ -64,6 +66,9 @@ defmodule Sobelow.Benchmark do
           if reference && reference["contracts"][key] != signature,
             do: raise("findings/output changed: #{key}")
 
+          if reference && reference["evidence"] && reference["evidence"][key] != hd(evidence),
+            do: raise("versioned evidence changed: #{key}")
+
           times = Enum.map(measurements, & &1.ms) |> Enum.sort()
           memory = if opts[:memory], do: measure_memory(run), else: nil
 
@@ -71,6 +76,7 @@ defmodule Sobelow.Benchmark do
             key: key,
             dimensions: dimensions,
             signature: signature,
+            evidence_sha256: hd(evidence),
             analysis: hd(measurements).analysis,
             median_ms: Enum.at(times, div(runs, 2)),
             min_ms: hd(times),
@@ -99,10 +105,16 @@ defmodule Sobelow.Benchmark do
     if opts[:save_reference] do
       contracts = Map.new(results, &{&1.key, &1.signature})
 
-      File.write!(
-        opts[:save_reference],
-        Jason.encode!(%{runtime: runtime, contracts: contracts}, pretty: true)
-      )
+      data = %{runtime: runtime, contracts: contracts}
+
+      data =
+        if engine == "legacy" do
+          data
+        else
+          Map.put(data, :evidence, Map.new(results, &{&1.key, &1.evidence_sha256}))
+        end
+
+      File.write!(opts[:save_reference], Jason.encode!(data, pretty: true))
     end
 
     encoded = Jason.encode!(report, pretty: true)
@@ -148,10 +160,18 @@ defmodule Sobelow.Benchmark do
     {elapsed, {output, report}} = :timer.tc(run)
     {after_scan, _} = :erlang.statistics(:reductions)
 
+    if report && report.status != :complete, do: raise("incomplete #{format} benchmark")
+
+    evidence =
+      if report do
+        report |> Sobelow.Report.render("json-v2") |> Jason.decode!() |> canonical() |> digest()
+      end
+
     %{
       ms: elapsed / 1000,
       reductions: after_scan - before,
       signature: signature(root, output, format, report),
+      evidence_sha256: evidence,
       analysis:
         if(report,
           do: %{
