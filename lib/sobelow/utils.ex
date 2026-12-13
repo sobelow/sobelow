@@ -67,7 +67,8 @@ defmodule Sobelow.Utils do
 
       Path.wildcard(literal_directory(filepath) <> "/**/*." <> extension)
       |> Enum.reject(fn path ->
-        !Sobelow.get_env(:include_mix_tasks) && String.contains?(path, "/mix/tasks/")
+        !Sobelow.get_env(:include_mix_tasks) &&
+          String.contains?("/" <> Path.relative_to(path, filepath), "/mix/tasks/")
       end)
     else
       warning = """

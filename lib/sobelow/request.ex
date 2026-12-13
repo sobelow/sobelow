@@ -11,7 +11,8 @@ defmodule Sobelow.Request do
   Both levels accept `:low`, `:medium` or `:high`. The default `exit: false`
   disables the finding threshold. Empty and failed scans still return 2.
 
-  Set `router: :none` to disable router checks. Set `include_mix_tasks: true`
+  Set `router: :none` to suppress a missing-router warning. Automatically
+  discovered routers still run. Set `include_mix_tasks: true`
   or `include_scripts: true` to expand discovery. Exclude individual paths
   with `ignore_files`. Supply a reviewed `baseline` path independently from
   `skip`. The optional `as_of` date overrides the UTC date for review expiry.
