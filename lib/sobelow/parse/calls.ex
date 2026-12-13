@@ -1,6 +1,8 @@
 defmodule Sobelow.Parse.Calls do
   @moduledoc false
 
+  alias Sobelow.Program.Call
+
   import Sobelow.Parse.Variables,
     only: [extract_opts: 2, get_fun_declaration: 1, get_pipe_val: 2, normalize_finding: 1]
 
@@ -71,24 +73,17 @@ defmodule Sobelow.Parse.Calls do
 
     captures = original_captures(ast)
 
-    Enum.flat_map(calls, fn {{_, _, args} = call, name, arities} ->
-      original = Map.get(captures, call, call)
-
-      # The legacy capture helper synthesizes one placeholder even for /0.
-      # Effective arguments must retain the declared arity for new callers.
-      args = if zero_arity_capture?(original), do: [], else: args
-
-      args =
-        case Map.fetch(pipes, call) do
-          {:ok, value} -> [value | args || []]
-          :error -> args
-        end
-
-      if is_list(args) and length(args) in arities,
-        do: [{original, name, args}],
-        else: []
-    end)
+    for {node, name, arities} <- calls,
+        call = Call.new(node, name, pipes, captures),
+        call.arity in arities do
+      {call.original, name, call.arguments}
+    end
   end
+
+  def describe(ast, {_, _, _} = node),
+    do: Call.describe(node, pipe_args(ast), original_captures(ast))
+
+  def describe(_, _), do: nil
 
   defp original_captures(ast) do
     Sobelow.FunctionAnalysis.fetch(ast, :original_captures, fn ->

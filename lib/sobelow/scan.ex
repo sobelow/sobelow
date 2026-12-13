@@ -110,11 +110,13 @@ defmodule Sobelow.Scan do
   def warn(message, status \\ :warning, file \\ nil) do
     if next?() do
       diagnostic = %{file: file, status: status, message: String.trim(message)}
-      :ets.insert(current(), {{:diagnostic, diagnostic}, true})
+      diagnostic(diagnostic)
     else
       IO.puts(:stderr, message)
     end
   end
+
+  def diagnostic(item), do: :ets.insert(current(), {{:diagnostic, item}, true})
 
   # A rule failure must be observable without including the term that caused
   # it. Parser exceptions can contain snippets of sensitive configuration.

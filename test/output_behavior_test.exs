@@ -83,6 +83,11 @@ defmodule Sobelow.OutputBehaviorTest do
              "Function: unquote(name):3\n"
 
     assert Print.maybe_print_finding_fun_metadata("", 3) == nil
+
+    assert capture_io(fn -> Print.maybe_print_finding_fun_metadata(:read, 2) end) ==
+             "Function: read:2\n"
+
+    assert Print.finding_fun_metadata(quoted("unquote(name)"), 3) == "Function: unquote(name):3"
   end
 
   test "JSON recursively normalizes AST values and SARIF supports unknown rules" do

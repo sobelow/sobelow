@@ -63,7 +63,7 @@ defmodule Sobelow.Report do
     incomplete =
       Enum.any?(
         coverage.diagnostics,
-        &(&1.status in [:unparseable, :unreadable, :analysis_error])
+        &(&1.status in [:unparseable, :unreadable, :analysis_error, :analysis_limit])
       )
 
     cond do

@@ -191,6 +191,17 @@ defmodule Sobelow.EngineTest do
     assert Enum.any?(report.findings, &(&1.rule == Sobelow.Traversal.SendFile))
   end
 
+  test "invalid settings and template terms do not write diagnostics to standard IO" do
+    temp_fixture_file("no_router", "lib/invalid.ex", "# sobelow_skip [bad]\ndef foo(), do: 1")
+
+    assert capture_io(:stderr, fn ->
+             {:ok, report} =
+               Sobelow.scan(root: fixture_path("no_router"), skip: true, router: :none)
+
+             assert [%{status: :invalid_directive}] = report.diagnostics
+           end) == ""
+  end
+
   test "failure isolation never stores exception payloads and restores enclosing scan state" do
     Scan.with_scan(fn ->
       table = Scan.current()
