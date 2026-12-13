@@ -33,7 +33,7 @@ defmodule ReviewQueue do
           do: raise(ArgumentError)
 
         before = review["evidence"]
-        after_basis = row["evidence"]["basis"]
+        after_basis = Map.fetch!(row["evidence"], "basis")
 
         %{
           id: id,
@@ -41,21 +41,21 @@ defmodule ReviewQueue do
           file: row["location"]["file"],
           line: row["location"]["line"],
           change: change(before["basis"], after_basis),
-          from: before["confidence"],
-          to: row["confidence"]
+          from: %{basis: before["basis"], confidence: before["confidence"]},
+          to: %{basis: after_basis, confidence: Map.fetch!(row, "confidence")}
         }
       end
 
     %{
       counts: Map.new(@states, &{&1, length(states[&1])}),
       changes: Enum.frequencies_by(items, & &1.change),
-      queue: Enum.sort_by(items, &{&1.change != :new_request_path, &1.file, &1.line, &1.id})
+      queue: Enum.sort_by(items, &{&1.change != :new_path, &1.file, &1.line, &1.id})
     }
   end
 
   defp change(nil, _), do: :missing_previous_evidence
-  defp change(old, new) when old not in @paths and new in @paths, do: :new_request_path
-  defp change(old, new) when old in @paths and new not in @paths, do: :lost_request_path
+  defp change(old, new) when old not in @paths and new in @paths, do: :new_path
+  defp change(old, new) when old in @paths and new not in @paths, do: :lost_path
   defp change(_, _), do: :changed_evidence
 
   def main(args) do
