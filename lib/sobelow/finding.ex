@@ -177,7 +177,6 @@ defmodule Sobelow.Finding do
     quote do
       alias Sobelow.Finding
       alias Sobelow.Parse
-      alias Sobelow.Print
       alias Sobelow.Utils
 
       def details do

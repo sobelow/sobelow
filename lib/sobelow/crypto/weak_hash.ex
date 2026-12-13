@@ -36,8 +36,6 @@ defmodule Sobelow.Crypto.WeakHash do
   ]
   use Sobelow.Finding
 
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(fun, meta_file) do
     legacy = if meta_file.controller?, do: :medium, else: :low

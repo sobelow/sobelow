@@ -5,12 +5,6 @@ defmodule SobelowTest.SarifTest do
 
   @metafile %{filename: "test.ex", controller?: true}
 
-  setup do
-    Application.put_env(:sobelow, :format, "sarif")
-
-    :ok
-  end
-
   test "Unique rule ids" do
     ids = Sobelow.rules() |> Enum.map(& &1.id)
 
@@ -49,13 +43,16 @@ defmodule SobelowTest.SarifTest do
 
     {_, ast} = Code.string_to_quoted(func)
 
-    run_test = fn ->
-      CodeModule.run(ast, @metafile)
-    end
+    findings = CodeModule.findings(ast, @metafile) |> Enum.map(&Finding.fetch_fingerprint/1)
+    assert [_] = findings
 
-    run_test.()
+    assert render_findings(findings, "json") =~
+             "RCE.CodeModule: Code Execution in `Code.eval_string`"
 
-    output = Jason.decode!(Sobelow.FindingLog.sarif("1"))
+    assert render_findings(findings, "txt") =~
+             "Code Execution in `Code.eval_string` - Medium Confidence"
+
+    output = render_findings(findings, "sarif") |> Jason.decode!()
     run = List.first(output["runs"])
     results = run["results"]
 
@@ -85,22 +82,23 @@ defmodule SobelowTest.SarifTest do
 
   @tag :tmp_dir
   test "reserved filename characters remain part of a SARIF path", %{tmp_dir: tmp_dir} do
-    Application.put_env(:sobelow, :root, tmp_dir)
+    findings =
+      for filename <- ["hash#query?.ex", "percent%20.ex", "scheme:name.ex"] do
+        path = Path.join(tmp_dir, filename)
+        File.write!(path, "")
 
-    for filename <- ["hash#query?.ex", "percent%20.ex", "scheme:name.ex"] do
-      path = Path.join(tmp_dir, filename)
-      File.write!(path, "")
-
-      finding =
         Sobelow.Finding.init("XSS.Raw: XSS", Sobelow.Utils.normalize_path(path), :low)
         |> Map.merge(%{vuln_source: :raw, vuln_line_no: 1, vuln_col_no: 1})
         |> Sobelow.Finding.fetch_fingerprint()
+      end
 
-      Sobelow.FindingLog.add({%{}, finding, nil}, :low)
-    end
+    results = sarif_results(findings, tmp_dir)
+    assert length(results) == 3
 
-    for result <- Sobelow.FindingLog.sarif_results() do
-      uri = get_in(result, [:locations, Access.at(0), :physicalLocation, :artifactLocation, :uri])
+    for result <- results do
+      uri =
+        get_in(result, ["locations", Access.at(0), "physicalLocation", "artifactLocation", "uri"])
+
       parsed = URI.parse(uri)
       assert parsed.scheme == nil
       assert parsed.query == nil
@@ -116,20 +114,20 @@ defmodule SobelowTest.SarifTest do
     File.mkdir_p!(root)
     File.write!(outside, "")
 
-    previous_root = Application.get_env(:sobelow, :root)
-    Application.put_env(:sobelow, :root, root)
-    on_exit(fn -> Application.put_env(:sobelow, :root, previous_root) end)
-
     finding =
       Sobelow.Finding.init("XSS.Raw: XSS", Sobelow.Utils.normalize_path(outside), :low)
       |> Map.merge(%{vuln_source: :raw, vuln_line_no: 1, vuln_col_no: 1})
       |> Sobelow.Finding.fetch_fingerprint()
 
-    Sobelow.FindingLog.add({%{}, finding, nil}, :low)
+    assert [result] = sarif_results([finding], root)
 
-    assert [result] = Sobelow.FindingLog.sarif_results()
-
-    assert get_in(result, [:locations, Access.at(0), :physicalLocation, :artifactLocation, :uri]) ==
+    assert get_in(result, [
+             "locations",
+             Access.at(0),
+             "physicalLocation",
+             "artifactLocation",
+             "uri"
+           ]) ==
              "file://" <> URI.encode(outside)
   end
 end

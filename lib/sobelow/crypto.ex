@@ -16,18 +16,6 @@ defmodule Sobelow.Crypto do
   @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
-  def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules, skip_mods)
-    |> Enum.each(& &1.run(fun, meta_file))
-  end
-
-  @doc false
-  # Report each `{call, label, confidence}` from a check's `parse_def`.
-  def add_findings(results, fun, meta_file, finding_type) do
-    findings(results, fun, meta_file, finding_type) |> Sobelow.Print.add_findings()
-  end
-
   @doc false
   def findings(results, fun, meta_file, finding_type) do
     {params, declaration} = Sobelow.Parse.get_fun_declaration(fun)

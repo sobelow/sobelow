@@ -8,13 +8,15 @@ defmodule Sobelow.Engine do
   alias Sobelow.{ScanError, SkipFile, Workspace}
 
   def scan(input) do
-    request = Request.new!(input)
+    {request, selection} = Request.prepare!(input)
     entries = Baseline.read!(request)
 
     projects =
       for {options, kind, path} <- Workspace.projects(request) do
         Scan.with_scan(fn ->
-          Sobelow.Snapshot.with_previous(options, fn -> analyze(options, kind, path) end)
+          Sobelow.Snapshot.with_previous(options, fn ->
+            analyze(options, kind, path, selection)
+          end)
         end)
       end
 
@@ -23,8 +25,8 @@ defmodule Sobelow.Engine do
     error in ScanError -> {:error, error}
   end
 
-  defp analyze(request, kind, path) do
-    program = Program.prepare(request, kind)
+  defp analyze(request, kind, path, selection) do
+    program = Program.prepare(request, kind, selection)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =

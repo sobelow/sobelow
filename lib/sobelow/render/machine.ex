@@ -2,23 +2,26 @@ defmodule Sobelow.Render.Machine do
   @moduledoc false
   alias Sobelow.{Finding, Utils}
 
-  def json(log, vsn) do
-    %{high: highs, medium: meds, low: lows} = log
-    highs = normalize_json_log(highs)
-    meds = normalize_json_log(meds)
-    lows = normalize_json_log(lows)
+  alias Sobelow.Render.Fields
+
+  def json(findings, vsn) do
+    groups = Enum.group_by(findings, & &1.confidence, &Map.new(Fields.json(&1)))
 
     Jason.encode!(
       format_json(%{
-        findings: %{high_confidence: highs, medium_confidence: meds, low_confidence: lows},
-        total_findings: length(highs) + length(meds) + length(lows),
+        findings: %{
+          high_confidence: Map.get(groups, :high, []),
+          medium_confidence: Map.get(groups, :medium, []),
+          low_confidence: Map.get(groups, :low, [])
+        },
+        total_findings: length(findings),
         sobelow_version: vsn
       }),
       pretty: true
     )
   end
 
-  def sarif(log, vsn, root, diagnostics, success) do
+  def sarif(findings, vsn, root, diagnostics, success) do
     Jason.encode!(
       %{
         version: "2.1.0",
@@ -34,7 +37,7 @@ defmodule Sobelow.Render.Machine do
                 rules: Sobelow.rules()
               }
             },
-            results: sarif_results(log, root),
+            results: Enum.map(by_confidence(findings), &format_sarif(&1, root)),
             invocations: sarif_invocations(diagnostics, success)
           }
         ]
@@ -57,15 +60,9 @@ defmodule Sobelow.Render.Machine do
     [%{executionSuccessful: success, toolExecutionNotifications: notifications}]
   end
 
-  def sarif_results(log, root) do
-    %{high: highs, medium: meds, low: lows} = log
-
-    highs = normalize_sarif_log(highs)
-    meds = normalize_sarif_log(meds)
-    lows = normalize_sarif_log(lows)
-
-    Enum.map(highs, &format_sarif(&1, root)) ++
-      Enum.map(meds, &format_sarif(&1, root)) ++ Enum.map(lows, &format_sarif(&1, root))
+  defp by_confidence(findings) do
+    groups = Enum.group_by(findings, & &1.confidence)
+    Enum.flat_map([:high, :medium, :low], &Map.get(groups, &1, []))
   end
 
   def quiet(total) do
@@ -76,11 +73,11 @@ defmodule Sobelow.Render.Machine do
     end
   end
 
-  def github(log, project_root, base) do
-    %{high: highs, medium: meds, low: lows} = log
+  def github(findings, project_root, base) do
     paths = {Utils.normalize_path(project_root), project_root, base}
 
-    (highs ++ meds ++ lows)
+    findings
+    |> by_confidence()
     |> sort_findings()
     |> Enum.map_join("\n", &format_github(&1, paths))
     |> case do
@@ -89,7 +86,7 @@ defmodule Sobelow.Render.Machine do
     end
   end
 
-  defp format_github({_details, finding, _custom_metadata}, base) do
+  defp format_github(finding, base) do
     properties = github_properties(finding, base)
 
     message =
@@ -159,9 +156,8 @@ defmodule Sobelow.Render.Machine do
 
   # Location first, so a report reads in file order. The fingerprint is a final
   # tiebreaker so that two findings sharing a location still sort stably.
-  def sort_findings(findings) do
-    Enum.sort_by(findings, fn entry ->
-      finding = elem(entry, 1)
+  defp sort_findings(findings) do
+    Enum.sort_by(findings, fn finding ->
       {finding.filename, finding.vuln_line_no, finding.type, finding.fingerprint}
     end)
   end
@@ -262,12 +258,4 @@ defmodule Sobelow.Render.Machine do
 
   defp sarif_num(0), do: 1
   defp sarif_num(num), do: num
-
-  defp normalize_json_log(finding),
-    do: finding |> Stream.map(fn {d, _, _} -> d end) |> normalize()
-
-  defp normalize_sarif_log(finding),
-    do: Enum.map(finding, &elem(&1, 1))
-
-  defp normalize(l), do: l |> Enum.map(&Map.new/1)
 end

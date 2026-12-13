@@ -45,8 +45,6 @@ defmodule Sobelow.Config.CSP do
 
   use Sobelow.Finding
 
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(router) do
     meta_file = Parse.ast(router) |> Parse.get_meta_funs()

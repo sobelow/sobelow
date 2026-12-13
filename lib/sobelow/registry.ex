@@ -121,14 +121,19 @@ defmodule Sobelow.Registry do
 
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 
-  # A project phase supplements the ordinary per-definition check. Both
-  # engines use this inventory after category, --only and --ignore selection.
+  # A project phase supplements the ordinary per-definition check.
   def with_input(checks, :project),
     do: Enum.filter(checks, &match?({_, _, :project}, Map.fetch!(@inputs, &1)))
 
   def with_input(checks, input), do: Enum.filter(checks, &(input(&1) == input))
 
-  def ignored(only, ignore) do
+  def selection(only, ignore) do
+    ignored = ignored(only, ignore)
+    categories = @categories -- ignored
+    %{categories: categories, rules: Enum.flat_map(categories, &(checks(&1) -- ignored))}
+  end
+
+  defp ignored(only, ignore) do
     ignored = Enum.map(ignore, &lookup/1)
 
     case Enum.map(only, &lookup/1) do

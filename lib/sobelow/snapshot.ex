@@ -14,7 +14,7 @@ defmodule Sobelow.Snapshot do
   alias Sobelow.Scan
 
   # Bump the schema when the shape or meaning of a local artifact changes.
-  @version {4, System.version(), System.otp_release()}
+  @version {5, System.version(), System.otp_release()}
   @derive {Inspect, only: [:version]}
   defstruct version: @version, projects: %{}
   @opaque t :: %__MODULE__{}
@@ -43,7 +43,7 @@ defmodule Sobelow.Snapshot do
 
   @doc false
   def finish do
-    if Scan.env(:snapshot) do
+    if Scan.option(:snapshot) do
       table = Scan.current()
       retained = :ets.select(table, [{{{:retained, :"$1"}, true}, [], [:"$1"]}])
       cached = Map.take(previous(), retained)
@@ -53,7 +53,7 @@ defmodule Sobelow.Snapshot do
             into: cached,
             do: {key, value}
 
-      {project(Scan.env(:root), Scan.env(:skip)), items}
+      {project(Scan.option(:root), Scan.option(:skip)), items}
     end
   end
 
@@ -95,7 +95,7 @@ defmodule Sobelow.Snapshot do
 
   @doc false
   def fetch(kind, path, fun) do
-    if Scan.next?() and Scan.env(:snapshot) do
+    if Scan.option(:snapshot) do
       case digest(path) do
         hash when is_binary(hash) -> reuse({kind, Path.expand(path)}, hash, fun)
         _ -> fun.()

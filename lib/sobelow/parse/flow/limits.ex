@@ -28,7 +28,7 @@ defmodule Sobelow.Parse.Flow.Limits do
   # Deduplicated once per source entry and bound. Losing precision never
   # removes the independent rule match.
   def reached(kind) do
-    if Scan.next?() do
+    if Scan.active?() do
       {file, line} = Process.get(@entry, {nil, nil})
       value = bound(kind)
 

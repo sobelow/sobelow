@@ -24,23 +24,19 @@ defmodule SobelowTest.Config.HeadersTest do
   end
 
   test "honors sobelow_skip on vulnerable pipelines" do
-    Application.put_env(:sobelow, :skip, true)
-    on_exit(fn -> Application.delete_env(:sobelow, :skip) end)
+    Sobelow.CoverageCase.with_scan([skip: true], fn ->
+      router = "./test/fixtures/headers/skipped_router.ex"
 
-    router = "./test/fixtures/headers/skipped_router.ex"
+      vulnerable =
+        Config.get_unskipped_pipelines(router, Sobelow.Config.Headers)
+        |> Enum.filter(&Config.vuln_pipeline?(&1, :headers))
 
-    vulnerable =
-      Config.get_unskipped_pipelines(router, Sobelow.Config.Headers)
-      |> Enum.filter(&Config.vuln_pipeline?(&1, :headers))
-
-    # :browser is skipped, :other is not
-    assert [{:pipeline, _, [:other, _]}] = vulnerable
+      # :browser is skipped, :other is not
+      assert [{:pipeline, _, [:other, _]}] = vulnerable
+    end)
   end
 
   test "does not honor sobelow_skip when skip flag is disabled" do
-    Application.put_env(:sobelow, :skip, false)
-    on_exit(fn -> Application.delete_env(:sobelow, :skip) end)
-
     router = "./test/fixtures/headers/skipped_router.ex"
 
     vulnerable =

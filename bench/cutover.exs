@@ -2,7 +2,6 @@
 # all-rules fixture. No target Mix project or dependency version is loaded.
 defmodule Sobelow.Benchmark.Cutover do
   @fixture Path.expand("../test/fixtures/apps/all_rules", __DIR__)
-  @headers "SBLW007"
 
   def run([candidate | frozen]) do
     root =
@@ -25,18 +24,12 @@ defmodule Sobelow.Benchmark.Cutover do
       }
       """)
 
-      next = {candidate, root, []}
-      legacy = {candidate, root, ~w(--engine legacy)}
-      results = sarif(next)
-      old = sarif(legacy)
+      scanner = {candidate, root}
+      results = sarif(scanner)
       48 = length(results)
       47 = length(Enum.uniq_by(results, & &1["ruleId"]))
-      true = contract(results) == contract(old)
-      5 = Enum.count(old, &Map.has_key?(&1, "codeFlows"))
       18 = Enum.count(results, &Map.has_key?(&1, "codeFlows"))
-      [] = traces(old) -- traces(results)
-
-      report = scan(next, "json-v2", [], 1)
+      report = scan(scanner, "json-v2", [], 1)
 
       %{
         "status" => "complete",
@@ -47,72 +40,84 @@ defmodule Sobelow.Benchmark.Cutover do
 
       path = Path.join(root, ".sobelow-skips")
 
-      if frozen != [] do
-        [reference] = frozen
-        historical({reference, root, []}, next, path, results)
-      end
+      # In CI, test both historical skip forms with the packaged scanner.
+      # With a pinned reference, require exact reports and read each other's files.
+      controls =
+        for exe <- frozen do
+          reference = {exe, root}
+          ^results = sarif(reference)
+          ^report = scan(reference, "json-v2", [], 1)
+          reference
+        end
 
-      # Verify compatibility in both directions, including old bare MD5s.
-      mark(legacy)
-      saved = File.read!(path)
-      skipped(next)
-      File.rm!(path)
-      mark(next)
-      ^saved = File.read!(path)
-      skipped(legacy)
+      scanners = [scanner | controls]
+      reviews(scanners, root, report)
+
+      saved =
+        for source <- scanners do
+          mark(source)
+          bytes = File.read!(path)
+          for target <- scanners, do: skipped(target)
+          File.rm!(path)
+          bytes
+        end
+
+      [_] = Enum.uniq(saved)
 
       hashes = Enum.map_join(report["findings"], "\n", & &1["fingerprints"]["md5"])
       File.write!(path, hashes)
-      skipped(next)
-      skipped(legacy)
-      for reference <- frozen, do: skipped({reference, root, []})
+      for target <- scanners, do: skipped(target)
 
       IO.puts(
-        "Cutover checks passed for 47 rules, 48 occurrences, 18 traces and both skip formats"
+        "Cutover checks passed for 47 rules, 48 occurrences, 18 traces, v2 reviews and both skip formats"
       )
     after
       File.rm_rf!(root)
     end
   end
 
-  defp historical(reference, next, path, results) do
-    original = sarif(reference)
-    47 = length(original)
-    [] = contract(original) -- contract(results)
-    [added] = contract(results) -- contract(original)
-    %{"ruleId" => @headers, "locations" => [location]} = added
+  # Exercise every rule's review identity in both directions across an upgrade.
+  defp reviews(scanners, root, report) do
+    path = Path.join(root, "reviews.json")
+    flags = ~w(--write-baseline reviews.json --baseline-owner fixture --baseline-reason test)
+    ids = Enum.sort(Enum.map(report["findings"], & &1["id"]))
+    48 = length(Enum.uniq(ids))
 
-    %{"artifactLocation" => %{"uri" => "lib/router.ex"}, "region" => %{"startLine" => 4}} =
-      location["physicalLocation"]
+    exports =
+      for source <- scanners do
+        ^report = scan(source, "json-v2", flags, 1)
+        baseline = Jason.decode!(File.read!(path))
+        ^ids = Enum.sort(Enum.map(baseline["entries"], & &1["id"]))
 
-    [] = traces(original) -- traces(results)
-    13 = length(traces(results) -- traces(original))
+        for target <- scanners do
+          reviewed = scan(target, "json-v2", ~w(--baseline reviews.json), 0)
 
-    mark(reference)
-    skipped(reference)
+          %{"status" => "complete", "findings" => [], "policy" => %{"suppressed" => 48}} =
+            reviewed
 
-    %{"total_findings" => 1, "findings" => %{"high_confidence" => [item]}} =
-      scan(next, "json", ["--skip"], 1)
+          ^ids = Enum.sort(reviewed["baseline"]["matched"])
+          true = Enum.all?(reviewed["suppressed"], &(&1["reason"] == "baseline"))
+        end
 
-    "Config.Headers:" <> _ = item["type"]
-    File.rm!(path)
+        File.rm!(path)
+        baseline
+      end
+
+    [_] = Enum.uniq(exports)
   end
 
-  defp contract(results), do: results |> Enum.map(&Map.delete(&1, "codeFlows")) |> Enum.sort()
-  defp traces(results), do: Enum.filter(results, &Map.has_key?(&1, "codeFlows"))
-
-  defp sarif(engine) do
-    %{"runs" => [run]} = scan(engine, "sarif", [], 1)
+  defp sarif(scanner) do
+    %{"runs" => [run]} = scan(scanner, "sarif", [], 1)
     [%{"executionSuccessful" => true}] = run["invocations"]
     run["results"]
   end
 
-  defp mark(engine), do: scan(engine, "json", ["--mark-skip-all"], 1)
-  defp skipped(engine), do: %{"total_findings" => 0} = scan(engine, "json", ["--skip"], 0)
+  defp mark(scanner), do: scan(scanner, "json", ["--mark-skip-all"], 1)
+  defp skipped(scanner), do: %{"total_findings" => 0} = scan(scanner, "json", ["--skip"], 0)
 
-  defp scan({exe, root, engine}, format, options, expected) do
+  defp scan({exe, root}, format, options, expected) do
     flags = ~w(--private --strict --no-config --exit low --root)
-    args = engine ++ flags ++ [root, "--format", format] ++ options
+    args = flags ++ [root, "--format", format] ++ options
     {output, status} = System.cmd(exe, args)
 
     if expected != status,

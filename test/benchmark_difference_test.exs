@@ -15,6 +15,7 @@ defmodule Sobelow.BenchmarkDifferenceTest do
 
   defp input(high, low, sarif \\ [], code \\ 0) do
     %{
+      v2: %{},
       json: %{
         "total_findings" => length(high) + length(low),
         "findings" => %{"high_confidence" => high, "low_confidence" => low}
@@ -40,7 +41,7 @@ defmodule Sobelow.BenchmarkDifferenceTest do
     assert Difference.compare(a, %{a | exits: %{json: 1, sarif: 1}}, "app").changed
   end
 
-  test "a successful legacy invocation can still report incomplete inputs" do
+  test "a successful reference invocation can still report incomplete inputs" do
     valid = input([], [])
     assert %{status: "reported", diagnostics: %{}} = Difference.reference_coverage(valid)
 
@@ -70,6 +71,15 @@ defmodule Sobelow.BenchmarkDifferenceTest do
 
     assert Difference.reference_coverage(put_in(valid, [:exits, :sarif], 1)).status ==
              "inconsistent"
+  end
+
+  test "v2-only evidence and review changes count without disclosing values" do
+    before = input([], [])
+    after_scan = %{before | v2: %{"suppressed" => [%{"reason" => "CANARY"}]}}
+    result = Difference.compare(before, after_scan, "app")
+    assert result.changed
+    assert result.v2_changes == ["suppressed"]
+    refute inspect(result) =~ "CANARY"
   end
 
   test "location, fingerprint and trace retention count every SARIF occurrence" do

@@ -8,21 +8,8 @@ defmodule Sobelow.Parse.Flow do
   def for_argument(meta, index), do: meta |> Map.get(:argument_flows, %{}) |> Map.get(index, %{})
 
   def definitions(ast, file, scopes) do
-    scopes =
-      if not Sobelow.Scan.next?() and nested_modules?(ast),
-        do: Sobelow.Lexical.function_scopes(ast, project_modules: true),
-        else: scopes
-
     modules(ast, [], file, scopes)
   end
-
-  defp nested_modules?({:__block__, _, forms}) when is_list(forms),
-    do: Enum.any?(forms, &nested_modules?/1)
-
-  defp nested_modules?({:defmodule, _, [_, [do: body]]}),
-    do: Enum.any?(forms(body), &match?({:defmodule, _, _}, &1))
-
-  defp nested_modules?(_), do: false
 
   defp forms({:__block__, _, forms}) when is_list(forms), do: forms
   defp forms(form), do: [form]

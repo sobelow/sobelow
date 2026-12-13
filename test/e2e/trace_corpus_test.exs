@@ -21,7 +21,8 @@ defmodule Sobelow.TraceCorpusTest do
         temp_fixture_file(@app, "lib/" <> filename, source)
       end
 
-      report = report_for(label)
+      report = scan(@app, @only)
+      promoted? = label["name"] == "controller_input"
       expected = if label["finding"], do: 1, else: 0
       assert report["total_findings"] == expected, "#{label["name"]} changed the finding count"
       assert [finding] = findings(report)
@@ -29,15 +30,24 @@ defmodule Sobelow.TraceCorpusTest do
       assert finding["file"] == fixture_path(@app) <> "/" <> @sink["file"]
       assert finding["line"] == @sink["line"]
       assert finding["variable"] == "path"
-      assert finding["confidence"] == @sink["confidence"]
+      assert finding["confidence"] == if(promoted?, do: "high", else: @sink["confidence"])
 
-      {sarif, _} = scan_io(@app, [format: "sarif"] ++ @only)
+      {analysis, sarif, _} = scan_result(@app, [format: "sarif"] ++ @only)
+      assert analysis.status == :complete
+      assert [observed] = analysis.findings
+
+      if promoted?,
+        do:
+          assert(
+            match?(%{confidence: :high, evidence: :request_path, code_flows: [[_ | _]]}, observed)
+          )
+
       assert [%{"results" => [result]}] = Jason.decode!(sarif)["runs"]
       assert result["ruleId"] == @sink["rule"]
-      assert result["level"] == "warning"
+      assert result["level"] == if(promoted?, do: "error", else: "warning")
       assert [loc] = result["locations"]
       assert site(loc) == {@sink["file"], @sink["line"], @column}
-      assert_fingerprints(result)
+      assert_fingerprints(result, observed)
 
       {text, _} = scan_io(@app, [format: "txt", verbose: true] ++ @only)
       assert text =~ @sink["type"]
@@ -45,29 +55,6 @@ defmodule Sobelow.TraceCorpusTest do
       assert_trace(label, result, text)
     end
   end
-
-  # An independent controller path already qualified for promotion on
-  # next. Pin the entire JSON delta, including the empty confidence groups.
-  defp report_for(%{"name" => "controller_input"}) do
-    {report, _, stdout, ""} = scan_pair(@app, @only)
-    assert report.status == :complete
-
-    assert [%{confidence: :high, evidence: :request_path, code_flows: [[_ | _]]}] =
-             report.findings
-
-    legacy = Jason.decode!(stdout)
-    [row] = legacy["findings"]["low_confidence"]
-
-    promoted =
-      legacy
-      |> put_in(["findings", "low_confidence"], [])
-      |> put_in(["findings", "high_confidence"], [row])
-
-    assert report |> Sobelow.Report.render("json") |> Jason.decode!() == promoted
-    legacy
-  end
-
-  defp report_for(_), do: scan(@app, @only)
 
   test "only the first handle_params argument supplies URL data, including through a helper" do
     temp_fixture_file(@app, "lib/other.ex", """
@@ -215,14 +202,13 @@ defmodule Sobelow.TraceCorpusTest do
      physical["region"]["startColumn"]}
   end
 
-  defp assert_fingerprints(result) do
+  defp assert_fingerprints(result, finding) do
     # Freeze the pre-change source independently of the analyzed node. The
     # Erlang external term encoding used by the old digest can vary with OTP.
     parts = fingerprint_parts()
     current = current_fingerprint()
     legacy = parts |> :erlang.term_to_binary() |> :erlang.md5() |> Base.encode16()
     assert result["partialFingerprints"]["primaryLocationLineHash"] == current
-    assert [{_, finding, _}] = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
     assert finding.fingerprint == current
     assert finding.legacy_fingerprint == legacy
   end

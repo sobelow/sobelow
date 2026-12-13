@@ -30,18 +30,9 @@ defmodule Sobelow.Parse.Calls do
   end
 
   defp elixir_calls_with_args(ast, name, module) do
-    if Sobelow.Lexical.active?() and module != nil do
-      target =
-        case module do
-          {:required, target} -> target
-          target -> target
-        end
-
-      get_aliased_funs_of_type(ast, name, target) ++
-        imported_calls(ast, name, &Sobelow.Lexical.unqualified?(&1, target, &2))
-    else
-      legacy_funs(ast, name, module)
-    end
+    matching_calls(ast, name, module, fn target ->
+      imported_calls(ast, name, &Sobelow.Lexical.unqualified?(&1, target, &2))
+    end)
   end
 
   defp imported_calls(ast, name, resolver) do
@@ -139,30 +130,30 @@ defmodule Sobelow.Parse.Calls do
   end
 
   defp get_funs(fun, type, module) do
-    if Sobelow.Lexical.active?() and module != nil do
-      target =
-        case module do
-          {:required, target} -> target
-          target -> target
-        end
-
-      get_aliased_funs_of_type(fun, type, target) ++
-        Enum.filter(get_funs_of_type(fun, type), &Sobelow.Lexical.unqualified?(&1, target))
-    else
-      legacy_funs(fun, type, module)
-    end
+    matching_calls(fun, type, module, fn target ->
+      Enum.filter(get_funs_of_type(fun, type), &Sobelow.Lexical.unqualified?(&1, target))
+    end)
   end
 
-  defp legacy_funs(fun, type, nil), do: get_funs_of_type(fun, type)
+  defp matching_calls(ast, name, nil, _imports), do: get_funs_of_type(ast, name)
 
-  defp legacy_funs(fun, type, module) when is_list(module),
-    do: get_aliased_funs_of_type(fun, type, module)
+  defp matching_calls(ast, name, module, imports) do
+    target =
+      case module do
+        {:required, target} -> target
+        target -> target
+      end
 
-  defp legacy_funs(fun, type, {:required, module}),
-    do: get_aliased_funs_of_type(fun, type, module)
+    qualified = get_aliased_funs_of_type(ast, name, target)
 
-  defp legacy_funs(fun, type, module),
-    do: get_aliased_funs_of_type(fun, type, module) ++ get_funs_of_type(fun, type)
+    # Standalone Parse callbacks have no lexical context. Only the shorthand
+    # module form allows bare calls without a resolved import.
+    cond do
+      Sobelow.Lexical.active?() -> qualified ++ imports.(target)
+      is_atom(module) -> qualified ++ get_funs_of_type(ast, name)
+      true -> qualified
+    end
+  end
 
   # A function can be checked for dozens of different calls. Group the
   # right-hand sides once, retaining original nodes and traversal order.
@@ -355,18 +346,13 @@ defmodule Sobelow.Parse.Calls do
   end
 
   def alias_matches?(ast, aliases, target) do
-    if Sobelow.Lexical.active?() do
-      case Sobelow.Lexical.matches?(ast, target) do
-        nil -> legacy_alias_match?(aliases, target)
-        matched? -> matched?
-      end
-    else
-      legacy_alias_match?(aliases, target)
-    end
-  end
+    resolved = if Sobelow.Lexical.active?(), do: Sobelow.Lexical.matches?(ast, target)
 
-  defp legacy_alias_match?(aliases, target) do
-    if is_list(target), do: aliases == target, else: List.last(aliases) == target
+    case resolved do
+      nil when is_list(target) -> aliases == target
+      nil -> List.last(aliases) == target
+      matched? -> matched?
+    end
   end
 
   def get_piped_aliased_funs_of_type(ast, type, module) do

@@ -1,5 +1,5 @@
 # Independent of the scanner. Expectations are attached to the line AFTER
-# each annotation and are shared across all three executable revisions.
+# each annotation and are shared across both builds.
 defmodule Sobelow.Benchmark.QualityCases do
   @moduledoc false
   @root Path.expand("../test/fixtures/apps/quality", __DIR__)

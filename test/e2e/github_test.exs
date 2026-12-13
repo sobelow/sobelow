@@ -83,32 +83,21 @@ defmodule SobelowTest.E2E.GithubTest do
              "file=test/fixtures/apps/basic/lib/basic_web/controllers/page_controller.ex,"
   end
 
-  test "an absolute root works outside Actions without changing logged findings" do
-    {_stdout, _stderr} = scan_io("basic", format: "github")
-    original = Sobelow.FindingLog.log()
+  test "absolute roots affect annotation paths without changing skip hashes" do
+    {original, output, _} = scan_result("basic", format: "github")
     absolute_root = Path.expand(fixture_path("basic"))
-    output = cli_scan(absolute_root)
-    assert Sobelow.FindingLog.log() == original
-    assert output == cli_scan(absolute_root, ["--engine", "legacy"])
+    assert cli_scan(absolute_root) == output
+    assert output =~ "file=test/fixtures/apps/basic/lib/basic_web/controllers/page_controller.ex,"
 
-    assert output =~
-             "file=test/fixtures/apps/basic/lib/basic_web/controllers/page_controller.ex,"
+    assert {:ok, current} = Sobelow.scan(root: absolute_root)
+    normalized_root = Sobelow.Utils.normalize_path(absolute_root)
+    assert length(original.findings) == length(current.findings)
 
-    # Only rendered annotation locations change. Findings remain in Sobelow's
-    # historical path form, which feeds both existing skip fingerprints.
-    normalized_root = Sobelow.Utils.normalize_path(Path.expand(fixture_path("basic")))
-    current = Sobelow.FindingLog.log()
-
-    for severity <- [:high, :medium, :low] do
-      relative = Map.fetch!(original, severity)
-      absolute = Map.fetch!(current, severity)
-      assert length(relative) == length(absolute)
-
-      for {{_, old, _}, {_, new, _}} <- Enum.zip(relative, absolute) do
-        assert String.starts_with?(new.filename, normalized_root <> "/")
-        assert old.fingerprint == new.fingerprint
-        assert old.legacy_fingerprint == new.legacy_fingerprint
-      end
+    for {old, new} <- Enum.zip(original.findings, current.findings) do
+      assert String.starts_with?(new.filename, normalized_root <> "/")
+      assert old.path == new.path
+      assert old.fingerprint == new.fingerprint
+      assert old.legacy_fingerprint == new.legacy_fingerprint
     end
   end
 

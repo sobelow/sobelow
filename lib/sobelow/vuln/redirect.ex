@@ -21,8 +21,6 @@ defmodule Sobelow.Vuln.Redirect do
   # versions of Phoenix wouldn't support - will leave for now to reflect CVE
   @vuln_vsn ~w(1.0.0 1.0.1 1.0.2 1.0.3 1.0.4 1.1.0 1.1.1 1.1.2 1.1.3 1.1.4 1.1.5 1.1.6 1.2.0 1.2.1 1.3.0-rc.0)
 
-  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(root) do
     case Vuln.dependency_version(root, "phoenix") do

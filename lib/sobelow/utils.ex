@@ -109,7 +109,7 @@ defmodule Sobelow.Utils do
   end
 
   def get_root do
-    root = Sobelow.get_env(:root)
+    root = Sobelow.Scan.option(:root)
     if is_nil(root), do: "", else: root
   end
 end

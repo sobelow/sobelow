@@ -51,8 +51,6 @@ defmodule Sobelow.Misc.BinToTerm do
   @doc false
   def confidence_policy(_finding), do: :rule
 
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(fun, meta_file) do
     piped = piped_calls(fun)
@@ -79,20 +77,16 @@ defmodule Sobelow.Misc.BinToTerm do
           Finding.init(@finding_type, origin.file, :high)
           |> Finding.multi_from_def(origin.fun, {[{node, variable}], params, declaration})
 
-        if Sobelow.Scan.next?() do
-          %{
-            finding
-            | argument: 0,
-              scope: origin.signature,
-              call: Parse.Calls.describe(origin.fun, node),
-              identity_variable: source,
-              evidence: :request_path,
-              code_flows: paths(origin.callers, origin.file, node),
-              suppression: origin.suppression
-          }
-        else
+        %{
           finding
-        end
+          | argument: 0,
+            scope: origin.signature,
+            call: Parse.Calls.describe(origin.fun, node),
+            identity_variable: source,
+            evidence: :request_path,
+            code_flows: paths(origin.callers, origin.file, node),
+            suppression: origin.suppression
+        }
       end)
     end)
   end

@@ -8,8 +8,8 @@ defmodule Sobelow.Scan.SourceTree do
   def list(root, options \\ []) do
     plan = %{
       templates: Keyword.get(options, :templates, true),
-      scripts: Sobelow.get_env(:include_scripts),
-      tasks: Sobelow.get_env(:include_mix_tasks)
+      scripts: Scan.option(:include_scripts),
+      tasks: Scan.option(:include_mix_tasks)
     }
 
     case File.stat(root) do
@@ -86,11 +86,10 @@ defmodule Sobelow.Scan.SourceTree do
         _ -> "expected a regular file or directory"
       end
 
-    ignored? = Scan.ignored_file?(path, Sobelow.get_env(:ignored_files) || [])
+    ignored? = Scan.ignored_file?(path, Scan.option(:ignored_files, []))
     message = "Could not read #{path}: #{reason}"
     Scan.discover([path], fn _ -> ignored? end)
     Scan.record(path, :unreadable, message)
-    unless Scan.next?() or ignored?, do: Scan.warn(message)
     []
   end
 end

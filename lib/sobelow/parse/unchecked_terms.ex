@@ -53,14 +53,10 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp from_caller(entry, project) do
     skipped = ignored?(entry.skips)
 
-    if skipped and not Scan.next?() do
-      []
-    else
-      caller = Map.take(entry, [:file, :head, :module, :name, :arity])
+    caller = Map.take(entry, [:file, :head, :module, :name, :arity])
 
-      for use <- project_handoffs_for(entry, project) do
-        %{use: use, caller: caller, skipped?: skipped}
-      end
+    for use <- project_handoffs_for(entry, project) do
+      %{use: use, caller: caller, skipped?: skipped}
     end
   end
 
@@ -109,15 +105,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
     ast = Parse.ast(file.file_path)
 
-    # The isolated scan already indexed full module paths, even on a
-    # snapshot hit. The fallback's lexical index uses local scopes.
-    entries =
-      if Scan.next?() do
-        scopes = Sobelow.Lexical.index(file.file_path, ast).scopes
-        Propagation.entries(ast, file.filename, scopes)
-      else
-        Propagation.entries(ast, file.filename)
-      end
+    scopes = Sobelow.Lexical.index(file.file_path, ast).scopes
+    entries = Propagation.entries(ast, file.filename, scopes)
 
     Enum.flat_map(entries, fn entry ->
       case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do

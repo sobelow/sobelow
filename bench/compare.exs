@@ -9,6 +9,7 @@ defmodule Sobelow.Benchmark.Compare do
     reference: :string,
     candidate: :string,
     only: :string,
+    no_router: :boolean,
     skip: :boolean,
     include_scripts: :boolean,
     include_mix_tasks: :boolean,
@@ -23,18 +24,24 @@ defmodule Sobelow.Benchmark.Compare do
     {opts, roots} = OptionParser.parse!(argv, strict: @switches)
     if roots == [], do: raise("supply one or more project roots as positional arguments")
     candidate = Path.expand(opts[:candidate] || Path.join(__DIR__, "../sobelow"))
-    reference = if opts[:reference], do: Path.expand(opts[:reference]), else: candidate
+    reference = opts[:reference] && Path.expand(opts[:reference])
 
-    for path <- [candidate, reference],
-        not File.regular?(path),
-        do: raise("missing executable #{path}")
+    if reference && File.regular?(reference) && File.regular?(candidate) &&
+         sha(reference) != sha(candidate) do
+      compare(roots, reference, candidate, opts)
+    else
+      IO.puts(:stderr, "Supply an independent --reference escript and a distinct candidate.")
+      2
+    end
+  end
 
+  defp compare(roots, reference, candidate, opts) do
     results = Enum.map(roots, &project(&1, reference, candidate, opts))
 
     report = %{
       version: 1,
       options: Map.new(Keyword.drop(opts, [:reference, :candidate, :out])),
-      reference: if(opts[:reference], do: "external", else: "branch-legacy"),
+      reference: "external",
       reference_sha256: sha(reference),
       candidate_sha256: sha(candidate),
       projects: results
@@ -56,27 +63,17 @@ defmodule Sobelow.Benchmark.Compare do
     root = Path.expand(root)
     flags = Keyword.drop(opts, [:reference, :candidate, :out, :fail_on_change])
     args = ["--private", "--no-config", "--root", root] ++ OptionParser.to_argv(flags)
-    old = if opts[:reference], do: args, else: ["--engine", "legacy" | args]
-    new = ["--engine", "next" | args]
+    # Complete the candidate run even when the reference fails. A failed
+    # command must never be counted as reporting zero findings.
+    a = reports(reference, args, :reference)
+    b = reports(candidate, args, :candidate)
+    summary = Map.put(summary(b), :root, Path.relative_to_cwd(root))
 
-    # Finish the candidate even if the frozen engine fails before emitting
-    # a report. Never interpret a missing report as zero findings.
-    a = reports(reference, old, :reference)
-    b = reports(candidate, new, :candidate)
-    structured = capture(candidate, new, :candidate, "json-v2")
-    summary = Map.put(summary(structured), :root, Path.relative_to_cwd(root))
-
-    case {a, b, structured} do
-      {{:ok, before}, {:ok, current}, {:ok, v2, code}} ->
+    case {a, b} do
+      {{:ok, before}, {:ok, current}} ->
         diff = Difference.compare(before, current, root)
         coverage = Difference.reference_coverage(before)
-
-        status =
-          cond do
-            not consistent?(current, v2, code) -> "inconsistent"
-            coverage.status != "reported" -> coverage.status
-            true -> v2["status"]
-          end
+        status = status(before, current, coverage)
 
         diff
         |> Map.merge(summary)
@@ -84,14 +81,23 @@ defmodule Sobelow.Benchmark.Compare do
         |> Map.put(:reference_coverage, coverage)
 
       _ ->
-        errors = for {:error, detail} <- [a, b, structured], do: detail
+        errors = for {:error, detail} <- [a, b], do: detail
         Map.merge(summary, %{status: "unavailable", errors: errors})
+    end
+  end
+
+  defp status(before, current, coverage) do
+    cond do
+      not consistent?(before) or not consistent?(current) -> "inconsistent"
+      before.v2["status"] != "complete" -> before.v2["status"]
+      coverage.status != "reported" -> coverage.status
+      true -> current.v2["status"]
     end
   end
 
   defp summary({:error, _}), do: %{}
 
-  defp summary({:ok, v2, _}) do
+  defp summary({:ok, %{v2: v2}}) do
     %{
       candidate_status: v2["status"],
       policy: v2["policy"],
@@ -102,7 +108,7 @@ defmodule Sobelow.Benchmark.Compare do
     }
   end
 
-  defp consistent?(current, v2, code) do
+  defp consistent?(%{v2: v2, exits: %{v2: code}} = current) do
     [run] = current.sarif["runs"]
     expected = Enum.frequencies_by(v2["findings"], &{&1["rule_id"], &1["fingerprints"]["phash2"]})
 
@@ -119,8 +125,9 @@ defmodule Sobelow.Benchmark.Compare do
 
   defp reports(executable, args, name) do
     with {:ok, json, j} <- capture(executable, args, name, "json"),
-         {:ok, sarif, s} <- capture(executable, args, name, "sarif") do
-      {:ok, %{json: json, sarif: sarif, exits: %{json: j, sarif: s}}}
+         {:ok, sarif, s} <- capture(executable, args, name, "sarif"),
+         {:ok, v2, code} <- capture(executable, args, name, "json-v2") do
+      {:ok, %{json: json, sarif: sarif, v2: v2, exits: %{json: j, sarif: s, v2: code}}}
     end
   end
 
@@ -134,6 +141,8 @@ defmodule Sobelow.Benchmark.Compare do
     else
       _ -> {:error, %{engine: name, format: format, exit_status: code}}
     end
+  rescue
+    ErlangError -> {:error, %{engine: name, format: format, exit_status: "unavailable"}}
   end
 
   defp valid?("json", %{"findings" => rows, "total_findings" => n}) when is_map(rows) do
@@ -148,12 +157,45 @@ defmodule Sobelow.Benchmark.Compare do
     end) and Enum.sum(Enum.map(groups, &length/1)) == n
   end
 
-  defp valid?("sarif", %{"runs" => [%{"results" => rows}]}), do: is_list(rows)
+  defp valid?("sarif", %{"runs" => [%{"results" => rows, "invocations" => [run]}]}) do
+    is_list(rows) and is_map(run) and is_boolean(run["executionSuccessful"]) and
+      is_list(run["toolExecutionNotifications"]) and
+      Enum.all?(run["toolExecutionNotifications"], &match?(%{"descriptor" => %{"id" => _}}, &1)) and
+      Enum.all?(
+        rows,
+        &match?(%{"ruleId" => _, "partialFingerprints" => %{"primaryLocationLineHash" => _}}, &1)
+      )
+  end
 
-  defp valid?("json-v2", %{"schema_version" => 2, "policy" => policy, "findings" => rows}),
-    do: is_map(policy) and is_list(rows)
+  defp valid?("json-v2", %{
+         "schema_version" => 2,
+         "status" => status,
+         "policy" => %{"exit_status" => code, "displayed" => displayed, "suppressed" => count},
+         "findings" => rows,
+         "suppressed" => suppressed,
+         "diagnostics" => diagnostics,
+         "rules" => rules,
+         "projects" => projects,
+         "coverage" => coverage
+       }) do
+    status in ~w(complete partial empty failed) and code in [0, 1, 2] and
+      is_map(coverage) and is_list(projects) and is_list(rules) and
+      is_list(rows) and length(rows) == displayed and Enum.all?(rows, &finding?/1) and
+      is_list(suppressed) and length(suppressed) == count and
+      Enum.all?(suppressed, &match?(%{"reason" => _}, &1)) and
+      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%{"status" => _}, &1))
+  end
 
   defp valid?(_, _), do: false
+
+  defp finding?(%{
+         "rule_id" => _,
+         "fingerprints" => %{"phash2" => _},
+         "evidence" => %{"basis" => _}
+       }),
+       do: true
+
+  defp finding?(_), do: false
 end
 
 System.halt(Sobelow.Benchmark.Compare.run(System.argv()))

@@ -16,14 +16,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    found = scan("basic") |> findings_for("Misc.BinToTerm")
+    {report, output, _} = scan_result("basic")
+    found = output |> Jason.decode!() |> findings_for("Misc.BinToTerm")
     assert Enum.frequencies_by(found, & &1["confidence"]) == %{"high" => 5, "medium" => 2}
     assert Enum.sort(Enum.map(found, & &1["line"])) == [2, 3, 4, 5, 6, 9, 10]
 
-    Sobelow.FindingLog.log()
-    |> Map.values()
-    |> List.flatten()
-    |> Enum.each(fn {_details, finding, _} ->
+    Enum.each(report.findings, fn finding ->
       if finding.type == "Misc.BinToTerm: Unsafe `binary_to_term`" and
            finding.vuln_line_no in 2..5 do
         historical =
@@ -863,11 +861,10 @@ defmodule SobelowTest.E2E.BinToTermTest do
     """)
 
     for format <- ["json", "quiet", "github", "txt", "sarif"] do
-      {output, _} = scan_io("basic", only: ["Misc.BinToTerm"], format: format)
-      log = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
+      {report, output, _} = scan_result("basic", only: ["Misc.BinToTerm"], format: format)
 
-      assert [{_details, finding, _meta}] =
-               Enum.filter(log, fn {_details, finding, _meta} ->
+      assert [finding] =
+               Enum.filter(report.findings, fn finding ->
                  finding.type == "Misc.BinToTerm: Unsafe `binary_to_term`" and
                    finding.filename == decoder
                end)
@@ -972,15 +969,13 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {report, _stdout, stderr} = scan_result("basic", only: ["Misc.BinToTerm"])
+    assert report.status == :partial
     assert stderr =~ "bounded_parser.ex"
     assert stderr =~ "clause limit"
     assert stderr =~ "depth limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    refute Enum.any?(report.findings, &(&1.filename == decoder))
   end
 
   test "nonliteral default dispatch warns when its omitted value cannot be evaluated" do
@@ -1057,14 +1052,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {report, _stdout, stderr} = scan_result("basic", only: ["Misc.BinToTerm"])
+    assert report.status == :partial
     assert stderr =~ "large_branch_parser.ex"
     assert stderr =~ "alternative limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    refute Enum.any?(report.findings, &(&1.filename == decoder))
   end
 
   test "with failure alternatives are bounded and warn for request-bearing values" do
@@ -1149,15 +1142,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {report, _stdout, stderr} = scan_result("basic", only: ["Misc.BinToTerm"])
+    assert report.status == :partial
     assert stderr =~ "branch_budget_parser.ex"
     assert stderr =~ "alternative limit"
 
-    assert [{_, finding, _}] =
-             Sobelow.FindingLog.log()
-             |> Map.values()
-             |> List.flatten()
-             |> Enum.filter(fn {_, finding, _} -> finding.filename == decoder end)
+    assert [finding] = Enum.filter(report.findings, &(&1.filename == decoder))
 
     assert finding.vuln_line_no == 2
   end
@@ -1182,14 +1172,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {report, _stdout, stderr} = scan_result("basic", only: ["Misc.BinToTerm"])
+    assert report.status == :partial
     assert stderr =~ "budget_parser.ex"
     assert stderr =~ "evaluation limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    refute Enum.any?(report.findings, &(&1.filename == decoder))
   end
 
   test "recursive request helpers warn, without warning on untracked arguments" do
@@ -1250,15 +1238,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {report, _stdout, stderr} = scan_result("basic", only: ["Misc.BinToTerm"])
+    assert report.status == :partial
     assert stderr =~ "mixed_default_parser.ex"
     assert stderr =~ "nonliteral default"
 
-    assert [{_, finding, _}] =
-             Sobelow.FindingLog.log()
-             |> Map.values()
-             |> List.flatten()
-             |> Enum.filter(fn {_, finding, _} -> finding.filename == decoder end)
+    assert [finding] = Enum.filter(report.findings, &(&1.filename == decoder))
 
     assert finding.vuln_line_no == 2
   end

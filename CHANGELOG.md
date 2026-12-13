@@ -2,11 +2,18 @@
 
 ## Unreleased
 
-  * **Default change.** The Mix task and escript use the offline `next` engine.
-    Pass `--engine legacy` for the fallback. `Sobelow.scan/1` provides the
-    isolated API. `Sobelow.run/0` keeps its existing behavior. All 47 active
-    checks keep their `run/N` entry points, names and SARIF IDs.
-  * The default requires an explicit `--out` path on each invocation and
+  * **Breaking change.** The Mix task, escript and library share one offline
+    scanner. Remove `--engine legacy` from CI. It now fails before scanning
+    or editing files. `--engine next` and `--private` are accepted as no-ops.
+    The update check, version cache and `SOBELOW_HOME` setting are gone.
+  * Replace `Sobelow.run()`, application environment options and named logs
+    with `Sobelow.scan/1` and its returned report. Use `Sobelow.Report.visible/1`
+    and `Sobelow.Report.render/3` for output. Use `Sobelow.details("SQL.Query")`
+    and use `--save-config` to save CLI settings. Checks return data through
+    `findings/N`. Category dispatchers and per-check `run/N` wrappers are
+    removed. The 47 rule names and SARIF IDs, both skip hashes, `--legacy-skips`
+    and the `json-v2` engine identifier (`"next"`) are unchanged.
+  * The CLI requires an explicit `--out` path on each invocation and
     rejects unknown ignore names. `--save-config` omits the output path.
     `--diff` compares the current scan directly. `--mark-skip-all` requires
     a complete scan and writes the existing skip format. Edit historical
@@ -25,18 +32,18 @@
   * Keep independent scalar field choices separate during flow analysis.
     A truncated set of branches can no longer establish that an argument
     is a fixed literal.
-  * On `next`, grade checked arguments using bounded request paths independently
+  * Grade checked arguments using bounded request paths independently
     of output. Helper calls can change confidence. `--threshold` filters display
     while `--exit` considers all unsuppressed findings. Strict partial scans
     render available findings before exiting 2. Empty and failed scans exit 2.
     SARIF marks incomplete runs unsuccessful. Compact and Flycheck results
     follow the report's stable location order, which can change line ordering.
-  * On `next`, follow statically selected `Map.fetch!/2` fields and distinguish
+  * Follow statically selected `Map.fetch!/2` fields and distinguish
     LiveView event paths from plain expressions in external templates. This
     can change confidence, review status and CI exits. The refinement keeps
     the reported source locations and both historical skip hash inputs.
-  * Both engines run the project phase of `Misc.BinToTerm`. On `next`,
-    a single decoder finding can show multiple request entry points.
+  * The project phase of `Misc.BinToTerm` can show multiple request entry
+    points for a single decoder finding.
     A new caller reopens a review. An incomplete handoff analysis returns
     a partial report, which exits 2 under `--strict`. LiveView URL evidence
     alone leaves confidence unchanged, including in shared helpers.
@@ -49,10 +56,11 @@
     the observed path changes. The IDs supplement both historical skip formats.
     V2 signature fields have a fixed order across supported OTP versions.
     Reviews from an earlier draft with a different order may appear stale.
-    `--include-scripts` also covers top-level script expressions on `next`.
+    `--include-scripts` also covers top-level script expressions.
   * Support optional caller-owned snapshots for repeated library scans.
     Each scan rechecks bytes, rebuilds links, runs checks and applies the
-    current policy. Snapshots can retain sensitive project data.
+    current policy. The scanner rebuilds snapshots from the two-engine
+    preview on first use. Snapshots can retain sensitive project data.
   * Recognize direct Phoenix controller, router and endpoint declarations.
     A single file can contribute both a router and an endpoint. Treat the
     supplied root as a literal directory even when its name contains glob

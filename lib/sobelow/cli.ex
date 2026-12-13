@@ -3,7 +3,7 @@ defmodule Sobelow.CLI do
 
   alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
 
-  def run(settings, opts, conf_file, snapshot, explicit_out) do
+  def run(%{settings: settings, options: opts} = command) do
     validate_actions!(opts)
 
     cond do
@@ -15,7 +15,7 @@ defmodule Sobelow.CLI do
           Sobelow.IO.warn("Pass --out on each scan. The output path will not be saved.")
         end
 
-        Sobelow.save_config(conf_file, snapshot, %{settings | out: nil})
+        Sobelow.save_config(command.conf_file, command.snapshot, %{settings | out: nil})
 
       opts[:all_details] ->
         Sobelow.all_details()
@@ -29,9 +29,9 @@ defmodule Sobelow.CLI do
       settings.clear_skip ->
         SkipFile.clear(settings.root)
 
-      settings.out not in [nil, ""] and is_nil(explicit_out) ->
+      settings.out not in [nil, ""] and is_nil(command.explicit_out) ->
         raise ScanError,
-              "The next engine requires an explicit --out. Pass --no-config to print to stdout."
+              "Sobelow requires an explicit --out. Pass --no-config to print to stdout."
 
       true ->
         scan(settings, opts)
@@ -62,8 +62,7 @@ defmodule Sobelow.CLI do
     end
   end
 
-  @doc false
-  def request(settings, opts) do
+  defp request(settings, opts) do
     unknown = Enum.reject(settings.ignored, &Sobelow.Registry.lookup/1)
 
     if unknown != [] do
@@ -87,7 +86,7 @@ defmodule Sobelow.CLI do
     }
   end
 
-  def scan(settings, opts) do
+  defp scan(settings, opts) do
     targets = validate_paths!(settings, opts)
 
     case Sobelow.scan(request(settings, opts)) do
@@ -104,7 +103,7 @@ defmodule Sobelow.CLI do
           end
         end
 
-        if report.exit_status != 0, do: System.halt(report.exit_status)
+        report
 
       {:error, error} ->
         raise error
@@ -206,7 +205,7 @@ defmodule Sobelow.CLI do
 
   # Launching Mix from an escript could load a different scanner or
   # execute a target's mix.exs. Compare the actual output of this scan.
-  def diff(target, bytes) do
+  defp diff(target, bytes) do
     unless File.regular?(target),
       do: raise(ScanError, "Could not compare against #{target}. Expected a regular file.")
 

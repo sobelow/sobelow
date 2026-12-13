@@ -12,18 +12,8 @@ defmodule Sobelow.CLIBehaviorTest do
 
     assert output =~ "--with-code is deprecated"
 
-    assert capture_io(fn ->
-             Mix.Tasks.Sobelow.run(~w(--engine legacy --version --private --verbose))
-           end) =~ to_string(Application.spec(:sobelow, :vsn))
-
-    assert Sobelow.get_env(:verbose)
-  end
-
-  test "diff forwarding removes all spellings and preserves unrelated tokens" do
-    argv = ["--diff", "first", "--out=--diff=report", "--exit", "--diff=last", "--", "--diff"]
-
-    assert Mix.Tasks.Sobelow.diff_args(argv) ==
-             {"last", ["--out=--diff=report", "--exit", "--", "--diff"]}
+    assert Mix.Tasks.Sobelow.parse(["--verbose"]).settings.verbose
+    refute Mix.Tasks.Sobelow.parse([]).settings.verbose
   end
 
   test "details supports categories, individual checks and unknown names" do
@@ -39,20 +29,7 @@ defmodule Sobelow.CLIBehaviorTest do
   end
 
   test "an empty output path retains the selected human output format" do
-    capture_io(fn ->
-      Mix.Tasks.Sobelow.run([
-        "--engine",
-        "legacy",
-        "--private",
-        "--version",
-        "--out",
-        "",
-        "--format",
-        "txt"
-      ])
-    end)
-
-    assert Sobelow.get_env(:format) == "txt"
+    assert Mix.Tasks.Sobelow.parse(["--out", "", "--format", "txt"]).settings.format == "txt"
   end
 
   test "category names and legacy check aliases retain their registry mappings" do

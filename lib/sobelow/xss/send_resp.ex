@@ -33,8 +33,6 @@ defmodule Sobelow.XSS.SendResp do
   @doc false
   def confidence_policy(_finding), do: :ceiling
 
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(fun, meta_file) do
     Finding.init(@finding_type, meta_file.filename, nil)

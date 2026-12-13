@@ -45,7 +45,7 @@ features or security checks, please open an issue!
 ## Table of Contents
 - [Installation](#installation)
   - [To Use](#to-use)
-- [Scan engines and migration](#scan-engines-and-migration)
+- [Migrating to a single scanner](#migrating-to-a-single-scanner)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
 - [False Positives](#false-positives)
@@ -53,7 +53,6 @@ features or security checks, please open an issue!
 - [Usage Rules](#usage-rules)
 - [Umbrella Apps](#umbrella-apps)
 - [Development and Coverage](#development-and-coverage)
-- [Updates](#updates)
 
 ## Installation
 
@@ -84,20 +83,17 @@ following from the project root:
 
     $ mix sobelow
 
-## Scan engines and migration
+## Migrating to a single scanner
 
-The unreleased code on this branch runs the offline `next` engine by default
-in both the Mix task and the escript. `--engine legacy` selects the previous
-pipeline. Both use the same checks and some shared parser fixes. For an
-independent comparison, keep a copy of your previous executable.
+In this unreleased version, the Mix task, escript and `Sobelow.scan/1` all
+use the same offline scanner. To upgrade from the two-engine build, remove
+`--engine legacy` from scripts. It now fails before a scan or file edit.
+`--engine next` and `--private` remain accepted for existing callers.
+Sobelow no longer checks for updates or writes a version cache.
 
-Run both commands from a trusted scanner checkout against the same project.
-Set the same rule selection, skips and exit policy on each invocation.
-
-```sh
-mix sobelow --engine legacy --private --no-config --root test/fixtures/apps/basic --format json
-mix sobelow --no-config --root test/fixtures/apps/basic --format json
-```
+To compare results during an upgrade, keep an executable from your previous
+build. Run each executable against the same unchanged inputs with the same
+options. The source checkout includes a comparison guide in `bench/README.md`.
 
 **Check CI policy before upgrading.** A path from request data to a helper
 can change a finding's confidence. `--threshold` controls the display, while
@@ -106,15 +102,14 @@ the available findings and exits 2. Empty and failed scans also exit 2.
 Use `--format json-v2` to inspect coverage, diagnostics, paths, review IDs,
 suppressions and the CI decision together.
 
-Existing `.sobelow-skips` files work with `--skip`. To try the fallback,
-use `--engine legacy --private --format json` on an individual application
-and omit the workspace and v2 review options. The default requires `--out`
-on the command line for each report file. Move any configured `out:` path
-to the invocation. Review unknown module names in `--ignore` and `--only`.
+Existing `.sobelow-skips` files work with `--skip`. Both historical hashes
+are supported. Pass `--out` on each invocation and remove any `out:` from
+`.sobelow-conf`. Check the spelling of module names in `--ignore` and `--only`.
 
-In the source checkout, `bench/CUTOVER.md` covers the migration and known
-differences. See `bench/README.md` to run the comparison and
-`bench/EVOLUTION.md` for the labeled tests and review example.
+**Library callers** should replace `Sobelow.run()`, application settings
+and named log collectors with an explicit request and its returned report.
+For check help, use `Sobelow.details("SQL.Query")`. Custom checks return a list
+from `findings/N`. The scanner handles suppression, reporting and output.
 
 The library API works offline and supports concurrent requests. It reads files
 without loading the target Mix project, starting named collectors, writing
@@ -138,8 +133,7 @@ Resolve `--root` and `--out` from the working directory. File exclusions,
 review files and router paths are relative to the application root, or
 can use absolute paths.
 
-  * `--engine legacy|next` - Select the scan engine explicitly on the command line.
-  The default is `next`. It runs offline and supports workspaces and v2 reviews.
+  * `--engine next` - Accepted for compatibility. You can omit this flag.
 
   * `--workspace` - Combine conventional umbrella applications and shared
   configuration. See [Umbrella Apps](#umbrella-apps).
@@ -175,13 +169,13 @@ can use absolute paths.
 
   * `--all-details` - Get details of all finding-types.
 
-  * `--private` - Skip update checks on the legacy engine. The default is offline.
+  * `--private` - Accepted for compatibility. All scans are offline.
 
   * `--out PATH` - Write a machine-readable report to a file. Specify this
-  on the command line each time. The default engine leaves it out of saved settings.
+  on the command line each time. Saved settings omit the output path.
 
   * `--diff FILE` - Compare a scan with a saved report in the same format.
-  The default compares the current output. The fallback starts a separate Mix task.
+  Sobelow compares the current output without starting another Mix task.
 
   * `--summary` - Print discovered, scanned, ignored, unreadable, unparseable,
   and unselected file counts on stderr. JSON findings keep their existing fields.
@@ -350,8 +344,7 @@ The `--workspace` option scans conventional
 checks shared root configuration and dependency metadata. It reads a single
 root `.sobelow-conf` unless given `--no-config`.
 
-To use per-app configurations or the fallback engine, run each app
-separately. A Mix alias in the umbrella's `mix.exs` can do this.
+To use per-app configurations, run each app separately. A Mix alias in the umbrella's `mix.exs` can do this.
 
 ```elixir
 defp aliases do
@@ -361,8 +354,7 @@ defp aliases do
 end
 ```
 
-The alias reads a `.sobelow-conf` from each child. Pass `--engine legacy`
-explicitly when running the fallback.
+The alias reads a `.sobelow-conf` from each child.
 
 ## Development and Coverage
 
@@ -381,12 +373,9 @@ minimum**, and writes `cover/excoveralls.html`. CI uses this command on its newe
 Elixir/OTP entry; other entries run `mix test`. `mix test.all` checks formatting,
 compiler warnings, dependencies and Credo, and does not run the tests.
 
-Coverage excludes the test harness, the deprecated documentation-only
-`Misc.FilePath` module, and the fallback's developer-only `--diff` launcher.
-The default compares the current scan directly without launching another Mix
-project. Test discovery ignores fixture applications. The compiled application
-paths exclude fixtures and benchmark scripts. Modules with no executable lines display as covered
-without adding lines to the coverage total.
+Coverage excludes the test harness. Test discovery ignores fixture applications.
+The compiled application paths exclude fixtures and benchmark scripts. Modules
+with no executable lines display as covered without adding lines to the total.
 
 Production security checks, CLI handling and defensive error paths stay in the
 coverage scope. VM termination cannot be measured in the parent test process, so
@@ -395,9 +384,3 @@ failure and clean-scan exit thresholds, malformed config, and skip clearing in
 separate processes. Older-runtime fallbacks and unreachable defensive branches
 can leave a small gap on a single runtime; coverage does not imply every branch
 or supported runtime has been exercised.
-
-## Updates
-The default engine and `Sobelow.scan/1` run offline. The legacy scanner
-can check for updates and cache the time in `~/.sobelow/sobelow-vsn-check`.
-Pass `--engine legacy --private` to skip both the check and the cache write.
-Set `SOBELOW_HOME` to choose the cache directory for legacy scans.

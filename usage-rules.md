@@ -16,29 +16,24 @@ Add it as a dev/test dependency so `mix sobelow` is available:
 {:sobelow, "~> 0.14", only: [:dev, :test], runtime: false, warn_if_outdated: true}
 ```
 
-## Selecting an engine
+## Running a scan during an upgrade
 
-On this branch, `mix sobelow` and the escript select the offline `next`
-engine. For a previous release, check `mix help sobelow` for supported
-options. Mix loads the project in its working directory. To inspect other
-code, build the escript from a trusted checkout, then point it at the input
-with `--root`.
+In the single-engine build, the Mix task and escript use the same offline
+scanner as `Sobelow.scan/1`. Check `mix help sobelow` for the flags supported
+by your installed version. Mix loads the project in its working directory.
+To inspect other code, build the escript in a trusted checkout and use `--root`.
 
 ```sh
 MIX_ENV=prod mix escript.build
 ./sobelow --no-config --root test/fixtures/apps/basic --format json-v2
-./sobelow --engine legacy --private --no-config --root test/fixtures/apps/basic --format json
 ```
 
-The fallback runs one project at a time. Omit `--workspace` and v2 review
-options when using it. Both engines include the current checks and parser
-fixes. To compare against the version you last shipped, retain that binary.
-Review changed confidence, findings and exits before enforcing a new CI
-policy.
-
-- `next` is offline. Provide `--engine`, `--workspace` and baseline actions on
-  the command line. Use `--no-config` to exclude project preferences. The
-  library API `Sobelow.scan/1` always takes explicit settings.
+- Remove `--engine legacy` from CI. The flag fails before scanning or
+  editing files. `--engine next` is optional. To compare against a previous
+  version, keep its executable and run it separately on identical inputs.
+  Review coverage, changed findings, confidence and exit status.
+- Pass `--workspace` and baseline actions on the command line. Use `--no-config`
+  to exclude project preferences. `Sobelow.scan/1` takes explicit settings.
 - `--workspace` looks for `apps/*/mix.exs` below the root. Shared root config
   and dependencies are checked once. Children have independent scopes,
   template sets and `.sobelow-skips` files. Use workspace-relative exclusions
@@ -53,10 +48,8 @@ policy.
   finding. A displayed count of zero can still yield status 1. A strict
   partial scan yields status 2 after rendering. An empty or failed scan also
   yields 2. Check coverage and diagnostics even when the process exits 0.
-- Both engines support `--save-config`, `--mark-skip-all`, `--clear-skip`
-  and historical skips. With the default engine, `--diff FILE` compares
-  the current output to a saved report without running a second Mix task.
-  The fallback's developer-only diff launches Mix in the current directory.
+- `--diff FILE` compares the current output to a saved report without
+  running a second Mix task.
 
 ### Review individual findings
 
@@ -67,7 +60,7 @@ duplicates can require a fresh review. Keep separate baselines for standalone
 and workspace scans.
 
 ```sh
-./sobelow --engine next --no-config --root ./my_app --format json-v2 \
+./sobelow --no-config --root ./my_app --format json-v2 \
   --write-baseline proposed.json --baseline-owner team-web \
   --baseline-reason "Reviewed against the documented input constraints" \
   --baseline-expires 2030-01-01
@@ -81,7 +74,7 @@ expiry. An expiry is the first inactive date in UTC. The command refuses to
 overwrite a file. It does not convert or update `.sobelow-skips`.
 
 ```sh
-./sobelow --engine next --no-config --root ./my_app --format json-v2 \
+./sobelow --no-config --root ./my_app --format json-v2 \
   --baseline proposed.json --strict --exit medium
 ```
 
@@ -151,7 +144,7 @@ function or a pipeline — `Config.Secrets` or `Config.HTTPS`, for instance, whi
 come from `config/*.exs`. Use `--mark-skip-all` for those.
 
 **`--mark-skip-all`** records the displayed findings in `.sobelow-skips`.
-Review that selection first. The default engine requires complete coverage.
+Review that selection first. Marking skips requires complete coverage.
 Run skip-file edits on one application at a time without a v2 baseline.
 An incomplete scan returns 2 and leaves the skip file unchanged.
 
@@ -193,12 +186,11 @@ Precedence rules:
 - **CLI switches override the file.**
 - `--no-config` ignores the file for that run.
 
-The file holds settings only. Supply the engine, workspace, baseline,
-skip-file edits, version, details, save and diff actions on the command
-line. The default also requires any report path on the command line.
-If a legacy file contains `out:`, move the destination to `--out` or
-pass `--no-config` to bypass all file settings. Unknown module names in
-`--ignore` or `--only` are errors on the default engine.
+The file holds settings only. Supply workspace, baseline, skip-file edits,
+version, details, save and diff actions on the command line. If the file
+contains `out:`, move the destination to `--out` or pass `--no-config` to
+bypass all file settings. Unknown module names in `--ignore` or `--only`
+are errors.
 
 Commit `.sobelow-conf`. Paths in it are stored relative to the project root, so it
 works on other machines and in CI.
@@ -234,20 +226,19 @@ including when a workflow step runs from an application subdirectory.
 
 Other useful flags:
 
-- `--private` disables the legacy update check and cache. The default
-  engine already runs offline.
+- `--private` is accepted for compatibility. All scans run offline.
 - `--quiet` — print a one-line count instead of findings.
 - `--compact` / `--flycheck` — single-line findings for editors and tooling.
 - `--strict` returns 2 for partial coverage, including unreadable inputs,
   missing requested routers, syntax errors, rule failures and analysis limits.
-  The default engine still reports available results. SARIF includes
+  Sobelow still reports available results. SARIF includes
   diagnostics in invocation notifications.
 - `--summary` — print file counts on stderr without changing JSON findings.
   Counts cover discovered source/template files and selected configuration
   paths. A directory that cannot be enumerated counts once as unreadable.
   `scanned` means successfully parsed and `unselected` means discovered
-  without being parsed by an enabled check. The legacy counts omit dependency
-  metadata. The next engine includes inspected dependency mixfiles and lockfiles.
+  without being parsed by an enabled check. Counts include inspected
+  dependency mixfiles and lockfiles.
 - `--no-router` — for a project with no Phoenix router, such as a plain Elixir
   library. Without it Sobelow warns that it cannot find one, on every run. The
   router-dependent checks are skipped either way. Set it in `.sobelow-conf` as
@@ -259,9 +250,9 @@ Other useful flags:
 
 ## What it will and will not find
 
-Sobelow flags patterns for review. Legacy grades confidence using the
-enclosing function. The default engine can use an observed request path to a
-particular argument, or mark a private helper argument as an observed literal. A template assignment alone does not prove request origin.
+Sobelow flags patterns for review. An observed request path to a particular
+argument can raise confidence. An observed literal at a private helper can
+lower it. A template assignment alone does not prove request origin.
 Rule-specific grades still apply. Run `mix sobelow --verbose` (or `-v`) to
 see a possible source-to-sink path above the code snippet when available.
 Each step shows its location relative to the scan root and what happened

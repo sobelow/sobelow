@@ -1,8 +1,8 @@
 defmodule Sobelow.Benchmark.Difference do
   @moduledoc false
 
-  # The frozen scanner always set executionSuccessful even if individual
-  # inputs failed. It has no v2 coverage counters. Report what it disclosed.
+  # Check notifications too. A successful invocation can still have skipped
+  # inputs, and a changed policy must not mask a coverage difference.
   def reference_coverage(%{json: json, sarif: %{"runs" => [run]}, exits: exits}) do
     invocations = Map.get(run, "invocations", [])
 
@@ -38,8 +38,13 @@ defmodule Sobelow.Benchmark.Difference do
     sarif = compare_sarif(old.sarif, new.sarif)
     exits = %{reference: old.exits, candidate: new.exits}
 
+    # Summarize changes without printing the underlying evidence or review text.
+    fields = ~w(status coverage projects rules diagnostics policy findings suppressed baseline)
+    changed_fields = Enum.filter(fields, &(old.v2[&1] != new.v2[&1]))
+
     %{
-      changed: changes != [] or old.exits != new.exits or sarif.changed,
+      changed: changes != [] or old.exits != new.exits or sarif.changed or changed_fields != [],
+      v2_changes: changed_fields,
       reference: totals(before),
       candidate: totals(after_rows),
       changes: changes,

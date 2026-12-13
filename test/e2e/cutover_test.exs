@@ -14,13 +14,13 @@ defmodule Sobelow.CutoverTest do
      config: Path.join(root, ".sobelow-conf")}
   end
 
-  defp cli(root, engine, args) do
+  defp cli(root, args) do
     capture_io(fn ->
-      Mix.Tasks.Sobelow.run(["--private", "--engine", engine, "--root", root] ++ args)
+      Mix.Tasks.Sobelow.run(["--root", root] ++ args)
     end)
   end
 
-  test "the default is the isolated next engine for Mix and escript callers", %{root: root} do
+  test "both entry points accept the explicit next compatibility spelling", %{root: root} do
     before = Map.new(Application.get_all_env(:sobelow))
 
     for format <- ~w(json json-v2 sarif github quiet compact flycheck txt) do
@@ -55,32 +55,30 @@ defmodule Sobelow.CutoverTest do
 
   test "an empty configured router still enables automatic discovery", %{root: root, config: path} do
     File.write!(path, ~s([router: ""]))
-    with_router = cli(root, "next", ~w(--format json --only Config.CSRF))
+    with_router = cli(root, ~w(--format json --only Config.CSRF))
     assert Jason.decode!(with_router)["total_findings"] == 1
   end
 
-  test "each engine reads the other's skip file, including legacy append mode",
-       %{root: root, skips: path} do
+  test "sorted and append-only skip files suppress every marked finding", %{
+    root: root,
+    skips: path
+  } do
     args = ~w(--no-config --format json)
     initial = "# retained\nold-fingerprint\n"
     File.write!(path, initial)
-    assert cli(root, "legacy", args ++ ["--mark-skip-all"]) |> Jason.decode!() |> findings() != []
+    assert cli(root, args ++ ["--mark-skip-all"]) |> Jason.decode!() |> findings() != []
     saved = File.read!(path)
-    assert cli(root, "next", args ++ ["--skip"]) |> Jason.decode!() |> findings() == []
+    assert cli(root, args ++ ["--skip"]) |> Jason.decode!() |> findings() == []
+
+    cli(root, args ++ ["--mark-skip-all"])
+    assert File.read!(path) == saved
 
     File.write!(path, initial)
-    cli(root, "next", args ++ ["--mark-skip-all"])
-    assert File.read!(path) == saved
-    cli(root, "next", args ++ ["--mark-skip-all"])
-    assert File.read!(path) == saved
-    assert cli(root, "legacy", args ++ ["--skip"]) |> Jason.decode!() |> findings() == []
-
-    File.write!(path, initial)
-    cli(root, "next", args ++ ["--mark-skip-all", "--legacy-skips"])
+    cli(root, args ++ ["--mark-skip-all", "--legacy-skips"])
     assert String.starts_with?(File.read!(path), initial <> "\n")
-    assert cli(root, "legacy", args ++ ["--skip"]) |> Jason.decode!() |> findings() == []
-    assert cli(root, "next", ["--clear-skip"]) == ""
-    assert cli(root, "next", ["--clear-skip"]) == ""
+    assert cli(root, args ++ ["--skip"]) |> Jason.decode!() |> findings() == []
+    assert cli(root, ["--clear-skip"]) == ""
+    assert cli(root, ["--clear-skip"]) == ""
     refute File.exists?(path)
   end
 
@@ -93,7 +91,7 @@ defmodule Sobelow.CutoverTest do
     File.write!(path, first.legacy_fingerprint <> "\n")
 
     args = ~w(--skip --mark-skip-all --threshold high --format json)
-    printed = cli(root, "next", args) |> Jason.decode!() |> findings()
+    printed = cli(root, args) |> Jason.decode!() |> findings()
     assert length(printed) == length(high) - 1
     {:ok, skipped} = Sobelow.scan(root: root, skip: true)
     assert skipped.findings == report.findings -- high
@@ -112,7 +110,7 @@ defmodule Sobelow.CutoverTest do
 
     stderr =
       capture_io(:stderr, fn ->
-        assert cli(root, "next", args ++ ["--out", output]) =~ "Updated .sobelow-conf"
+        assert cli(root, args ++ ["--out", output]) =~ "Updated .sobelow-conf"
       end)
 
     assert stderr =~ "--out"
@@ -124,27 +122,27 @@ defmodule Sobelow.CutoverTest do
     assert saved[:out] == nil
     refute Keyword.has_key?(saved, :engine)
     refute Keyword.has_key?(saved, :save_config)
-    assert cli(root, "next", []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
+    assert cli(root, []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
     assert Application.get_all_env(:sobelow) |> Map.new() == before
     refute File.exists?(output)
   end
 
-  test "diff compares exactly the selected engine output without launching the target",
+  test "diff compares exactly the current report without launching the target",
        %{root: root} do
     target = Path.join(root, "before.json")
     args = ~w(--format json --only SQL)
-    report = cli(root, "next", args)
+    report = cli(root, args)
     File.write!(target, report)
-    assert cli(root, "next", args ++ ["--diff", target]) == ""
+    assert cli(root, args ++ ["--diff", target]) == ""
     File.write!(target, Jason.encode!(Jason.decode!(report)))
-    assert cli(root, "next", args ++ ["--diff", target]) == ""
+    assert cli(root, args ++ ["--diff", target]) == ""
     File.write!(target, "old\n")
-    assert cli(root, "next", args ++ ["--diff=" <> target]) =~ "old"
+    assert cli(root, args ++ ["--diff=" <> target]) =~ "old"
     assert File.read!(target) == "old\n"
     File.rm!(target)
 
     assert_raise Mix.Error, ~r/Could not compare/, fn ->
-      cli(root, "next", args ++ ["--diff", target])
+      cli(root, args ++ ["--diff", target])
     end
   end
 
@@ -167,7 +165,7 @@ defmodule Sobelow.CutoverTest do
           ["--out", alias_path],
           ["--out", skips]
         ] do
-      assert_raise Mix.Error, fn -> cli(root, "next", args) end
+      assert_raise Mix.Error, fn -> cli(root, args) end
     end
 
     assert File.read!(config) == "[private: true]"
@@ -186,19 +184,19 @@ defmodule Sobelow.CutoverTest do
 
     for out <- [link, Path.join(alias_dir, "review.json")] do
       assert_raise Mix.Error, ~r/different paths/, fn ->
-        cli(root, "next", create ++ ["--out", out])
+        cli(root, create ++ ["--out", out])
       end
     end
 
     refute File.exists?(path)
-    cli(root, "next", create)
+    cli(root, create)
     bytes = File.read!(path)
     hard = Path.join(root, "another.json")
     File.ln!(path, hard)
 
     for out <- [hard, link] do
       assert_raise Mix.Error, ~r/different paths/, fn ->
-        cli(root, "next", ["--baseline", "review.json", "--out", out])
+        cli(root, ["--baseline", "review.json", "--out", out])
       end
     end
 
@@ -211,54 +209,67 @@ defmodule Sobelow.CutoverTest do
           {~w(--only SQL --ignore SQL), ~r/no active checks/}
         ] do
       assert_raise Mix.Error, message, fn ->
-        cli(root, "next", ["--save-config" | options])
+        cli(root, ["--save-config" | options])
       end
 
       refute File.exists?(path)
     end
 
     # Persisted historical aliases are still accepted in an ignore list.
-    cli(root, "next", ~w(--ignore Misc.FilePath,Vuln.Plug --save-config))
-    assert cli(root, "next", ~w(--format json)) |> Jason.decode!() |> findings() != []
+    cli(root, ~w(--ignore Misc.FilePath,Vuln.Plug --save-config))
+    assert cli(root, ~w(--format json)) |> Jason.decode!() |> findings() != []
   end
 
-  test "a config saved by the fallback and check help work on both engines",
+  test "historical config values and help work without an engine option",
        %{root: root, config: path} do
-    assert cli(root, "legacy", ~w(--save-config --only SQL --format json)) =~ "Updated"
-    assert cli(root, "legacy", []) |> Jason.decode!() == cli(root, "next", []) |> Jason.decode!()
-    assert cli(root, "next", []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
-    help = cli(root, "legacy", ~w(--details SQL.Query))
-    assert help != ""
-    assert cli(root, "next", ~w(--details SQL.Query)) == help
-    saved = File.read!(path)
-    File.rm!(path)
-    capture_io(fn -> Sobelow.save_config(path) end)
-    assert File.read!(path) == saved
+    File.write!(path, ~s([private: true, legacy_skips: true, only: ["SQL"], format: "json"]))
+    assert cli(root, []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
+    assert cli(root, ~w(--details SQL.Query)) =~ Sobelow.SQL.Query.details()
+  end
+
+  test "a rollback invocation fails before any action, even if a later option selects next",
+       %{root: root, config: path, skips: skips} do
+    File.write!(skips, "preserve\n")
+
+    for flags <- [
+          ~w(--engine legacy),
+          ~w(--engine=LEGACY --engine next),
+          ~w(--engine next --engine legacy)
+        ] do
+      for action <- [~w(--save-config), ~w(--clear-skip), ~w(--mark-skip-all), ~w(--version)] do
+        assert_raise Mix.Error, ~r/legacy engine has been removed/, fn ->
+          cli(root, flags ++ action)
+        end
+
+        refute File.exists?(path)
+        assert File.read!(skips) == "preserve\n"
+      end
+    end
   end
 
   test "broken settings give a controlled error and can be bypassed explicitly",
        %{root: root, config: path} do
     assert_raise Mix.Error, ~r/Could not read/, fn -> Mix.Tasks.Sobelow.config_settings(path) end
     File.mkdir!(path)
-    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, "next", []) end
+    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, []) end
     File.rmdir!(path)
     File.write!(path, "[only:")
-    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, "next", []) end
-    assert cli(root, "next", ~w(--no-config --format json)) |> Jason.decode!() |> findings() != []
+    assert_raise Mix.Error, ~r/Could not read/, fn -> cli(root, []) end
+    assert cli(root, ~w(--no-config --format json)) |> Jason.decode!() |> findings() != []
     assert File.read!(path) == "[only:"
   end
 
   test "marking an empty display preserves existing skips and a failed clear releases the lock",
        %{root: root, skips: path} do
-    cli(root, "next", ~w(--format json --mark-skip-all))
+    cli(root, ~w(--format json --mark-skip-all))
     saved = File.read!(path)
-    result = cli(root, "next", ~w(--format json --mark-skip-all --skip))
+    result = cli(root, ~w(--format json --mark-skip-all --skip))
     assert Jason.decode!(result)["total_findings"] == 0
     assert File.read!(path) == saved
 
     File.rm!(path)
     File.mkdir!(path)
-    assert_raise Mix.Error, ~r/Could not clear/, fn -> cli(root, "next", ["--clear-skip"]) end
+    assert_raise Mix.Error, ~r/Could not clear/, fn -> cli(root, ["--clear-skip"]) end
     assert File.dir?(path)
     refute File.exists?(path <> ".sobelow-lock")
   end
@@ -267,8 +278,8 @@ defmodule Sobelow.CutoverTest do
        %{root: root} do
     args = ~w(--format compact --only SQL)
     path = Path.join(root, "previous run")
-    File.write!(path, cli(root, "next", args))
-    assert cli(root, "next", args ++ ["--diff", path]) == ""
-    assert Mix.Tasks.Sobelow.diff_args(["--diff", path | args]) == {path, args}
+    File.write!(path, cli(root, args))
+    assert cli(root, args ++ ["--diff", path]) == ""
+    assert cli(root, ["--diff=" <> path | args]) == ""
   end
 end

@@ -1,7 +1,7 @@
 defmodule Sobelow.RuleMigrationTest do
   use Sobelow.ScanCase, async: false
 
-  alias Sobelow.{FindingLog, Report}
+  alias Sobelow.Report
 
   setup do
     # Never ask Mix to resolve these historical versions. Only the analyzer
@@ -52,19 +52,27 @@ defmodule Sobelow.RuleMigrationTest do
 
     assert report.rules == Sobelow.finding_modules()
 
-    scan_io("all_rules", format: "sarif")
-    original = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
-    assert contract(original) == contract(report.findings)
+    {_, output, _} = scan_result("all_rules", format: "json-v2")
+    rows = Jason.decode!(output)["findings"]
+    assert length(rows) == length(report.findings)
+
+    for {row, finding} <- Enum.zip(rows, report.findings) do
+      assert row["id"] == finding.semantic_id
+
+      assert row["fingerprints"] == %{
+               "md5" => finding.legacy_fingerprint,
+               "phash2" => finding.fingerprint
+             }
+    end
 
     for rule <- Sobelow.rules() do
       module = Sobelow.get_mod(rule.name)
-      expected = Enum.filter(original, &(&1.rule == module))
+      expected = Enum.filter(report.findings, &(&1.rule == module))
       assert expected != [], rule.name
       assert {:ok, selected} = Sobelow.scan(root: root, only: [rule.name])
       assert selected.rules == [module]
       assert selected.status == :complete
-      assert contract(selected.findings) == contract(expected), rule.name
-      assert selected.findings == Enum.filter(report.findings, &(&1.rule == module))
+      assert selected.findings == expected, rule.name
     end
   end
 
@@ -97,23 +105,5 @@ defmodule Sobelow.RuleMigrationTest do
           assert length(String.split(output, "\n", trim: true)) == count
       end
     end
-  end
-
-  defp contract(findings) do
-    findings
-    |> Enum.map(
-      &Map.take(&1, [
-        :rule,
-        :type,
-        :filename,
-        :vuln_line_no,
-        :vuln_col_no,
-        :vuln_variable,
-        :fingerprint,
-        :legacy_fingerprint,
-        :attributes
-      ])
-    )
-    |> Enum.sort()
   end
 end

@@ -79,7 +79,7 @@ defmodule Sobelow.FieldMatrixTest do
   end
 
   defp scan(executable, root, expected) do
-    args = ~w(--engine next --private --no-config --no-router --strict --format json-v2 --root)
+    args = ~w(--private --no-config --no-router --strict --format json-v2 --root)
     {json, 0} = System.cmd(Path.expand(executable), args ++ [root])
 
     %{"status" => "complete", "diagnostics" => [], "suppressed" => [], "findings" => rows} =
@@ -128,11 +128,8 @@ defmodule Sobelow.FieldMatrixTest do
       end
     end
 
-    for draft <- reference, {file, prior} <- scan(draft, root, expected) do
-      item = Map.fetch!(current, file)
-      assert prior["evidence"]["basis"] == "unresolved"
-      assert prior["confidence"] == "medium"
-      assert item["fingerprints"] == prior["fingerprints"]
+    for executable <- reference do
+      assert scan(executable, root, expected) == current
     end
   end
 end

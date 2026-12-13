@@ -3,46 +3,15 @@ defmodule Sobelow.ScanCase do
   Case template for end-to-end scans against the fixture applications in
   `test/fixtures/apps`.
 
-  Each fixture exercises both engines. The fallback drives named processes
-  and application env, so these tests cannot run `async: true`. Use
-  `Sobelow.scan/1` directly when testing intentional differences.
+  Exercise the same parser, scan and renderer as the real CLI, stopping at
+  the process exit boundary. Tests that edit the shared fixtures run serially.
   """
 
   use ExUnit.CaseTemplate
   import ExUnit.Assertions
-
-  alias Sobelow.FindingLog
-  alias Sobelow.Fingerprint
-  alias Sobelow.MetaLog
-
-  @state_processes [FindingLog, MetaLog, Fingerprint]
+  import ExUnit.CaptureIO
 
   @fixture_root "test/fixtures/apps"
-
-  # Every key `Sobelow.run/0` reads. Set them all on each scan so state cannot
-  # leak between tests.
-  @default_env [
-    clear_skip: false,
-    details: nil,
-    exit_on: false,
-    format: "json",
-    ignored: [],
-    ignored_files: [],
-    only: [],
-    include_mix_tasks: false,
-    include_scripts: false,
-    legacy_skips: false,
-    mark_skip_all: false,
-    out: nil,
-    private: true,
-    router: nil,
-    skip: false,
-    strict: false,
-    summary: false,
-    threshold: :low,
-    verbose: false,
-    version: false
-  ]
 
   using do
     quote do
@@ -50,63 +19,67 @@ defmodule Sobelow.ScanCase do
     end
   end
 
-  setup do
-    # A scan writes a dozen keys into the global :sobelow env. Restore whatever
-    # was there so other tests, which may rely on ambient env, are unaffected by
-    # the options a scan happened to run with.
-    original_env = Application.get_all_env(:sobelow)
-
-    on_exit(fn ->
-      stop_state_processes()
-      restore_env(original_env)
-    end)
-
-    :ok
-  end
-
-  @doc """
-  Scans a fixture app and returns the decoded JSON report.
-
-  Options are merged over the defaults and written to the `:sobelow`
-  application env, using the same keys `Mix.Tasks.Sobelow` sets.
-  """
   def scan(fixture, opts \\ []) do
     {stdout, _stderr} = scan_io(fixture, opts)
     Jason.decode!(stdout)
   end
 
-  @doc """
-  Check the isolated report against the fallback and return the fallback's
-  raw `{stdout, stderr}`, including its historical diagnostic wording.
-  """
   def scan_io(fixture, opts \\ []) do
-    {report, settings, stdout, stderr} = scan_pair(fixture, opts)
-    assert_compatible(report, settings, stdout, stderr)
+    {_report, stdout, stderr} = scan_result(fixture, opts)
     {stdout, stderr}
   end
 
-  @doc false
-  def scan_pair(fixture, opts) do
-    stop_state_processes()
-    settings = @default_env |> Keyword.merge(opts) |> Keyword.put(:root, fixture_path(fixture))
+  def scan_report(fixture, opts \\ []) do
+    {report, _, _} = scan_result(fixture, opts)
+    report
+  end
 
-    # Read the same inputs before the legacy invocation can write skips.
-    request = Sobelow.CLI.request(Map.new(settings), [])
-    assert {:ok, report} = Sobelow.scan(request)
-    Enum.each(settings, fn {key, value} -> Application.put_env(:sobelow, key, value) end)
+  def scan_result(fixture, opts \\ []) do
+    args = opts |> Keyword.put_new(:format, "json") |> Enum.flat_map(&argument/1)
+    argv = ["--root", fixture_path(fixture), "--no-config" | args]
+    ref = make_ref()
 
     stderr =
-      ExUnit.CaptureIO.capture_io(:stderr, fn ->
-        stdout = ExUnit.CaptureIO.capture_io(fn -> Sobelow.run() end)
-        send(self(), {:stdout, stdout})
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(self(), {ref, Mix.Tasks.Sobelow.execute(argv)}) end)
+        send(self(), {ref, :stdout, stdout})
       end)
 
-    receive do
-      {:stdout, stdout} ->
-        {report, settings, stdout, stderr}
-    after
-      0 -> flunk("The fallback did not return its captured output")
-    end
+    assert_received {^ref, %Sobelow.Report{} = report}
+    assert_received {^ref, :stdout, stdout}
+
+    refute Enum.any?(report.diagnostics, &(&1.status == :analysis_error))
+
+    if Enum.any?(report.diagnostics, &(&1.status == :analysis_limit)),
+      do: assert(report.status in [:partial, :failed])
+
+    {report, stdout, stderr}
+  end
+
+  defp argument({:ignored, list}), do: argument({:ignore, list})
+  defp argument({:ignored_files, list}), do: argument({:ignore_files, list})
+  defp argument({:router, :none}), do: ["--no-router"]
+  defp argument({key, values}) when is_list(values), do: argument({key, Enum.join(values, ",")})
+  defp argument({_, false}), do: []
+
+  defp argument({key, value}) do
+    flag = "--" <> String.replace(to_string(key), "_", "-")
+    if value == true, do: [flag], else: [flag <> "=" <> to_string(value)]
+  end
+
+  # Compute the original rule's hashes under the same relative root, then
+  # compare all its source fields without dropping the new report's evidence.
+  def assert_original(fixture, observed, original) do
+    expected =
+      Sobelow.CoverageCase.with_scan([root: fixture_path(fixture)], fn ->
+        Sobelow.Finding.fetch_fingerprint(original)
+      end)
+
+    fields =
+      ~w(type confidence filename vuln_line_no vuln_col_no vuln_variable vuln_source fun_name
+                fun_line_no fun_source fingerprint legacy_fingerprint rule)a
+
+    assert Map.take(observed, fields) == Map.take(expected, fields)
   end
 
   @doc """
@@ -172,116 +145,5 @@ defmodule Sobelow.ScanCase do
     end)
 
     path
-  end
-
-  # Compare multisets so a duplicate cannot silently disappear. Helper
-  # evidence can change confidence and add traces. An existing trace must
-  # still describe the same occurrence. JSON fixtures also pin grades and
-  # display order via the actual renderer.
-  defp assert_compatible(report, settings, stdout, stderr) do
-    old = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
-    current = Sobelow.Report.visible(report)
-
-    refute Enum.any?(report.diagnostics, &(&1.status == :analysis_error))
-    # The fallback prints bounded ETF analysis warnings to stderr. The
-    # library must report exactly those limits, without emitting any IO.
-    expected =
-      stderr
-      |> String.split("\n")
-      |> Enum.filter(&String.starts_with?(&1, "WARNING: ETF handoff analysis for "))
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    limits = for %{status: :analysis_limit, message: message} <- report.diagnostics, do: message
-    assert Enum.sort(limits) == expected
-    if limits != [], do: assert(report.status == :partial)
-    before = Enum.sort_by(old, &occurrence/1)
-    after_scan = Enum.sort_by(current, &occurrence/1)
-    assert Enum.map(before, &occurrence/1) == Enum.map(after_scan, &occurrence/1)
-    assert traces(old) -- traces(current) == []
-
-    for {previous, finding} <- Enum.zip(before, after_scan),
-        previous.confidence != finding.confidence do
-      assert_grade_change(previous.confidence, finding)
-    end
-
-    actual = if settings[:out] in [nil, ""], do: stdout, else: File.read!(settings[:out])
-    assert_output(settings[:format], actual, report)
-  end
-
-  # Verbose text can describe new paths. Its formatting has separate tests.
-  defp assert_output("txt", _, _), do: :ok
-
-  defp assert_output(format, actual, report) do
-    workspace = System.get_env("GITHUB_WORKSPACE") || File.cwd!()
-    rendered = Sobelow.Report.render(report, format, github_workspace: workspace) || ""
-
-    case format do
-      "json" -> assert Jason.decode!(actual) == Jason.decode!(rendered)
-      "sarif" -> assert sarif_sites(actual) == sarif_sites(rendered)
-      editor when editor in ["compact", "flycheck"] -> assert lines(actual) == lines(rendered)
-      _ -> assert String.trim_trailing(actual) == String.trim_trailing(rendered)
-    end
-  end
-
-  defp lines(text), do: text |> String.split("\n", trim: true) |> Enum.sort()
-
-  defp sarif_sites(text) do
-    %{"runs" => [run]} = Jason.decode!(text)
-
-    # Grades and traces are checked against their evidence above.
-    run["results"] |> Enum.map(&Map.drop(&1, ["level", "codeFlows"])) |> Enum.sort()
-  end
-
-  defp assert_grade_change(_, %{confidence: :high} = finding) do
-    assert finding.evidence in [:request_path, :event_path]
-    assert finding.code_flows != []
-  end
-
-  defp assert_grade_change(:high, %{confidence: :medium} = finding) do
-    assert finding.evidence == :unresolved
-    assert finding.code_flows == []
-  end
-
-  defp assert_grade_change(_, %{confidence: :low} = finding) do
-    assert finding.evidence == :literal_argument
-    assert finding.code_flows == []
-  end
-
-  defp occurrence(finding) do
-    {finding.type, finding.filename, finding.vuln_line_no, finding.vuln_col_no,
-     finding.vuln_variable, finding.fingerprint, finding.legacy_fingerprint}
-  end
-
-  defp traces(findings) do
-    for f <- findings, f.code_flows != [], do: {occurrence(f), f.code_flows}
-  end
-
-  # These are named, so a previous scan's process would silently be reused with
-  # its accumulated findings. Stopping normally avoids killing the linked test
-  # process.
-  defp stop_state_processes do
-    Enum.each(@state_processes, fn mod ->
-      case Process.whereis(mod) do
-        nil -> :ok
-        pid -> safe_stop(pid)
-      end
-    end)
-  end
-
-  defp safe_stop(pid) do
-    GenServer.stop(pid, :normal, 1_000)
-  catch
-    :exit, _ -> :ok
-  end
-
-  defp restore_env(original_env) do
-    Enum.each(Application.get_all_env(:sobelow), fn {key, _} ->
-      Application.delete_env(:sobelow, key)
-    end)
-
-    Enum.each(original_env, fn {key, value} ->
-      Application.put_env(:sobelow, key, value)
-    end)
   end
 end

@@ -45,26 +45,24 @@ defmodule Sobelow.Request do
   @levels [:low, :medium, :high]
 
   @doc false
-  def new!(%__MODULE__{} = request) do
+  def new!(input), do: elem(prepare!(input), 0)
+
+  # Every child of a workspace inherits the same rule selection.
+  @doc false
+  def prepare!(%__MODULE__{} = request) do
     for {key, value} <- Map.from_struct(request) do
       unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
     end
 
     unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
 
-    ignored = Registry.ignored(request.only, request.ignore)
+    selected = Registry.selection(request.only, request.ignore)
+    if selected.rules == [], do: raise(ScanError, "Scan options select no active checks")
 
-    selected =
-      for category <- Registry.categories() -- ignored,
-          check <- Registry.checks(category) -- ignored,
-          do: check
-
-    if selected == [], do: raise(ScanError, "Scan options select no active checks")
-
-    request
+    {request, selected}
   end
 
-  def new!(opts) when is_list(opts) do
+  def prepare!(opts) when is_list(opts) do
     unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
       raise ScanError, "Expected a keyword list with unique options"
     end
@@ -75,10 +73,10 @@ defmodule Sobelow.Request do
       raise ScanError, "Unknown scan option #{key}"
     end
 
-    new!(struct!(defaults, opts))
+    prepare!(struct!(defaults, opts))
   end
 
-  def new!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+  def prepare!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
   defp valid?(:snapshot, value),
     do: is_boolean(value) or match?(%Sobelow.Snapshot{projects: p} when is_map(p), value)

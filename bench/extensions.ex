@@ -7,8 +7,6 @@ defmodule Sobelow.Misc.ChoiceProbe do
 
   use Sobelow.Finding
 
-  def run(fun, meta), do: findings(fun, meta) |> Print.add_findings(__MODULE__)
-
   def confidence_policy(%{vuln_source: {_, _, [:preview, _]}}), do: :rule
   def confidence_policy(_), do: :infer
 
@@ -36,11 +34,6 @@ defmodule Sobelow.XSS.PreviewProbe do
 
   use Sobelow.Finding
 
-  def run(fun, meta, root, controller),
-    do: findings(fun, meta, root, controller) |> Print.add_findings(__MODULE__)
-
-  def run(meta), do: findings(meta) |> Print.add_findings(__MODULE__)
-
   def findings(_fun, _meta, _root, nil), do: []
   def findings(fun, meta, _root, _controller), do: preview(fun, meta)
   def findings(meta), do: preview(meta.ast, meta)
@@ -60,8 +53,6 @@ defmodule Sobelow.Config.PipelineProbe do
   @finding_type "Config.PipelineProbe: Review pipeline"
 
   use Sobelow.Finding
-
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
 
   def findings(router) do
     Sobelow.Config.pipeline_findings(router, __MODULE__, fn
