@@ -119,6 +119,27 @@ defmodule Sobelow.ExtensionTest do
     assert run_scan(ctx, "legacy", "json", flags ++ ["--skip"])["total_findings"] == 0
   end
 
+  test "a check can grade one mode and still report the shared evidence", ctx do
+    preview = Path.join(Path.dirname(ctx.app), "preview")
+    File.mkdir_p!(Path.join(preview, "lib"))
+    File.cp!(Path.join(ctx.app, "mix.exs"), Path.join(preview, "mix.exs"))
+
+    File.write!(Path.join(preview, "lib/preview_controller.ex"), """
+    defmodule Example.PreviewController do
+      use ExampleWeb, :controller
+      def show(_conn, input), do: Choice.pick(:preview, input["title"])
+    end
+    """)
+
+    flags = ["--only", "Misc.ChoiceProbe", "--no-router", "--exit", "high"]
+    report = run_scan(%{ctx | app: preview}, "next", "json-v2", flags)
+    assert report["status"] == "complete"
+    assert [item] = report["findings"]
+    assert item["confidence"] == "medium"
+    assert item["evidence"]["basis"] == "request_path"
+    assert [_] = item["evidence"]["paths"]
+  end
+
   for engine <- ["legacy", "next"] do
     @engine engine
     test "#{engine} gives a second render rule source and template inputs", ctx do

@@ -195,9 +195,13 @@ enclosing function's parameters (or `conn.params`), i.e. plausibly user-controll
 
 The common idiom is to pin `:low` outside controllers and let it grade inside them.
 
-The next engine applies `Sobelow.Evidence` to function results. Test the basis,
-argument, confidence and available paths separately. Changes in renderer must
-not alter any of these decisions.
+The next engine applies `Sobelow.Evidence` to function results. The default
+`confidence_policy: :infer` allows a request path to promote a finding.
+A rule can set `:ceiling` on a finding when context caps its confidence, as
+in `XSS.SendResp`, or `:rule` when the rule grades a separate condition, as
+in `Misc.BinToTerm`. Both keep the observed path. An ambiguous call owner
+still limits confidence. Test the basis, argument, confidence, available
+paths and CI decision separately. Rendering must preserve each decision.
 
 Sobelow deliberately over-reports; when unsure, emit a low-confidence finding
 rather than nothing.

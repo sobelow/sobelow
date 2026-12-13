@@ -22,6 +22,7 @@ defmodule Sobelow.Finding do
     :semantic_id,
     :path,
     :suppression,
+    confidence_policy: :infer,
     attributes: %{},
     code_flows: []
   ]

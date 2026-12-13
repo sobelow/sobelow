@@ -189,6 +189,48 @@ defmodule Sobelow.EvidenceTest do
     assert Report.render(report, "txt", verbose: true) =~ "Template: "
   end
 
+  test "an event assignment carries the same evidence to an external template" do
+    temp_fixture_file("no_router", "lib/example_live.ex", """
+    defmodule ExampleLive do
+      use Phoenix.LiveView
+      def handle_event("preview", values, socket) do
+        {:noreply, assign(socket, :body, Map.fetch!(values, "text"))}
+      end
+    end
+    """)
+
+    temp_fixture_file("no_router", "lib/example_live.html.heex", "{raw(@body)} {raw(@other)}")
+
+    {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), only: ["XSS.Raw"])
+    assert report.status == :complete
+    assert [event, unrelated] = report.findings
+    assert event.evidence == :event_path
+    assert [path] = event.code_flows
+    assert elem(hd(path), 3) =~ "handle_event/3"
+    assert Enum.any?(path, &(elem(&1, 3) =~ "Map.fetch!/2"))
+    assert elem(List.last(path), 0) == event.filename
+    assert unrelated.evidence == :template_expression
+    assert unrelated.code_flows == []
+  end
+
+  test "response headers cap confidence even with a request path" do
+    temp_fixture_file("no_router", "lib/example_controller.ex", """
+    defmodule ExampleController do
+      use ExampleWeb, :controller
+      def show(conn, params) do
+        conn = put_resp_content_type(conn, "application/xml")
+        send_resp(conn, 200, params["value"])
+      end
+    end
+    """)
+
+    {:ok, report} =
+      Sobelow.scan(root: fixture_path("no_router"), only: ["XSS.SendResp"], exit: :high)
+
+    assert [%{confidence: :low, evidence: :request_path, code_flows: [_]}] = report.findings
+    assert report.exit_status == 0
+  end
+
   test "oversized capture diagnostics survive reuse and unrelated checks still run" do
     temp_fixture_file("no_router", "lib/limits.ex", """
     defmodule Limits do

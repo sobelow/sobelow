@@ -73,7 +73,8 @@ defmodule Sobelow.XSS.SendResp do
         _ -> :low
       end
 
-    %{finding | confidence: confidence}
+    # A request trace cannot override the response context.
+    %{finding | confidence: confidence, confidence_policy: :ceiling}
   end
 
   defp response_headers(%Finding{fun_source: {_, _, [_head, [do: body]]}} = finding) do

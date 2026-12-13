@@ -15,6 +15,14 @@ defmodule Sobelow.Misc.ChoiceProbe do
 
     Finding.init(@finding_type, meta.filename, if(!meta.controller?, do: :low))
     |> Finding.multi_from_def(fun, matches)
+    |> Enum.map(fn
+      %{vuln_source: {_, _, [:preview, _]}} = finding ->
+        # The preview mode changes the grade even when the argument has a path.
+        Map.merge(finding, %{confidence: :medium, confidence_policy: :rule})
+
+      finding ->
+        finding
+    end)
   end
 end
 

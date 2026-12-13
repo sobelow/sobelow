@@ -2,7 +2,6 @@ defmodule Sobelow.Evidence do
   @moduledoc false
   alias Sobelow.{Lexical, Registry}
   alias Sobelow.Parse.{Calls, Flow}
-  alias Sobelow.XSS.{Raw, SendResp}
 
   def basis(rule) do
     case Registry.input(rule) do
@@ -18,8 +17,7 @@ defmodule Sobelow.Evidence do
   def grade(%{attributes: %{template: _}} = finding, _, _),
     do: %{finding | evidence: :template_assignment}
 
-  def grade(%{rule: Raw, code_flows: [_ | _]} = finding, _, _),
-    do: %{finding | evidence: :event_path}
+  def grade(%{evidence: :event_path, code_flows: [_ | _]} = finding, _, _), do: finding
 
   def grade(finding, fun, meta) do
     index = finding.argument || Registry.argument(finding.rule)
@@ -32,7 +30,7 @@ defmodule Sobelow.Evidence do
       is_nil(index) -> finding
       Lexical.uncertain?(node) -> %{finding | evidence: :ambiguous_owner, confidence: :low}
       paths != [] -> traced(finding)
-      finding.rule == Sobelow.Misc.BinToTerm -> %{finding | evidence: :rule}
+      finding.confidence_policy == :rule -> %{finding | evidence: :rule}
       fixed -> %{finding | confidence: :low, evidence: :literal_argument}
       match?({:defp, _, _}, fun) -> private_argument(finding)
       finding.confidence == :high -> %{finding | evidence: :parameter}
@@ -40,12 +38,12 @@ defmodule Sobelow.Evidence do
     end
   end
 
-  # These rules can lower confidence based on response headers or safe
-  # options. Preserve their decisions even when a path has been recovered.
-  defp traced(%{rule: rule} = finding) when rule in [SendResp, Sobelow.Misc.BinToTerm],
-    do: %{finding | evidence: :request_path}
-
-  defp traced(finding), do: %{finding | evidence: :request_path, confidence: :high}
+  # Keep the proof even when an individual result has a confidence ceiling
+  # or its rule grades something independent of provenance.
+  defp traced(finding) do
+    confidence = if finding.confidence_policy == :infer, do: :high, else: finding.confidence
+    %{finding | evidence: :request_path, confidence: confidence}
+  end
 
   defp private_argument(finding) do
     grade = if finding.confidence == :high, do: :medium, else: finding.confidence

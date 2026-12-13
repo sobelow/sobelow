@@ -131,6 +131,10 @@ defmodule Sobelow.XSS.Raw do
       raw_findings(fun, inline),
       LiveView.raw_flows(raw, assigns, meta_file.filename)
     )
+    |> Enum.map(fn
+      %{code_flows: [_ | _]} = finding -> %{finding | evidence: :event_path}
+      finding -> finding
+    end)
   end
 
   defp template_name(template) when is_atom(template), do: Atom.to_string(template) <> ".html"
