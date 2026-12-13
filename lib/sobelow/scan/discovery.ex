@@ -2,6 +2,7 @@ defmodule Sobelow.Scan.Discovery do
   @moduledoc false
 
   alias Sobelow.Parse
+  alias Sobelow.Parse.Calls
   alias Sobelow.Parse.Flow
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
@@ -177,13 +178,28 @@ defmodule Sobelow.Scan.Discovery do
     ast = Parse.ast_with_skip_warnings(filename)
     index = Sobelow.Lexical.index(filename, ast)
 
-    Sobelow.Snapshot.derive(:metadata, filename, ast, fn ->
-      file_metadata(filename, ast, index)
-    end)
+    file =
+      Sobelow.Snapshot.derive(:metadata, filename, ast, fn ->
+        file_metadata(filename, ast, index)
+      end)
+
+    if Scan.next?() and is_integer(file.capture_limit) do
+      Scan.diagnostic(%{
+        file: filename,
+        line: file.capture_limit,
+        status: :analysis_limit,
+        limit: :capture_arity,
+        value: Calls.max_capture_arity(),
+        message:
+          "#{filename}:#{file.capture_limit} Capture arity exceeds #{Calls.max_capture_arity()}"
+      })
+    end
+
+    file
   end
 
   defp file_metadata(filename, ast, index) do
-    {meta_funs, contexts, tls_options?} = Metadata.file_facts(ast)
+    {meta_funs, contexts, facts} = Metadata.file_facts(ast)
     use_funs = meta_funs.use_funs
     import_funs = meta_funs.import_funs
 
@@ -233,7 +249,8 @@ defmodule Sobelow.Scan.Discovery do
       file_path: Path.expand(filename),
       scan_contexts: scan_contexts,
       flow_definitions: definitions,
-      tls_options?: tls_options?,
+      tls_options?: facts.tls_options?,
+      capture_limit: facts.capture_limit,
       signatures:
         Map.new(definitions, fn definition ->
           {definition.definition_key, Map.take(definition, [:module, :name, :arity, :visibility])}
@@ -261,6 +278,11 @@ defmodule Sobelow.Scan.Discovery do
   end
 
   defp file_error do
+    if Scan.next?() do
+      raise Sobelow.ScanError,
+            "Expected a mix.exs with a readable app name. For an umbrella, use --workspace."
+    end
+
     message = """
     This does not appear to be a Phoenix application. If this is an Umbrella application,
     each application should be scanned separately.

@@ -87,6 +87,7 @@ defmodule Sobelow.Parse.Metadata do
       count: 0,
       captured_depth: 0,
       tls_options?: false,
+      capture_limit: nil,
       fallback?: false
     }
 
@@ -110,7 +111,13 @@ defmodule Sobelow.Parse.Metadata do
         true -> Enum.map(0..(metadata.count - 1), &clean.(Map.fetch!(metadata.modules, &1)))
       end
 
-    {file, contexts, metadata.tls_options?}
+    {file, contexts, Map.take(metadata, [:tls_options?, :capture_limit])}
+  end
+
+  @max_capture_arity Calls.max_capture_arity()
+  defp metadata_pre({:&, location, [{:/, _, [_, n]}]} = node, metadata)
+       when is_integer(n) and n > @max_capture_arity do
+    {node, %{metadata | capture_limit: metadata.capture_limit || location[:line]}}
   end
 
   defp metadata_pre(node, metadata) do

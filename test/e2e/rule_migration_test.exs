@@ -18,6 +18,28 @@ defmodule Sobelow.RuleMigrationTest do
     {:ok, root: fixture_path("all_rules")}
   end
 
+  test "negative controls remain clean both together and under every rule selection" do
+    temp_fixture_file("clean_controls", "mix.lock", """
+    %{
+      plug: {:hex, :plug, "1.16.0"},
+      phoenix: {:hex, :phoenix, "1.7.0"},
+      ecto: {:hex, :ecto, "3.12.0"}
+    }
+    """)
+
+    root = fixture_path("clean_controls")
+    assert findings(scan("clean_controls")) == []
+
+    for only <- [[] | Enum.map(Sobelow.rules(), &[&1.name])] do
+      assert {:ok, report} = Sobelow.scan(root: root, only: only, strict: true, exit: :low)
+      assert report.status == :complete, inspect(only)
+      assert report.diagnostics == []
+      assert report.findings == []
+      assert report.suppressed == []
+      assert report.exit_status == 0
+    end
+  end
+
   test "all active rules have positive controls with matching locations and both hashes", %{
     root: root
   } do

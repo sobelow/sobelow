@@ -452,9 +452,14 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
+  # Source is parsed before compiler validation. Never allocate a list of
+  # synthetic arguments from an arbitrary integer supplied by a project.
+  @max_capture_arity 255
+  def max_capture_arity, do: @max_capture_arity
+
   @doc false
-  def create_fun_cap(fun, meta, idx) when is_number(idx) and idx > 0 do
-    opts = Enum.map(1..trunc(idx), fn i -> {:&, [], [i]} end)
+  def create_fun_cap(fun, meta, idx) when is_integer(idx) and idx in 1..@max_capture_arity do
+    opts = Enum.map(1..idx, fn i -> {:&, [], [i]} end)
     {fun, meta, opts}
   end
 

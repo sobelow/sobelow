@@ -188,4 +188,37 @@ defmodule Sobelow.EvidenceTest do
     assert Enum.any?(report.findings, &(&1.evidence == :event_path and &1.code_flows != []))
     assert Report.render(report, "txt", verbose: true) =~ "Template: "
   end
+
+  test "oversized capture diagnostics survive reuse and unrelated checks still run" do
+    temp_fixture_file("no_router", "lib/limits.ex", """
+    defmodule Limits do
+      def callback, do: &SomeModule.example/256
+      def read(path), do: File.read(path)
+    end
+    """)
+
+    opts = [root: fixture_path("no_router"), router: :none, strict: true]
+    assert {:ok, initial} = Sobelow.scan([snapshot: true] ++ opts)
+    assert initial.status == :partial
+    assert initial.exit_status == 2
+    assert [%{limit: :capture_arity, line: 2, value: 255}] = initial.diagnostics
+    assert [%{rule: Sobelow.Traversal.FileModule}] = initial.findings
+    assert {:ok, reused} = Sobelow.scan([snapshot: initial.snapshot] ++ opts)
+    assert reused.diagnostics == initial.diagnostics
+    assert reused.findings == initial.findings
+  end
+
+  test "rule-pinned confidence does not imply the argument was a parameter" do
+    temp_fixture_file("no_router", "lib/decoder.ex", """
+    defmodule Decoder do
+      def decode do
+        value = read_source()
+        :erlang.binary_to_term(value)
+      end
+    end
+    """)
+
+    {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), only: ["Misc.BinToTerm"])
+    assert [%{evidence: :rule, confidence: :high, code_flows: []}] = report.findings
+  end
 end
