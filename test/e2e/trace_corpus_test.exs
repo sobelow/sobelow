@@ -6,6 +6,10 @@ defmodule Sobelow.TraceCorpusTest do
   @external_resource @labels
   @corpus @labels |> File.read!() |> Jason.decode!()
   @sink @corpus["sink"]
+  # 1.12 locates a qualified call at the dot. Later parsers locate its name.
+  @column if String.starts_with?(System.version(), "1.12."),
+            do: @sink["column_elixir_1_12"],
+            else: @sink["column"]
   @only [only: ["Traversal.FileModule"]]
 
   for label <- @corpus["cases"] do
@@ -32,7 +36,7 @@ defmodule Sobelow.TraceCorpusTest do
       assert result["ruleId"] == @sink["rule"]
       assert result["level"] == "warning"
       assert [loc] = result["locations"]
-      assert site(loc) == {@sink["file"], @sink["line"], @sink["column"]}
+      assert site(loc) == {@sink["file"], @sink["line"], @column}
       assert_fingerprints(result)
 
       {text, _} = scan_io(@app, [format: "txt", verbose: true] ++ @only)
