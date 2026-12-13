@@ -3,6 +3,9 @@ defmodule Sobelow.Identity do
 
   alias Sobelow.Utils
 
+  @scope [:arity, :module, :name, :visibility]
+  @call [:arity, :module, :name, :kind]
+
   # Exact duplicates cannot be distinguished reliably across edits. Include
   # both count and ordinal so adding or removing a copy requires re-review.
   def assign(findings, root) do
@@ -18,7 +21,7 @@ defmodule Sobelow.Identity do
       |> Enum.sort_by(&{&1.vuln_line_no, &1.vuln_col_no})
       |> Enum.with_index(1)
       |> Enum.map(fn {finding, index} ->
-        id = "v2:" <> digest({key, count, index})
+        id = "v2:" <> digest([key, value(count), value(index)])
         %{finding | semantic_id: id}
       end)
     end)
@@ -52,7 +55,8 @@ defmodule Sobelow.Identity do
     %{
       "confidence" => Atom.to_string(finding.confidence),
       "basis" => Atom.to_string(finding.evidence),
-      "path_digest" => if(paths != [], do: digest(paths))
+      "path_digest" =>
+        if(paths != [], do: digest(:erlang.term_to_binary(paths, minor_version: 1)))
     }
   end
 
@@ -65,9 +69,40 @@ defmodule Sobelow.Identity do
 
     # No line, column, confidence, display text or trace. In particular,
     # Config.Secrets retains only the key and the redacted source marker.
-    {finding.rule.id(), finding.path, finding.scope, strip(finding.fun_name), finding.call,
-     finding.argument, strip(finding.vuln_source), strip(finding.vuln_variable),
-     Enum.sort(for {k, v} <- attributes, do: {k, strip(v)})}
+    fields = [
+      value(finding.rule.id()),
+      value(finding.path),
+      signature(finding.scope, @scope),
+      value(strip(finding.fun_name)),
+      signature(finding.call, @call),
+      value(finding.argument),
+      value(strip(finding.vuln_source)),
+      value(strip(finding.vuln_variable)),
+      value(Enum.sort(for {k, v} <- attributes, do: {k, strip(v)}))
+    ]
+
+    # Preserve the v2 external term format {{fields...}, count, index}.
+    # Both tuples use SMALL_TUPLE_EXT. Count and index follow after grouping.
+    [<<131, 104, 3, 104, length(fields)>>, fields]
+  end
+
+  # OTP 25 and 26+ enumerate these atom keys differently. Even :deterministic
+  # puts :kind before :module, invalidating existing reviews. Emit MAP_EXT
+  # in the reference order and omit any new display fields from identity.
+  defp signature(nil, _), do: value(nil)
+
+  defp signature(signature, fields) do
+    pairs =
+      for name <- fields,
+          {:ok, item} <- [Map.fetch(signature, name)],
+          do: [value(name), value(item)]
+
+    [<<116, length(pairs)::32>>, pairs]
+  end
+
+  defp value(term) do
+    <<131, bytes::binary>> = :erlang.term_to_binary(term, minor_version: 1)
+    bytes
   end
 
   defp strip(term) do
@@ -77,8 +112,7 @@ defmodule Sobelow.Identity do
     end)
   end
 
-  defp digest(term) do
-    :crypto.hash(:sha256, :erlang.term_to_binary(term, minor_version: 1))
-    |> Base.encode16(case: :lower)
+  defp digest(bytes) do
+    :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
   end
 end
