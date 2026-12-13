@@ -6,7 +6,10 @@ defmodule Sobelow.Identity do
   # Exact duplicates cannot be distinguished reliably across edits. Include
   # both count and ordinal so adding or removing a copy requires re-review.
   def assign(findings, root) do
+    root = prefixes(root)
+
     findings
+    |> Enum.map(&%{&1 | path: relative(&1.filename, root)})
     |> Enum.group_by(&key(&1, root))
     |> Enum.flat_map(fn {key, group} ->
       count = length(group)
@@ -16,16 +19,25 @@ defmodule Sobelow.Identity do
       |> Enum.with_index(1)
       |> Enum.map(fn {finding, index} ->
         id = "v2:" <> digest({key, count, index})
-        %{finding | semantic_id: id, path: relative(finding.filename, root)}
+        %{finding | semantic_id: id}
       end)
     end)
   end
 
-  def relative(path, root) do
-    if Path.type(path) == :absolute do
-      Path.relative_to(path, Path.expand(root))
-    else
-      String.replace_prefix(path, Utils.normalize_path(root) <> "/", "")
+  # Legacy findings can contain either a display path or an absolute path
+  # with its leading slash removed. Normalize both only for the v2 view.
+  defp prefixes(root) do
+    absolute = Path.expand(root)
+    {absolute, Utils.normalize_path(absolute) <> "/", Utils.normalize_path(root) <> "/"}
+  end
+
+  def relative(path, root) when is_binary(root), do: relative(path, prefixes(root))
+
+  def relative(path, {absolute, expanded, display}) do
+    cond do
+      Path.type(path) == :absolute -> Path.relative_to(path, absolute)
+      String.starts_with?(path, expanded) -> String.replace_prefix(path, expanded, "")
+      true -> String.replace_prefix(path, display, "")
     end
   end
 
@@ -38,8 +50,8 @@ defmodule Sobelow.Identity do
 
     # No line, column, confidence, display text or trace. In particular,
     # Config.Secrets retains only the key and the redacted source marker.
-    {finding.rule.id(), relative(finding.filename, root), finding.scope, strip(finding.fun_name),
-     finding.call, finding.argument, strip(finding.vuln_source), strip(finding.vuln_variable),
+    {finding.rule.id(), finding.path, finding.scope, strip(finding.fun_name), finding.call,
+     finding.argument, strip(finding.vuln_source), strip(finding.vuln_variable),
      Enum.sort(for {k, v} <- attributes, do: {k, strip(v)})}
   end
 

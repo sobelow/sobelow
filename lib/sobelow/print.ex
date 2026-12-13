@@ -43,13 +43,24 @@ defmodule Sobelow.Print do
   def text(finding, headers, root, verbose) do
     metadata = headers || default_headers(finding)
 
-    extra =
-      if verbose,
-        do: code_lines(finding.fun_source, finding.vuln_source, finding.code_flows, root),
-        else: []
+    extra = if verbose, do: context_lines(finding, root), else: []
 
     header = finding_header(finding.type, finding.confidence)
     Enum.join([header] ++ metadata ++ extra ++ [finding_break()], "\n")
+  end
+
+  # A TLS option can share a config statement with credentials. Do not
+  # display the surrounding statement, even if Config.Secrets was filtered.
+  # Original nodes remain available to the historical fingerprint functions.
+  defp context_lines(%{rule: rule, filename: path} = finding, root)
+       when rule in [Sobelow.Config.TLSVerify, Sobelow.Config.WeakTLS] do
+    if "config" in Path.split(path) or match?({:config, _, _}, finding.fun_source),
+      do: [],
+      else: code_lines(finding.fun_source, finding.vuln_source, finding.code_flows, root)
+  end
+
+  defp context_lines(finding, root) do
+    code_lines(finding.fun_source, finding.vuln_source, finding.code_flows, root)
   end
 
   defp default_headers(finding) do

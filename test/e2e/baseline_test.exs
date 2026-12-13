@@ -229,4 +229,33 @@ defmodule Sobelow.BaselineTest do
     assert Enum.map(report.suppressed, & &1.reason) == [:inline, :inline]
     assert length(Jason.decode!(Report.render(report, "json-v2"))["suppressed"]) == 2
   end
+
+  test "absolute and relative roots name the same v2 findings while retaining historical aliases" do
+    relative = fixture_path("all_rules") |> Path.relative_to_cwd()
+    assert {:ok, a} = Sobelow.scan(root: relative)
+    assert {:ok, b} = Sobelow.scan(root: Path.expand(relative))
+
+    assert Enum.sort(Enum.map(a.findings, & &1.semantic_id)) ==
+             Enum.sort(Enum.map(b.findings, & &1.semantic_id))
+
+    assert Enum.all?(a.findings, &String.starts_with?(&1.path, ["lib/", "config/"]))
+
+    scan_io("all_rules", format: "sarif")
+    original = for {_, entries} <- Sobelow.FindingLog.log(), {_, row, _} <- entries, do: row
+    project = if Path.type(fixture_path("all_rules")) == :absolute, do: b, else: a
+
+    assert Enum.sort(Enum.map(project.findings, & &1.fingerprint)) ==
+             Enum.sort(Enum.map(original, & &1.fingerprint))
+  end
+
+  test "an excluded script review remains unexamined", %{root: root, review_file: file} do
+    File.write!(Path.join(root, "lib/example.exs"), "File.read(input)")
+    {:ok, a} = Sobelow.scan(root: root, include_scripts: true)
+    script = Enum.find(a.findings, &(&1.path == "lib/example.exs"))
+    {:ok, bytes} = Baseline.export(a, @review)
+    File.write!(file, bytes)
+    {:ok, b} = Sobelow.scan(root: root, baseline: @name, as_of: ~D[2030-01-01])
+    assert b.baseline.unexamined == [script.semantic_id]
+    assert b.baseline.stale == []
+  end
 end
