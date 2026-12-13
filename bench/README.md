@@ -1,5 +1,8 @@
 # Scan benchmarks
 
+See the [cutover checks and migration guide](CUTOVER.md) for the current
+default, historical command comparisons and fallback instructions.
+
 For rule authoring, confidence, evidence and review compatibility, start
 with [the extension and quality comparison](EVOLUTION.md). Run
 `bash bench/evolution.sh` after `mix deps.get` from a trusted checkout with
@@ -153,8 +156,9 @@ normalizes root paths in filenames and trace steps and canonicalizes maps
 before hashing. Older captures can have path-dependent trace hashes. Run the
 same branch harness from both trees to distinguish those from real changes.
 
-Select `--engine legacy` (default), `--engine next` (fresh) or `--engine reuse`
-(unchanged files using the same immutable snapshot). The two new paths also
+The benchmark script defaults to `--engine legacy`. Use `--engine next`
+for a fresh scan or `--engine reuse` for unchanged files using the same
+immutable snapshot. The two new paths also
 require complete scans and hash `json-v2` evidence outside the timed region.
 Use `--reference` to compare unchanged reuse with a fresh capture. For a
 candidate expected to change findings, collect a separate reference first

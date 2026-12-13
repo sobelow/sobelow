@@ -2,13 +2,31 @@
 
 ## Unreleased
 
-  * Add an opt-in `--engine next` and `Sobelow.scan/1`. The default remains
-    `legacy`. All 47 active checks return findings through a shared registry
-    and keep their existing `run/N` entry points, names and SARIF IDs.
+  * **Default change.** The Mix task and escript use the offline `next` engine.
+    Pass `--engine legacy` for the fallback. `Sobelow.scan/1` provides the
+    isolated API. `Sobelow.run/0` keeps its existing behavior. All 47 active
+    checks keep their `run/N` entry points, names and SARIF IDs.
+  * The default requires an explicit `--out` path on each invocation and
+    rejects unknown ignore names. `--save-config` omits the output path.
+    `--diff` compares the current scan directly. `--mark-skip-all` requires
+    a complete scan and writes the existing skip format. Edit historical
+    skips one application at a time, separately from v2 baseline actions.
+  * Report unreadable directories, link cycles and missing explicitly
+    selected routers as incomplete coverage. Account for unreadable umbrella
+    children and protect their configuration and skip files from report writes.
+    Skip special files without waiting for a writer. Discover HTML templates
+    in both `web` and `lib`.
+    An ancestor named `mix/tasks` no longer excludes the project.
+  * Include `defimpl` and `defprotocol` beside ordinary modules. This can
+    add findings without shifting existing line numbers. Keep independent
+    scalar field choices separate during flow analysis. A truncated set of
+    branches can no longer establish that an argument is a fixed literal.
   * On `next`, grade checked arguments using bounded request paths independently
     of output. Helper calls can change confidence. `--threshold` filters display
     while `--exit` considers all unsuppressed findings. Strict partial scans
     render available findings before exiting 2. Empty and failed scans exit 2.
+    SARIF marks incomplete runs unsuccessful. Compact and Flycheck results
+    follow the report's stable location order, which can change line ordering.
   * On `next`, follow statically selected `Map.fetch!/2` fields and distinguish
     LiveView event paths from plain expressions in external templates. This
     can change confidence, review status and CI exits. The refinement keeps

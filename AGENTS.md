@@ -11,14 +11,14 @@ Sobelow is a security-focused static analyser for Elixir and Phoenix. It parses
 source to AST with `Code.string_to_quoted/2`, walks it with `Macro.prewalk/3`
 looking for known-dangerous shapes, and reports findings with a confidence level.
 
-Both command-line entry points select `legacy` by default and accept `--engine next`.
+Both command-line entry points default to `next`. Keep `--engine legacy` as the fallback.
 
 - `mix sobelow` — the Mix task (`lib/mix/tasks/sobelow.ex`)
 - an escript — same module, via `main/1`
 
-`Sobelow.scan/1` runs the isolated engine directly. Keep the default selection
-and existing CLI contracts intact during the comparison. Run the two-executable
-comparison from this checkout as described in `bench/README.md`.
+`Sobelow.scan/1` runs the isolated engine directly. `Sobelow.run/0` retains
+the legacy environment and named collectors. Test unflagged invocations and
+the explicit fallback. See `bench/CUTOVER.md` for the qualification commands.
 
 ## Layout
 
@@ -38,7 +38,8 @@ lib/
     snapshot.ex             Caller-owned, content-keyed local artifacts
     render/                 Legacy fields, machine formats and versioned JSON
     scan.ex                 Scan-local cache, settings, diagnostics and statistics
-    scan/discovery.ex       Source discovery, file/module metadata, router selection
+    scan/source_tree.ex     Source enumeration, cycle detection and unreadable paths
+    scan/discovery.ex       File/module metadata and router selection
     skip_file.ex            Skip-file loading, sorting and persistence
     version_check.ex        Optional version notification, cache and HTTP boundary
     parse.ex                Compatible entry points for shared AST helpers
@@ -248,6 +249,10 @@ when changing review behavior.
   decoded JSON report. Helpers: `findings/1`, `finding_modules/1`,
   `findings_for/2`, `scan_io/2` for raw stdout/stderr, `temp_fixture_file/3` for
   files that must not be committed in a broken state.
+- The shared fixture harness runs the isolated scan before the fallback can
+  write skips. It compares occurrences, hashes, paths and JSON, and checks
+  the evidence for changed grades. For an intentional difference, use
+  `Sobelow.scan/1` and an explicit fallback invocation and assert the delta.
 - These tests must be `async: false` — the scan pipeline uses named processes and
   application env. Isolated scans also have a concurrent-request stress test.
   Run the standalone smoke script separately because some ExUnit cases

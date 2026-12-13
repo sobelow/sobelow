@@ -27,10 +27,11 @@ defmodule Mix.Tasks.Sobelow do
   * `--include-scripts` - Scan `.exs` files and the `scripts/` and `priv/` directories
   * `--details -d` - Get module details
   * `--all-details` - Get all module details
-  * `--private` - Skip update checks
+  * `--private` - Disable update checks on legacy. The default engine runs offline.
   * `--summary` - Print file scan counts on stderr
   * `--strict` - Return 2 for a partial scan after reporting available results
   * `--out PATH` - Write a report to an explicit path relative to the working directory
+  * `--diff FILE` - Compare the current report with a saved report in the same format
   * `--mark-skip-all` - Mark displayed findings as skippable after a complete single-project scan
   * `--clear-skip` - Clear configuration added by `--mark-skip-all`
   * `--legacy-skips` - Append to `.sobelow-skips` instead of rewriting it sorted
@@ -38,8 +39,10 @@ defmodule Mix.Tasks.Sobelow do
   * `--router` - Specify router location
   * `--no-router` - Scan a project that has no Phoenix router, suppressing the
   "cannot find the router" warning. Equivalent to `--router :none`
-  * `--exit` - Return non-zero exit status
-  * `--threshold` - Only return findings at or above a given confidence level
+  * `--exit [low|medium|high]` - Return 1 for any unsuppressed finding at this level or higher.
+    Bare `--exit` means `low`. Empty or failed scans on `next` return 2.
+  * `--threshold` - Display findings at or above this level. On `next` this filter
+    does not affect the `--exit` decision.
   * `--format` - Specify findings output format (`txt`, `json`, `sarif`, `github`,
   `quiet`, `compact`, `flycheck`, or `json-v2` with the next engine)
   * `--quiet` - Return no output if there are no findings
