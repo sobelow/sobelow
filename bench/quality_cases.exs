@@ -25,8 +25,19 @@ defmodule Sobelow.Benchmark.QualityCases do
     end
   end
 
-  # SARIF is available on the frozen build too. Compare the actual end
-  # location and multiplicity, not a count of nonempty codeFlows arrays.
+  def request_origin do
+    file = "lib/page_controller.ex"
+
+    [line] =
+      for {text, index} <- Path.join(@root, file) |> File.stream!() |> Enum.with_index(1),
+          String.trim(text) == "# origin request",
+          do: index + 1
+
+    {file, line}
+  end
+
+  # SARIF is available on the frozen build too. Check source, destination
+  # and argument as well as the number of results at each labeled site.
   def score(%{"runs" => [run]}) do
     unless match?(
              [%{"executionSuccessful" => true, "toolExecutionNotifications" => []}],
@@ -36,6 +47,7 @@ defmodule Sobelow.Benchmark.QualityCases do
     end
 
     labels = labels()
+    origin = request_origin()
     rows = Enum.group_by(Map.fetch!(run, "results"), &site/1)
     if Map.keys(rows) -- Enum.map(labels, & &1.site) != [], do: raise("unlabeled result")
 
@@ -50,7 +62,7 @@ defmodule Sobelow.Benchmark.QualityCases do
 
         if result && result["level"] not in ["error", "warning"], do: raise("unknown SARIF level")
         high = result["level"] == "error"
-        traced = trace?(result)
+        traced = trace?(result, label, origin)
 
         met =
           case label.class do
@@ -104,19 +116,28 @@ defmodule Sobelow.Benchmark.QualityCases do
        }),
        do: {file, line}
 
-  defp trace?(%{"codeFlows" => flows, "locations" => [location]}) do
-    unless flows != [] and Enum.all?(flows, &path_to?(&1, position(location))) do
-      raise "incomplete trace or incorrect destination"
+  defp trace?(%{"codeFlows" => flows, "locations" => [location]}, label, origin) do
+    unless flows != [] and Enum.all?(flows, &valid_path?(&1, position(location), label, origin)) do
+      raise "incomplete trace or wrong origin, destination or argument for #{label.name}"
     end
 
     true
   end
 
-  defp trace?(_), do: false
+  defp trace?(_, _, _), do: false
 
-  defp path_to?(%{"threadFlows" => [%{"locations" => [_, _ | _] = steps}]}, target) do
-    position(List.last(steps)["location"]) == target
+  defp valid_path?(
+         %{"threadFlows" => [%{"locations" => [first, _ | _] = steps}]},
+         target,
+         label,
+         origin
+       ) do
+    last = List.last(steps)["location"]
+
+    (label.class != "request" or position(first["location"]) == origin) and
+      position(last) == target and
+      String.ends_with?(last["message"]["text"], "argument #{label.argument + 1} here")
   end
 
-  defp path_to?(_, _), do: false
+  defp valid_path?(_, _, _, _), do: false
 end

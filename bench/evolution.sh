@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run from a trusted scanner checkout after mix deps.get. All builds and
+# the historical patch stay in a temporary directory. No target Mix tasks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+repo=$PWD
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395
+draft=65303a51f60c675046fc35b3ecc55765d568ac94
+export MIX_ENV=prod MIX_DEPS_PATH="$repo/deps"
+unset MIX_BUILD_PATH MIX_BUILD_ROOT
+
+mkdir "$work/base" "$work/draft" "$work/current"
+git archive "$base" | tar -x -C "$work/base"
+git archive "$draft" | tar -x -C "$work/draft"
+cp -R lib mix.exs mix.lock "$work/current/"
+for dir in base draft current; do
+  (cd "$work/$dir" && mix escript.build) >&2
+done
+
+flags=(--private --no-config --no-router --root "$repo/test/fixtures/apps/quality" --format sarif)
+"$work/base/sobelow" "${flags[@]}" > "$work/base.sarif"
+"$work/draft/sobelow" --engine next "${flags[@]}" > "$work/draft.sarif"
+"$work/current/sobelow" --engine legacy "${flags[@]}" > "$work/legacy.sarif"
+"$work/current/sobelow" --engine next "${flags[@]}" > "$work/next.sarif"
+
+# Only after collecting the independent report, add the historical probe
+# first without and then with its dedicated argument index.
+(
+  cd "$work/base"
+  git init --quiet
+  index=lib/sobelow/parse/flow/eval.ex
+  git apply --exclude="$index" "$repo/bench/base-probe.patch"
+  mix escript.build
+  cp sobelow "$work/registered"
+  git apply --include="$index" "$repo/bench/base-probe.patch"
+  mix escript.build
+) >&2
+jason="$work/current/_build/prod/lib/jason/ebin"
+elixir -pa "$jason" bench/extension_test.exs --compare "$work/registered" "$work/base/sobelow" >&2
+elixir -pa "$jason" bench/quality.exs --verify \
+  "$work/base.sarif" "$work/draft.sarif" "$work/legacy.sarif" "$work/next.sarif"
