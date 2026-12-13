@@ -1,6 +1,7 @@
 defmodule Sobelow.Engine do
   @moduledoc false
 
+  alias Sobelow.Evidence
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
   alias Sobelow.Program.Script
   alias Sobelow.{ScanError, SkipFile}
@@ -65,7 +66,11 @@ defmodule Sobelow.Engine do
       FunctionAnalysis.with_fun(fun, fn ->
         Enum.flat_map(checks, fn check ->
           args = arguments(check, fun, meta, root)
-          findings = invoke(check, args, meta.filename) |> Enum.map(&Script.original(&1, meta))
+
+          findings =
+            invoke(check, args, meta.filename, fn finding ->
+              finding |> Evidence.grade(fun, meta) |> Script.original(meta)
+            end)
 
           if check in skips or Registry.category(check) in skips,
             do: Enum.map(findings, &%{&1 | suppression: :inline}),
@@ -98,13 +103,15 @@ defmodule Sobelow.Engine do
     end
   end
 
-  defp invoke(check, args, file) do
-    Scan.protect(file, inspect(check), [], fn ->
+  defp invoke(check, args, file, prepare \\ &Function.identity/1) do
+    Scan.protect(file, check, [], fn ->
       findings = apply(check, :findings, args)
       Scan.checked()
 
       Enum.map(findings, fn finding ->
-        Finding.fetch_fingerprint(%{finding | rule: check})
+        %{finding | rule: check, evidence: Evidence.basis(check)}
+        |> prepare.()
+        |> Finding.fetch_fingerprint()
       end)
     end)
   end

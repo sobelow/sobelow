@@ -4,16 +4,25 @@ defmodule Sobelow.Parse.Flow.Value do
   # An alternative stores a shape tag at [] and individual fields at key paths.
   # Flat paths bound copying on code such as x = {x, x}. Keep branch alternatives
   # separate so a tag from one tuple cannot select the payload of another.
-  @variants 8
-  @fields 128
-  @depth 12
+  alias Sobelow.Parse.Flow.Limits
+  @variants Limits.bound(:variants)
+  @fields Limits.bound(:fields)
+  @depth Limits.bound(:field_depth)
+  @steps Limits.bound(:steps)
   def unknown, do: tag(:unknown)
   def input, do: [%{[] => {:input, []}}]
   def input(site), do: tag({:input, [{:input_site, site, []}]})
   def literal(value), do: [%{[] => {:literal, value}}]
   def tag(shape), do: [%{[] => shape}]
 
-  def union(values), do: values |> Enum.concat() |> Enum.uniq() |> Enum.take(@variants)
+  def union(values), do: values |> Enum.concat() |> Enum.uniq() |> bounded()
+
+  defp bounded(values) when length(values) > @variants do
+    Limits.reached(:variants)
+    Enum.take(values, @variants)
+  end
+
+  defp bounded(values), do: values
 
   def aggregate(tag, entries) do
     Enum.reduce(entries, tag(tag), fn {key, value}, acc -> put(acc, key, value) end)
@@ -25,15 +34,21 @@ defmodule Sobelow.Parse.Flow.Value do
         for {path, entry} <- container, not match?([^key | _], path), into: %{}, do: {path, entry}
 
       if map_size(base) + map_size(replacement) > @fields do
+        Limits.reached(:fields)
         %{[] => :unknown}
       else
         Enum.reduce(replacement, base, fn {path, entry}, fields ->
-          if length(path) < @depth, do: Map.put(fields, [key | path], entry), else: fields
+          if length(path) < @depth do
+            Map.put(fields, [key | path], entry)
+          else
+            Limits.reached(:field_depth)
+            fields
+          end
         end)
       end
     end
     |> Enum.uniq()
-    |> Enum.take(@variants)
+    |> bounded()
   end
 
   def field(values, key) do
@@ -52,9 +67,15 @@ defmodule Sobelow.Parse.Flow.Value do
   def step(values, location) do
     Enum.map(values, fn shape ->
       Map.new(shape, fn
-        {key, {:input, trail}} when length(trail) < 48 -> {key, {:input, [location | trail]}}
-        {key, {:input, _}} -> {key, :unknown}
-        entry -> entry
+        {key, {:input, trail}} when length(trail) < @steps ->
+          {key, {:input, [location | trail]}}
+
+        {key, {:input, _}} ->
+          Limits.reached(:steps)
+          {key, :unknown}
+
+        entry ->
+          entry
       end)
     end)
   end
@@ -119,7 +140,7 @@ defmodule Sobelow.Parse.Flow.Value do
   def text(values) do
     case Enum.flat_map(values, &trails/1) do
       [] -> unknown()
-      trails -> for trail <- Enum.take(Enum.uniq(trails), @variants), do: %{[] => {:input, trail}}
+      trails -> for trail <- bounded(Enum.uniq(trails)), do: %{[] => {:input, trail}}
     end
   end
 

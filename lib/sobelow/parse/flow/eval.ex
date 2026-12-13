@@ -2,7 +2,8 @@ defmodule Sobelow.Parse.Flow.Eval do
   @moduledoc false
 
   alias Sobelow.{Finding, Lexical}
-  alias Sobelow.Parse.Flow.{Branches, LiveView, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Branches, Limits, LiveView, Pattern, Value}
+  alias Sobelow.Scan
   alias Sobelow.Traversal.FileModule
 
   def entry(%{visibility: :def, body: {:ok, body}} = fun, functions, {flows, sockets}) do
@@ -22,7 +23,9 @@ defmodule Sobelow.Parse.Flow.Eval do
 
         {result, _, state} =
           Lexical.with_context(fun.scope, fn ->
-            eval(body, env, ctx, %{flows: flows, fuel: 256})
+            Limits.at(fun, fn ->
+              eval(body, env, ctx, %{flows: flows, fuel: Limits.bound(:helper_calls)})
+            end)
           end)
 
         {state.flows, LiveView.returned(fun, result, sockets)}
@@ -199,7 +202,8 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   defp dispatch(node, args, values, ctx, st) do
     {module, name} = target(node, length(args), ctx)
-    st = record(node, args, values, ctx, st, sink_indexes(name))
+    indexes = if Scan.next?(), do: :all, else: sink_indexes(name)
+    st = record(node, args, values, ctx, st, indexes)
     key = {module, name, length(args)}
     target = Map.get(ctx.functions, key)
 
@@ -242,11 +246,20 @@ defmodule Sobelow.Parse.Flow.Eval do
        ) do
     visible? = vis == :def or (module == ctx.fun.module and is_atom(elem(node, 0)))
 
-    visible? and st.fuel > 0 and length(ctx.stack) < 12 and
-      key not in ctx.stack and Enum.all?(params, &Pattern.supported?/1)
+    cond do
+      not visible? or key in ctx.stack -> false
+      st.fuel <= 0 -> stop(:helper_calls)
+      length(ctx.stack) >= Limits.bound(:helper_depth) -> stop(:helper_depth)
+      true -> Enum.all?(params, &Pattern.supported?/1)
+    end
   end
 
   defp callable?(_, _, _, _, _), do: false
+
+  defp stop(kind) do
+    Limits.reached(kind)
+    false
+  end
 
   defp invoke(fun, node, args, values, ctx, st) do
     sig = "#{fun.name}/#{fun.arity}"
@@ -301,8 +314,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     {value, st}
   end
 
-  # Checks resolve the owner and select the argument again when they attach
-  # evidence to an actual finding. Avoid indexing every call in the project.
+  # Limit the legacy SARIF pass to its original set of modeled arguments.
   defp sink_indexes(name) when name in [:query, :query!], do: [0, 1]
   defp sink_indexes(:stream), do: [0, 1]
   defp sink_indexes(:send_file), do: [2]
@@ -314,11 +326,11 @@ defmodule Sobelow.Parse.Flow.Eval do
     flows =
       Enum.zip(args, values)
       |> Enum.with_index()
-      |> Enum.filter(fn {_, i} -> i in indexes end)
+      |> Enum.filter(fn {_, i} -> indexes == :all or i in indexes end)
       |> Enum.reduce(st.flows, fn {{arg, v}, i}, acc ->
         case Value.trails(v) do
           [] ->
-            acc
+            observe(acc, ctx.fun, node, i, v)
 
           [trail | _] ->
             trail = from_source(Enum.reverse(trail), ctx.source)
@@ -336,6 +348,24 @@ defmodule Sobelow.Parse.Flow.Eval do
 
     %{st | flows: flows}
   end
+
+  # Record a fixed argument only if every observed visit to this private
+  # function agrees. An unknown visit invalidates a previous literal summary.
+  defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
+    if Scan.next?() do
+      literal? = values != [] and Enum.all?(values, &match?(%{[] => {:literal, _}}, &1))
+
+      update_in(
+        acc,
+        [Access.key(file, %{}), Access.key(:fixed, %{}), Access.key({index, node}, true)],
+        &(&1 and literal?)
+      )
+    else
+      acc
+    end
+  end
+
+  defp observe(acc, _, _, _, _), do: acc
 
   defp from_source([{file, line, _, _} | _] = trail, {file, line, _, _}), do: trail
   defp from_source(trail, source), do: [source | trail]

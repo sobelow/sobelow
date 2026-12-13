@@ -6,32 +6,32 @@ defmodule Sobelow.Registry do
   @groups [
     {Sobelow.XSS,
      [
-       {Sobelow.XSS.SendResp, :function},
-       {Sobelow.XSS.ContentType, :function},
-       {Sobelow.XSS.Raw, :render},
-       {Sobelow.XSS.HTML, :function}
+       {Sobelow.XSS.SendResp, {:function, 2}},
+       {Sobelow.XSS.ContentType, {:function, 1}},
+       {Sobelow.XSS.Raw, {:render, 0}},
+       {Sobelow.XSS.HTML, {:function, 1}}
      ]},
     {Sobelow.SQL,
      [
        {Sobelow.SQL.Query, :function},
-       {Sobelow.SQL.Stream, :function}
+       {Sobelow.SQL.Stream, {:function, 1}}
      ]},
     {Sobelow.Traversal,
      [
-       {Sobelow.Traversal.SendFile, :function},
+       {Sobelow.Traversal.SendFile, {:function, 2}},
        {Sobelow.Traversal.FileModule, :function},
-       {Sobelow.Traversal.SendDownload, :function}
+       {Sobelow.Traversal.SendDownload, {:function, 1}}
      ]},
     {Sobelow.RCE,
      [
-       {Sobelow.RCE.EEx, :function},
-       {Sobelow.RCE.CodeModule, :function},
+       {Sobelow.RCE.EEx, {:function, 0}},
+       {Sobelow.RCE.CodeModule, {:function, 0}},
        {Sobelow.RCE.File, :function},
        {Sobelow.RCE.Compile, :function}
      ]},
     {Sobelow.Misc,
      [
-       {Sobelow.Misc.BinToTerm, :function}
+       {Sobelow.Misc.BinToTerm, {:function, 0}}
      ]},
     {Sobelow.Config,
      [
@@ -48,15 +48,15 @@ defmodule Sobelow.Registry do
      ]},
     {Sobelow.CI,
      [
-       {Sobelow.CI.System, :function},
-       {Sobelow.CI.OS, :function}
+       {Sobelow.CI.System, {:function, 0}},
+       {Sobelow.CI.OS, {:function, 0}}
      ]},
     {Sobelow.DOS,
      [
-       {Sobelow.DOS.StringToAtom, :function},
-       {Sobelow.DOS.ListToAtom, :function},
-       {Sobelow.DOS.BinToAtom, :function},
-       {Sobelow.DOS.DecodeAtoms, :function},
+       {Sobelow.DOS.StringToAtom, {:function, 0}},
+       {Sobelow.DOS.ListToAtom, {:function, 0}},
+       {Sobelow.DOS.BinToAtom, {:function, 0}},
+       {Sobelow.DOS.DecodeAtoms, {:function, 0}},
        {Sobelow.DOS.Consult, :function},
        {Sobelow.DOS.ModuleConcat, :function},
        {Sobelow.DOS.Zip, :function},
@@ -101,7 +101,22 @@ defmodule Sobelow.Registry do
   def lookup(name), do: Map.get(@lookup, name)
   def active?(name), do: Map.has_key?(@active, name)
   def category(module), do: Map.fetch!(@parents, module)
-  def input(module), do: Map.fetch!(@inputs, module)
+
+  def input(module) do
+    case Map.fetch!(@inputs, module) do
+      {input, _} -> input
+      input -> input
+    end
+  end
+
+  # SQL and two-path file calls set their own argument on the finding.
+  def argument(module) do
+    case Map.fetch!(@inputs, module) do
+      {_, index} -> index
+      _ -> nil
+    end
+  end
+
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 
   def ignored(only, ignore) do

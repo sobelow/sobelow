@@ -21,6 +21,7 @@ defmodule Sobelow.SourceFactsTest do
     file = temp_fixture_file("no_router", "scripts/example.exs", source)
     temp_fixture_file("no_router", "priv/module.exs", "defmodule Empty do end")
     temp_fixture_file("no_router", "lib/empty.exs", "")
+    temp_fixture_file("no_router", "lib/broken.exs", "def incomplete(")
 
     assert {:ok, %{findings: []}} = Sobelow.scan(root: root)
     assert {:ok, report} = Sobelow.scan(root: root, include_scripts: true)
@@ -41,6 +42,19 @@ defmodule Sobelow.SourceFactsTest do
                include_scripts: true,
                ignore_files: ["scripts/example.exs"]
              )
+  end
+
+  test "a single definition in a block can receive a skip without rewriting literals" do
+    temp_fixture_file("no_router", "lib/only.ex", """
+    defmodule Only do
+      # sobelow_skip ["Traversal"]
+      def read(p), do: File.read(p)
+    end
+    """)
+
+    {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), skip: true)
+    assert report.findings == []
+    assert [%{reason: :inline}] = report.suppressed
   end
 
   test "shared lexical facts cover sources and config exactly once per scan" do
