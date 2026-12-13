@@ -18,71 +18,45 @@ defmodule Sobelow.Config.HSTS do
 
   use Sobelow.Finding
 
-  def run(dir_path, configs) do
-    Enum.each(configs, fn conf ->
-      unless Enum.member?(@ignored_files, conf) do
-        path = dir_path <> conf
+  def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 
-        statuses =
-          Config.effective_app_configs(path)
-          |> Enum.map(fn options ->
-            https = Config.setting_status(Keyword.get(options, :https))
-            hsts = Config.hsts_status(Keyword.get(options, :force_ssl))
+  @doc false
+  def findings(dir_path, configs) do
+    Enum.flat_map(configs -- @ignored_files, fn conf ->
+      path = dir_path <> conf
 
-            cond do
-              https == :disabled or hsts == :enabled -> :enabled
-              https == :unknown or hsts == :unknown -> :unknown
-              true -> :disabled
-            end
-          end)
+      statuses =
+        Config.effective_app_configs(path)
+        |> Enum.map(fn options ->
+          https = Config.setting_status(Keyword.get(options, :https))
+          hsts = Config.hsts_status(Keyword.get(options, :force_ssl))
 
-        cond do
-          :disabled in statuses -> add_finding(path, :medium)
-          :unknown in statuses -> add_finding(path, :low)
-          true -> nil
-        end
+          cond do
+            https == :disabled or hsts == :enabled -> :enabled
+            https == :unknown or hsts == :unknown -> :unknown
+            true -> :disabled
+          end
+        end)
+
+      cond do
+        :disabled in statuses -> [finding(path, :medium)]
+        :unknown in statuses -> [finding(path, :low)]
+        true -> []
       end
     end)
   end
 
-  defp add_finding(file, confidence) do
+  defp finding(file, confidence) do
     reason = "HSTS configuration details could not be found in `#{Path.basename(file)}`."
 
-    finding =
-      %Finding{
-        type: @finding_type,
-        filename: Utils.normalize_path(file),
-        fun_source: nil,
-        vuln_source: reason,
-        vuln_line_no: 0,
-        vuln_col_no: 0,
-        confidence: confidence
-      }
-      |> Finding.fetch_fingerprint()
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        # No function, line, or variable applies to a missing HSTS setting, so
-        # the header alone is the whole finding.
-        Sobelow.log_finding(finding, [])
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
+    %Finding{
+      type: @finding_type,
+      filename: Utils.normalize_path(file),
+      fun_source: nil,
+      vuln_source: reason,
+      vuln_line_no: 0,
+      vuln_col_no: 0,
+      confidence: confidence
+    }
   end
 end

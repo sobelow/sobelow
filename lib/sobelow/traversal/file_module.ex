@@ -46,30 +46,37 @@ defmodule Sobelow.Traversal.FileModule do
   def path_indexes(name) when name in @double_file_funcs, do: [0, 1]
   def path_indexes(_), do: []
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
-    Enum.each(@file_funcs ++ @double_file_funcs, fn file_func ->
-      "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
-      |> Finding.init(meta_file.filename, confidence)
-      |> Finding.multi_from_def(
-        fun,
-        parse_def(fun, file_func),
-        Flow.for_argument(meta_file, 0)
-      )
-      |> Enum.each(&Print.add_finding(&1))
-    end)
+    first =
+      Enum.flat_map(@file_funcs ++ @double_file_funcs, fn file_func ->
+        "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
+        |> Finding.init(meta_file.filename, confidence)
+        |> Finding.multi_from_def(
+          fun,
+          parse_def(fun, file_func),
+          Flow.for_argument(meta_file, 0),
+          0
+        )
+      end)
 
-    Enum.each(@double_file_funcs, fn file_func ->
-      "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
-      |> Finding.init(meta_file.filename, confidence)
-      |> Finding.multi_from_def(
-        fun,
-        parse_second_def(fun, file_func),
-        Flow.for_argument(meta_file, 1)
-      )
-      |> Enum.each(&Print.add_finding(&1))
-    end)
+    second =
+      Enum.flat_map(@double_file_funcs, fn file_func ->
+        "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
+        |> Finding.init(meta_file.filename, confidence)
+        |> Finding.multi_from_def(
+          fun,
+          parse_second_def(fun, file_func),
+          Flow.for_argument(meta_file, 1),
+          1
+        )
+      end)
+
+    first ++ second
   end
 
   def parse_def(fun, type) do

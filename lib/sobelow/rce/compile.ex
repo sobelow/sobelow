@@ -27,18 +27,21 @@ defmodule Sobelow.RCE.Compile do
   @file_functions [:compile_file, :require_file]
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
     Finding.init(@finding_type, meta_file.filename, confidence)
     |> Finding.multi_from_def(fun, parse_def(fun))
-    |> Enum.each(fn finding ->
+    |> Enum.map(fn finding ->
       confidence =
         if file_call?(finding.vuln_source),
           do: if(finding.confidence == :high, do: :medium, else: :low),
           else: finding.confidence
 
-      Print.add_finding(%{finding | confidence: confidence})
+      %{finding | confidence: confidence}
     end)
   end
 

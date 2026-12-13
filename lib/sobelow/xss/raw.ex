@@ -23,13 +23,18 @@ defmodule Sobelow.XSS.Raw do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file, _, nil) do
-    run_direct(fun, meta_file)
+  def run(fun, meta_file, root, controller) do
+    findings(fun, meta_file, root, controller) |> Print.add_findings(__MODULE__)
   end
 
-  def run(fun, meta_file, _web_root, controller) do
-    run_direct(fun, meta_file)
+  @doc false
+  def findings(fun, meta_file, _, nil), do: direct(fun, meta_file)
 
+  def findings(fun, meta_file, _web_root, controller) do
+    direct(fun, meta_file) ++ rendered(fun, meta_file, controller)
+  end
+
+  defp rendered(fun, meta_file, controller) do
     {vars, _, {fun_name, line_no}} = parse_render_def(fun)
     filename = meta_file.filename
 
@@ -50,7 +55,7 @@ defmodule Sobelow.XSS.Raw do
     # here would make later correlations depend on worker order and filtering.
     templates = if paths == [], do: %{}, else: Sobelow.MetaLog.get_templates(paths)
 
-    Enum.each(vars, fn {finding, {template, ref_vars, vars}} ->
+    Enum.flat_map(vars, fn {finding, {template, ref_vars, vars}} ->
       template = template_name(template)
 
       {raw_funs, template_path} = get_rf_tp(templates, filename, controller, template)
@@ -59,28 +64,27 @@ defmodule Sobelow.XSS.Raw do
         uses = Enum.group_by(Parse.template_raw_uses(raw_funs.raw), &elem(&1, 0), &elem(&1, 1))
         assigns = Enum.map(ref_vars, &{&1, :high}) ++ Enum.map(vars, &{&1, :medium})
         report_assigns(assigns, uses, template_path, finding, base)
+      else
+        []
       end
     end)
   end
 
   defp report_assigns(assigns, uses, template, render, base) do
-    Enum.each(assigns, fn {name, confidence} ->
-      var = "@#{name}"
-
-      if calls = Map.get(uses, var) do
-        finding = %{
-          base
-          | vuln_source: render,
-            vuln_variable: var,
-            vuln_line_no: Parse.get_fun_line(render),
-            vuln_col_no: Parse.get_fun_column(render),
-            confidence: confidence,
-            code_flows: template_flows(base.filename, render, template, calls, var)
-        }
-
-        add_finding(Finding.fetch_fingerprint(finding), template)
-      end
-    end)
+    for {name, confidence} <- assigns,
+        var = "@#{name}",
+        calls = Map.get(uses, var) do
+      %{
+        base
+        | vuln_source: render,
+          vuln_variable: var,
+          vuln_line_no: Parse.get_fun_line(render),
+          vuln_col_no: Parse.get_fun_column(render),
+          confidence: confidence,
+          attributes: %{template: Utils.normalize_path(template)},
+          code_flows: template_flows(base.filename, render, template, calls, var)
+      }
+    end
   end
 
   defp template_flows(filename, render, template, calls, var) do
@@ -98,7 +102,7 @@ defmodule Sobelow.XSS.Raw do
     end
   end
 
-  defp run_direct(fun, meta_file) do
+  defp direct(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
     inline = Parse.get_heex_raw_funs(fun, Map.get(meta_file, :file_path, meta_file.filename))
 
@@ -116,7 +120,6 @@ defmodule Sobelow.XSS.Raw do
       raw_findings(fun, inline),
       LiveView.raw_flows(raw, assigns, meta_file.filename)
     )
-    |> Enum.each(&Print.add_finding(&1))
   end
 
   defp template_name(template) when is_atom(template), do: Atom.to_string(template) <> ".html"
@@ -178,39 +181,5 @@ defmodule Sobelow.XSS.Raw do
       end)
 
     {vars ++ inline_vars, params, declaration}
-  end
-
-  defp add_finding(finding, template) do
-    t_name = Utils.normalize_path(template)
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          variable: "#{finding.vuln_variable}",
-          template: "#{t_name}",
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, [
-          Print.finding_file_name(finding.filename),
-          Print.finding_line(finding.vuln_source),
-          Print.finding_fun_metadata(finding.fun_name, finding.fun_line_no),
-          "Template: #{t_name} - #{finding.vuln_variable}"
-        ])
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
   end
 end

@@ -33,19 +33,22 @@ defmodule Sobelow.Config.Headers do
 
   use Sobelow.Finding
 
-  def run(router) do
+  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
     Config.get_unskipped_pipelines(router, __MODULE__)
     |> Stream.filter(&vuln_pipeline?/1)
-    |> Enum.each(&add_finding(&1, finding))
+    |> Enum.map(&pipeline_finding(&1, finding))
   end
 
   defp vuln_pipeline?(pipeline) do
     Config.vuln_pipeline?(pipeline, :headers)
   end
 
-  defp add_finding({:pipeline, _, [pipeline_name, _]} = pipeline, finding) do
+  defp pipeline_finding({:pipeline, _, [pipeline_name, _]} = pipeline, finding) do
     %{
       finding
       | vuln_source: pipeline_name,
@@ -53,42 +56,8 @@ defmodule Sobelow.Config.Headers do
         vuln_col_no: Parse.get_fun_column(pipeline),
         fun_source: pipeline,
         fun_name: pipeline_name,
+        attributes: %{pipeline: pipeline_name},
         confidence: :high
     }
-    |> add_finding()
-  end
-
-  defp add_finding(%Finding{} = finding) do
-    finding = Finding.fetch_fingerprint(finding)
-    file_header = "File: #{finding.filename}"
-    pipeline_header = "Pipeline: #{finding.fun_name}"
-    line_header = "Line: #{finding.vuln_line_no}"
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          pipeline: finding.fun_name,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(
-          finding,
-          [file_header, pipeline_header, line_header]
-        )
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
   end
 end

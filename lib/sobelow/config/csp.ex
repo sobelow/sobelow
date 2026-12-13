@@ -45,13 +45,17 @@ defmodule Sobelow.Config.CSP do
 
   use Sobelow.Finding
 
-  def run(router) do
+  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(router) do
     meta_file = Parse.ast(router) |> Parse.get_meta_funs()
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
     Config.get_unskipped_pipelines(router, __MODULE__)
     |> Enum.map(&check_vuln_pipeline(&1, meta_file))
-    |> Enum.each(&maybe_add_finding(&1, finding))
+    |> Enum.map(&pipeline_finding(&1, finding))
+    |> Enum.reject(&is_nil/1)
   end
 
   def check_vuln_pipeline({:pipeline, _, [_name, [do: block]]} = pipeline, meta_file) do
@@ -112,7 +116,7 @@ defmodule Sobelow.Config.CSP do
     end
   end
 
-  defp maybe_add_finding(
+  defp pipeline_finding(
          {true, confidence, plug, {:pipeline, _, [pipeline_name, _]} = pipeline},
          finding
        ) do
@@ -123,44 +127,10 @@ defmodule Sobelow.Config.CSP do
         vuln_col_no: Parse.get_fun_column(plug),
         fun_source: pipeline,
         fun_name: pipeline_name,
+        attributes: %{pipeline: pipeline_name},
         confidence: confidence
     }
-    |> add_finding()
   end
 
-  defp maybe_add_finding(_, _), do: nil
-
-  defp add_finding(%Finding{} = finding) do
-    finding = Finding.fetch_fingerprint(finding)
-    file_header = "File: #{finding.filename}"
-    pipeline_header = "Pipeline: #{finding.fun_name}"
-    line_header = "Line: #{finding.vuln_line_no}"
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          pipeline: finding.fun_name,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(
-          finding,
-          [file_header, pipeline_header, line_header]
-        )
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
-  end
+  defp pipeline_finding(_, _), do: nil
 end

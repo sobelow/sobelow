@@ -32,7 +32,10 @@ defmodule Sobelow.Config.CSRFRoute do
 
   @state_changing_methods [:post, :put, :patch, :delete]
 
-  def run(router) do
+  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
     router
@@ -42,7 +45,6 @@ defmodule Sobelow.Config.CSRFRoute do
     |> Stream.flat_map(&route_findings(&1, finding))
     # Sort for deterministic txt-format output
     |> Enum.sort()
-    |> Enum.each(&add_finding/1)
   end
 
   def route_findings(scope, finding) do
@@ -70,6 +72,7 @@ defmodule Sobelow.Config.CSRFRoute do
         vuln_line_no: Parse.get_fun_line(fun),
         vuln_col_no: Parse.get_fun_column(fun),
         fun_name: get_action(fun),
+        attributes: %{route: get_action(fun)},
         confidence: :high
     }
 
@@ -77,40 +80,6 @@ defmodule Sobelow.Config.CSRFRoute do
   end
 
   defp put_finding_details(_, acc, _), do: acc
-
-  defp add_finding(%Finding{} = finding) do
-    finding = Finding.fetch_fingerprint(finding)
-    file_header = "File: #{finding.filename}"
-    action_header = "Action: #{finding.fun_name}"
-    line_header = "Line: #{finding.vuln_line_no}"
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          route: finding.fun_name,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(
-          finding,
-          [file_header, action_header, line_header]
-        )
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
-  end
 
   def combine_scopes(scopes) do
     scopes

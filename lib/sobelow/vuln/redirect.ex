@@ -21,20 +21,25 @@ defmodule Sobelow.Vuln.Redirect do
   # versions of Phoenix wouldn't support - will leave for now to reflect CVE
   @vuln_vsn ~w(1.0.0 1.0.1 1.0.2 1.0.3 1.0.4 1.1.0 1.1.1 1.1.2 1.1.3 1.1.4 1.1.5 1.1.6 1.2.0 1.2.1 1.3.0-rc.0)
 
-  def run(root) do
+  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(root) do
     case Vuln.dependency_version(root, "phoenix") do
-      {plug_conf, vsn} when vsn in @vuln_vsn ->
-        Vuln.print_finding(
-          plug_conf,
-          vsn,
-          "Phoenix",
-          "Arbitrary URL Redirect",
-          "CVE-2017-1000163",
-          "Redirect"
-        )
+      {file, version} when version in @vuln_vsn ->
+        [
+          Vuln.finding(
+            file,
+            version,
+            "Phoenix",
+            "Arbitrary URL Redirect",
+            "CVE-2017-1000163",
+            "Redirect"
+          )
+        ]
 
       _ ->
-        nil
+        []
     end
   end
 end

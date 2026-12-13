@@ -29,12 +29,14 @@ defmodule Sobelow.XSS.SendResp do
   alias Sobelow.XSS.ContentDisposition
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     Finding.init(@finding_type, meta_file.filename, nil)
     |> Finding.multi_from_def(fun, parse_def(fun))
     |> Stream.map(&set_confidence/1)
     |> Stream.reject(&nil_confidence?/1)
-    |> Enum.each(&Print.add_finding(&1))
   end
 
   def parse_def(fun) do

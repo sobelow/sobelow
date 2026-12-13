@@ -35,6 +35,19 @@ defmodule Sobelow.EngineContractTest do
     alias Sobelow.Registry
     modules = Sobelow.finding_modules()
     assert length(modules) == 47
+
+    for module <- modules do
+      assert Code.ensure_loaded?(module)
+
+      arity =
+        %{function: 2, render: 4, config: 2, tls: 3, router: 1, endpoint: 1, dependency: 1}[
+          Registry.input(module)
+        ]
+
+      assert function_exported?(module, :findings, arity)
+      assert function_exported?(module, :run, arity)
+    end
+
     assert Enum.flat_map(Registry.categories(), &Registry.checks/1) == modules
     assert Enum.uniq(Registry.names()) == Registry.names()
     assert Enum.all?(Registry.names(), &Registry.active?/1)

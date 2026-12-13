@@ -25,12 +25,16 @@ defmodule Sobelow.Crypto do
   @doc false
   # Report each `{call, label, confidence}` from a check's `parse_def`.
   def add_findings(results, fun, meta_file, finding_type) do
+    findings(results, fun, meta_file, finding_type) |> Sobelow.Print.add_findings()
+  end
+
+  @doc false
+  def findings(results, fun, meta_file, finding_type) do
     {params, declaration} = Sobelow.Parse.get_fun_declaration(fun)
 
-    Enum.each(results, fn {call, label, confidence} ->
+    Enum.flat_map(results, fn {call, label, confidence} ->
       Sobelow.Finding.init(finding_type, meta_file.filename, confidence)
       |> Sobelow.Finding.multi_from_def(fun, {[{call, label}], params, declaration})
-      |> Enum.each(&Sobelow.Print.add_finding/1)
     end)
   end
 

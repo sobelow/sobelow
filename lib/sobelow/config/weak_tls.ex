@@ -25,8 +25,12 @@ defmodule Sobelow.Config.WeakTLS do
   use Sobelow.Finding
   alias Sobelow.Config.TLSOptions
 
-  def run(dir_path, configs, files) do
-    TLSOptions.run(__MODULE__, @finding_type, dir_path, configs, files)
+  def run(dir_path, configs, files),
+    do: findings(dir_path, configs, files) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(dir_path, configs, files) do
+    TLSOptions.findings(__MODULE__, @finding_type, dir_path, configs, files)
   end
 
   @doc false

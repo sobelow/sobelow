@@ -16,12 +16,14 @@ defmodule Sobelow.SQL.Stream do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
     Finding.init(@finding_type, meta_file.filename, confidence)
     |> Finding.multi_from_def(fun, parse_sql_def(fun), Parse.Flow.for_argument(meta_file, 1))
-    |> Enum.each(&Print.add_finding(&1))
   end
 
   ## stream(repo, sql, params \\ [], opts \\ [])
