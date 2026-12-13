@@ -12,6 +12,10 @@ defmodule Sobelow.FunctionAnalysisTest do
     ~S|def read(path \\ File.read("default")), do: File.read(path)|,
     "def read(path), do: :erlang.binary_to_atom(path)",
     "def read(path), do: Enum.map(path, &:erlang.binary_to_atom/1)",
+    "def read(path), do: path |> :erlang.binary_to_atom(:utf8)",
+    "def read(path), do: path |> read |> File.read()",
+    "def read(path), do: path |> custom(do: read(path))",
+    "def read(path), do: path |> :invalid",
     "def read(path), do: read(read(path))"
   ]
 

@@ -164,10 +164,27 @@ defmodule Sobelow.Parse.Calls do
   defp legacy_funs(fun, type, module),
     do: get_aliased_funs_of_type(fun, type, module) ++ get_funs_of_type(fun, type)
 
+  # A function can be checked for dozens of different calls. Group the
+  # right-hand sides once, retaining original nodes and traversal order.
+  defp pipe_targets(fun, type) do
+    targets =
+      Sobelow.FunctionAnalysis.fetch(fun, :pipe_targets, fn ->
+        fun
+        |> get_pipe_funs()
+        |> Enum.map(fn {:|>, _, [_, call]} -> call end)
+        |> Enum.group_by(&target_name/1)
+      end)
+
+    Map.get(targets, type, [])
+  end
+
+  defp target_name({{:., _, [_, name]}, _, _}), do: name
+  defp target_name({name, _, _}), do: name
+  defp target_name(_), do: nil
+
   defp get_funs_from_pipe(fun, type, module) do
     fun
-    |> get_pipe_funs()
-    |> Enum.map(fn {_, _, opts} -> Enum.at(opts, 1) end)
+    |> pipe_targets(type)
     |> Enum.flat_map(fn node ->
       case module do
         nil ->
@@ -201,8 +218,8 @@ defmodule Sobelow.Parse.Calls do
   end
 
   def get_erlang_funs_from_pipe(fun, type, module) do
-    get_pipe_funs(fun)
-    |> Enum.map(fn {_, _, opts} -> Enum.at(opts, 1) end)
+    fun
+    |> pipe_targets(type)
     |> Enum.flat_map(fn node ->
       get_piped_erlang_aliased_funs_of_type(node, type, module) ++
         get_piped_erlang_imported_funs(node, type, module)
