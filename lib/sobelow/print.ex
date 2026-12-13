@@ -29,65 +29,53 @@ defmodule Sobelow.Print do
   end
 
   def do_print_finding_metadata(%Finding{} = finding) do
-    IO.puts(finding_header(finding.type, finding.confidence))
-    IO.puts(finding_file_name(finding.filename))
-    IO.puts(finding_line(finding.vuln_line_no))
-    maybe_print_finding_fun_metadata(finding.fun_name, finding.fun_line_no)
-    IO.puts(finding_variable(finding.vuln_variable))
-    maybe_print_code(finding.fun_source, finding.vuln_source, finding.code_flows)
-    IO.puts(finding_break())
+    do_print_custom_finding_metadata(finding, nil)
   end
 
   def do_print_custom_finding_metadata(%Finding{} = finding, headers) do
-    IO.puts(finding_header(finding.type, finding.confidence))
-
-    Enum.each(headers, fn header ->
-      IO.puts(header)
-    end)
-
-    maybe_print_code(finding.fun_source, finding.vuln_source, finding.code_flows)
-    IO.puts(finding_break())
+    finding
+    |> text(headers, Sobelow.Scan.normalized_root(), Sobelow.get_env(:verbose))
+    |> IO.puts()
   end
 
-  def log_compact_finding(%Finding{} = finding) do
-    details = "#{finding.type} - #{finding.filename}:#{finding.vuln_line_no}"
+  def text(finding, headers, root, verbose) do
+    metadata = headers || default_headers(finding)
 
+    extra =
+      if verbose,
+        do: code_lines(finding.fun_source, finding.vuln_source, finding.code_flows, root),
+        else: []
+
+    header = finding_header(finding.type, finding.confidence)
+    Enum.join([header] ++ metadata ++ extra ++ [finding_break()], "\n")
+  end
+
+  defp default_headers(finding) do
+    function =
+      if finding.fun_name == "",
+        do: [],
+        else: [finding_fun_metadata(finding.fun_name, finding.fun_line_no)]
+
+    [finding_file_name(finding.filename), finding_line(finding.vuln_line_no)] ++
+      function ++ [finding_variable(finding.vuln_variable)]
+  end
+
+  def compact(finding) do
+    {color, _} = finding_confidence(finding.confidence)
+    "#{color}[+]#{IO.ANSI.reset()} #{finding.type} - #{finding.filename}:#{finding.vuln_line_no}"
+  end
+
+  def flycheck(finding), do: "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
+
+  def log_compact_finding(%Finding{} = finding), do: log_line(finding, &compact/1)
+  def log_flycheck_finding(%Finding{} = finding), do: log_line(finding, &flycheck/1)
+
+  defp log_line(finding, render) do
     Sobelow.log_finding(finding)
-    print_compact_finding(finding, details)
-  end
 
-  defp print_compact_finding(finding, details) do
     if Sobelow.loggable?(finding, finding.confidence) do
-      do_print_compact_finding(details, finding.confidence)
+      IO.puts(render.(finding))
     end
-  end
-
-  defp do_print_compact_finding(details, severity) do
-    sev =
-      case severity do
-        :high -> IO.ANSI.red()
-        :medium -> IO.ANSI.yellow()
-        :low -> IO.ANSI.green()
-      end
-
-    IO.puts("#{sev}[+]#{IO.ANSI.reset()} #{details}")
-  end
-
-  def log_flycheck_finding(%Finding{} = finding) do
-    details = "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
-
-    Sobelow.log_finding(finding)
-    print_flycheck_finding(finding, details)
-  end
-
-  defp print_flycheck_finding(finding, details) do
-    if Sobelow.loggable?(finding, finding.confidence) do
-      do_print_flycheck_finding(details, finding.confidence)
-    end
-  end
-
-  defp do_print_flycheck_finding(details, _confidence) do
-    IO.puts(details)
   end
 
   def log_json_finding(%Finding{} = finding) do
@@ -124,6 +112,9 @@ defmodule Sobelow.Print do
     finding_fun_metadata(fun_name, line_no) |> IO.puts()
   end
 
+  def finding_fun_metadata({_, _, _} = name, line_no),
+    do: finding_fun_metadata(Macro.to_string(name), line_no)
+
   def finding_fun_metadata(fun_name, line_no) do
     "Function: #{fun_name}:#{line_no}"
   end
@@ -150,20 +141,23 @@ defmodule Sobelow.Print do
 
   def maybe_print_code(fun, finding, flows \\ []) do
     if Sobelow.get_env(:verbose) do
-      Enum.each(flows, &print_code_flow/1)
-      print_code(fun, finding)
+      Enum.each(code_lines(fun, finding, flows, Sobelow.Scan.normalized_root()), &IO.puts/1)
     end
   end
 
-  defp print_code_flow(steps) do
-    root = Sobelow.Scan.normalized_root()
-    IO.puts("\nPossible path")
+  defp code_lines(fun, finding, flows, root) do
+    paths =
+      Enum.flat_map(flows, fn steps ->
+        ["\nPossible path" | Enum.map(steps, &location(&1, root))]
+      end)
 
-    Enum.each(steps, fn {file, line, column, message} ->
-      file = Path.relative_to(file, root)
-      position = Enum.take_while([line, column], &(is_integer(&1) and &1 > 0))
-      IO.puts("  #{Enum.join([file | position], ":")}  #{message}")
-    end)
+    paths ++ List.wrap(snippet(fun, finding))
+  end
+
+  defp location({file, line, column, message}, root) do
+    file = Path.relative_to(file, root)
+    position = Enum.take_while([line, column], &(is_integer(&1) and &1 > 0))
+    "  #{Enum.join([file | position], ":")}  #{message}"
   end
 
   def get_sev(params, var) do
@@ -204,26 +198,21 @@ defmodule Sobelow.Print do
     end
   end
 
-  def print_code(nil, nil), do: nil
-  def print_code(nil, :highlight_all), do: nil
-
-  def print_code(nil, out) when is_binary(out) do
-    IO.puts("\n")
-    IO.puts(out)
-  end
-
-  def print_code(fun, :highlight_all) do
-    IO.puts("\n")
-    IO.puts(IO.ANSI.light_magenta() <> Macro.to_string(fun) <> IO.ANSI.reset())
-  end
-
   def print_code(fun, find) do
-    {ast, highlights} = highlight_variables(fun, find)
-    code_string = Macro.to_string(ast)
-    highlighted_code = add_highlights(code_string, highlights)
+    if code = snippet(fun, find), do: IO.puts(code)
+  end
 
-    IO.puts("\n")
-    IO.puts(highlighted_code)
+  defp snippet(nil, nil), do: nil
+  defp snippet(nil, :highlight_all), do: nil
+  defp snippet(nil, out) when is_binary(out), do: "\n\n" <> out
+
+  defp snippet(fun, :highlight_all) do
+    "\n\n" <> IO.ANSI.light_magenta() <> Macro.to_string(fun) <> IO.ANSI.reset()
+  end
+
+  defp snippet(fun, find) do
+    {ast, highlights} = highlight_variables(fun, find)
+    "\n\n" <> add_highlights(Macro.to_string(ast), highlights)
   end
 
   defp highlight_variables(fun, find) do
