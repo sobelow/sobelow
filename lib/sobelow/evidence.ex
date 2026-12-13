@@ -25,12 +25,13 @@ defmodule Sobelow.Evidence do
     paths = Flow.for_argument(meta, index) |> Map.get(node, finding.code_flows)
     finding = %{finding | argument: index, code_flows: paths, call: Calls.describe(fun, node)}
     fixed = get_in(meta, [:argument_flows, :fixed, {index, node}])
+    policy = finding.rule.confidence_policy(finding)
 
     cond do
       is_nil(index) -> finding
       Lexical.uncertain?(node) -> %{finding | evidence: :ambiguous_owner, confidence: :low}
-      paths != [] -> traced(finding)
-      finding.confidence_policy == :rule -> %{finding | evidence: :rule}
+      paths != [] -> traced(finding, policy)
+      policy == :rule -> %{finding | evidence: :rule}
       fixed -> %{finding | confidence: :low, evidence: :literal_argument}
       match?({:defp, _, _}, fun) -> private_argument(finding)
       finding.confidence == :high -> %{finding | evidence: :parameter}
@@ -40,10 +41,10 @@ defmodule Sobelow.Evidence do
 
   # Keep the proof even when an individual result has a confidence ceiling
   # or its rule grades something independent of provenance.
-  defp traced(finding) do
-    confidence = if finding.confidence_policy == :infer, do: :high, else: finding.confidence
-    %{finding | evidence: :request_path, confidence: confidence}
-  end
+  defp traced(finding, :infer), do: %{finding | evidence: :request_path, confidence: :high}
+
+  defp traced(finding, policy) when policy in [:rule, :ceiling],
+    do: %{finding | evidence: :request_path}
 
   defp private_argument(finding) do
     grade = if finding.confidence == :high, do: :medium, else: finding.confidence
