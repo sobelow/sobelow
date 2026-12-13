@@ -4,7 +4,10 @@ defmodule Sobelow.Print do
   alias Sobelow.Render.Fields
 
   def add_findings(findings, rule \\ nil) do
-    Enum.each(findings, fn finding -> add_finding(%{finding | rule: rule || finding.rule}) end)
+    # The legacy collector predates the structured evidence basis.
+    Enum.each(findings, fn finding ->
+      add_finding(%{finding | rule: rule || finding.rule, evidence: nil})
+    end)
   end
 
   def add_finding(%Finding{suppression: :inline}), do: :ok

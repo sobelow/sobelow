@@ -9,6 +9,9 @@ defmodule Sobelow.Misc.ChoiceProbe do
 
   def run(fun, meta), do: findings(fun, meta) |> Print.add_findings(__MODULE__)
 
+  def confidence_policy(%{vuln_source: {_, _, [:preview, _]}}), do: :rule
+  def confidence_policy(_), do: :infer
+
   def findings(fun, meta) do
     # Choice.pick(label, value)
     matches = Parse.get_fun_vars_and_meta(fun, 1, :pick, [:Choice])
@@ -18,7 +21,7 @@ defmodule Sobelow.Misc.ChoiceProbe do
     |> Enum.map(fn
       %{vuln_source: {_, _, [:preview, _]}} = finding ->
         # The preview mode changes the grade even when the argument has a path.
-        Map.merge(finding, %{confidence: :medium, confidence_policy: :rule})
+        %{finding | confidence: :medium}
 
       finding ->
         finding

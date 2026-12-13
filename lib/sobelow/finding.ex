@@ -22,7 +22,6 @@ defmodule Sobelow.Finding do
     :semantic_id,
     :path,
     :suppression,
-    confidence_policy: :infer,
     attributes: %{},
     code_flows: []
   ]
@@ -210,7 +209,11 @@ defmodule Sobelow.Finding do
         }
       end
 
-      defoverridable details: 0
+      @doc false
+      @spec confidence_policy(struct()) :: :infer | :ceiling | :rule
+      def confidence_policy(_finding), do: :infer
+
+      defoverridable details: 0, confidence_policy: 1
     end
   end
 end
