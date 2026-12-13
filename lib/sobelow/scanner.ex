@@ -6,7 +6,6 @@ defmodule Sobelow.Scanner do
   alias Sobelow.Fingerprint
   alias Sobelow.MetaLog
   alias Sobelow.Misc.BinToTerm
-  alias Sobelow.Parse.UncheckedTerms
   alias Sobelow.Scan
   alias Sobelow.Scan.Discovery
   alias Sobelow.SkipFile
@@ -43,31 +42,21 @@ defmodule Sobelow.Scanner do
     allowed = allowed -- [Config, Vuln]
 
     scan_workers(project.files, fn meta_file ->
-      BinToTerm.with_file(fn ->
-        Enum.each(meta_file.scan_contexts, fn context ->
-          local_terms =
-            if Sobelow.Misc in allowed do
-              UncheckedTerms.local_functions(context.functions)
-            else
-              nil
-            end
+      Enum.each(meta_file.scan_contexts, fn context ->
+        context_meta =
+          Map.merge(
+            Map.take(meta_file, [:filename, :file_path, :live_renders]),
+            Map.drop(context, [:functions])
+          )
 
-          context_meta =
-            Map.merge(
-              Map.take(meta_file, [:filename, :file_path, :live_renders]),
-              Map.drop(context, [:functions])
-            )
-            |> Map.put(:local_terms, local_terms)
-
-          Enum.each(context.functions, fn {fun, lexical} ->
-            get_fun_vulns(fun, Map.put(context_meta, :lexical, lexical), project_root, allowed)
-          end)
+        Enum.each(context.functions, fn {fun, lexical} ->
+          get_fun_vulns(fun, Map.put(context_meta, :lexical, lexical), project_root, allowed)
         end)
       end)
     end)
 
-    if project.terms && BinToTerm in Sobelow.allowed_checks(Sobelow.Misc, [BinToTerm]) do
-      BinToTerm.project_handoffs(project.terms)
+    if Sobelow.Misc in allowed and BinToTerm in Sobelow.allowed_checks(Sobelow.Misc, [BinToTerm]) do
+      project.files |> BinToTerm.project_findings() |> Enum.each(&Sobelow.Print.add_finding/1)
     end
 
     if Sobelow.XSS in allowed do
