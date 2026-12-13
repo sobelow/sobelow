@@ -41,7 +41,7 @@ defmodule Sobelow.Scan.Discovery do
         []
       end
 
-    if source_paths == [] and lib_paths == [] and extra_paths == [] do
+    if source_paths == [] and lib_paths == [] and extra_paths == [] and not Scan.next?() do
       raise Sobelow.ScanError,
             "No source files were found under the scan root. Check --root and source path options."
     end
@@ -62,7 +62,10 @@ defmodule Sobelow.Scan.Discovery do
 
     {files, templates} =
       if Sobelow.code_flows?(),
-        do: Flow.attach(files, template_meta_files),
+        do:
+          Scan.protect(project_root, :flow, {files, template_meta_files}, fn ->
+            Flow.attach(files, template_meta_files)
+          end),
         else: {files, template_meta_files}
 
     %{
@@ -141,7 +144,10 @@ defmodule Sobelow.Scan.Discovery do
     Utils.template_files(root)
     |> Sobelow.Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Sobelow.Scan.map(&get_template_meta/1)
+    |> Scan.map(fn path ->
+      Scan.protect(path, :template, nil, fn -> get_template_meta(path) end)
+    end)
+    |> Enum.reject(&is_nil/1)
     |> Map.new()
   end
 
@@ -168,7 +174,8 @@ defmodule Sobelow.Scan.Discovery do
     paths
     |> Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Sobelow.Scan.map(&get_file_meta/1)
+    |> Scan.map(fn path -> Scan.protect(path, :source, nil, fn -> get_file_meta(path) end) end)
+    |> Enum.reject(&is_nil/1)
   end
 
   defp get_file_meta(filename) do
@@ -234,7 +241,7 @@ defmodule Sobelow.Scan.Discovery do
     please use the `--router` flag to specify the router's location.
     """
 
-    if !router_disabled?(), do: IO.puts(:stderr, message)
+    if !router_disabled?(), do: Scan.warn(message, :missing_router)
 
     [Sobelow.Config.CSRF, Sobelow.Config.CSRFRoute, Sobelow.Config.Headers, Sobelow.Config.CSP]
   end

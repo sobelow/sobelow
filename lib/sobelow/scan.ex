@@ -67,10 +67,31 @@ defmodule Sobelow.Scan do
     ignored = Enum.uniq(Sobelow.ignored_modules() ++ ignored_checks)
     {_, ignored_fingerprints} = Sobelow.Fingerprint.value()
 
+    :ets.insert(current(), Enum.map(ignored_fingerprints, &{{:ignored_fingerprint, &1}, true}))
+    bind(categories, env, ignored)
+  end
+
+  def configure_request(request, project \\ %{}) do
+    env = %{
+      engine: :next,
+      root: request.root,
+      app_name: Map.get(project, :app_name),
+      ignored_files: Enum.map(request.ignore_files, &Path.expand(&1, request.root)),
+      skip: request.skip,
+      include_scripts: request.include_scripts,
+      include_mix_tasks: request.include_mix_tasks,
+      router: request.router,
+      # Strictness is evaluated after all diagnostics have been collected.
+      strict: false
+    }
+
+    ignored = Sobelow.Registry.ignored(request.only, request.ignore)
+    bind(Sobelow.Registry.categories(), env, ignored ++ Map.get(project, :ignored_checks, []))
+  end
+
+  defp bind(categories, env, ignored) do
     checks =
       Map.new(categories, fn category -> {category, category.finding_modules() -- ignored} end)
-
-    :ets.insert(current(), Enum.map(ignored_fingerprints, &{{:ignored_fingerprint, &1}, true}))
 
     options = %{
       env: env,
@@ -82,6 +103,44 @@ defmodule Sobelow.Scan do
     :ets.insert(current(), {:options, options})
     Process.put(@options_key, options)
     :ok
+  end
+
+  def next?, do: match?(%{env: %{engine: :next}}, Process.get(@options_key))
+
+  def warn(message, status \\ :warning, file \\ nil) do
+    if next?() do
+      diagnostic = %{file: file, status: status, message: String.trim(message)}
+      :ets.insert(current(), {{:diagnostic, diagnostic}, true})
+    else
+      IO.puts(:stderr, message)
+    end
+  end
+
+  # A rule failure must be observable without including the term that caused
+  # it. Parser exceptions can contain snippets of sensitive configuration.
+  def protect(file, stage, fallback, fun) do
+    fun.()
+  rescue
+    error ->
+      if next?() do
+        warn("#{stage} failed (#{inspect(error.__struct__)})", :analysis_error, file)
+        fallback
+      else
+        reraise error, __STACKTRACE__
+      end
+  end
+
+  def checked, do: count(current(), :checks_run)
+
+  def index_templates(templates) do
+    :ets.insert(current(), Enum.map(templates, fn {path, data} -> {{:template, path}, data} end))
+  end
+
+  def templates(paths) do
+    for path <- paths,
+        {_, data} <- :ets.lookup(current(), {:template, path}),
+        into: %{},
+        do: {path, data}
   end
 
   def env(key) do
@@ -220,6 +279,9 @@ defmodule Sobelow.Scan do
         end
       )
 
+    extra =
+      if table, do: :ets.select(table, [{{{:diagnostic, :"$1"}, true}, [], [:"$1"]}]), else: []
+
     diagnostics =
       files
       |> Enum.flat_map(fn
@@ -229,7 +291,8 @@ defmodule Sobelow.Scan do
         _ ->
           []
       end)
-      |> Enum.sort_by(& &1.file)
+      |> Enum.concat(extra)
+      |> Enum.sort_by(&{&1.file, &1.status, &1.message})
 
     %{counts: Map.put(counts, :discovered, length(files)), diagnostics: diagnostics}
   end

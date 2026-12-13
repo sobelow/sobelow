@@ -12,6 +12,18 @@ defmodule Sobelow do
   alias Sobelow.IO, as: MixIO
   alias Sobelow.Utils
 
+  @doc """
+  Scan a project locally using the isolated engine. Returns a report with
+  diagnostics, suppression decisions and CI status. Invalid requests return
+  `{:error, %Sobelow.ScanError{}}`. No CLI state is read or updated.
+
+      {:ok, report} = Sobelow.scan(root: ".", only: ["Traversal"], exit: :high)
+      Sobelow.Report.visible(report)
+  """
+  @spec scan(Sobelow.Request.t() | keyword()) ::
+          {:ok, Sobelow.Report.t()} | {:error, Sobelow.ScanError.t()}
+  defdelegate scan(request), to: Sobelow.Engine
+
   def run do
     Sobelow.Scanner.run(@submodules, @v)
   end
@@ -168,11 +180,8 @@ defmodule Sobelow do
 
   @doc false
   def code_flows? do
-    case output_format() do
-      "sarif" -> true
-      "txt" -> get_env(:verbose) == true
-      _ -> false
-    end
+    Sobelow.Scan.next?() or output_format() == "sarif" or
+      (output_format() == "txt" and get_env(:verbose) == true)
   end
 
   def get_env(key), do: Sobelow.Scan.env(key)

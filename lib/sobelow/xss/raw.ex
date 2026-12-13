@@ -53,7 +53,8 @@ defmodule Sobelow.XSS.Raw do
 
     # Every render sees the same prepared evidence. Consuming raw expressions
     # here would make later correlations depend on worker order and filtering.
-    templates = if paths == [], do: %{}, else: Sobelow.MetaLog.get_templates(paths)
+    lookup = Map.get(meta_file, :templates, &Sobelow.MetaLog.get_templates/1)
+    templates = if paths == [], do: %{}, else: lookup.(paths)
 
     Enum.flat_map(vars, fn {finding, {template, ref_vars, vars}} ->
       template = template_name(template)

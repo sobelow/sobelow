@@ -65,9 +65,10 @@ defmodule Sobelow.Config do
           []
 
         {:error, reason} ->
-          IO.puts(
-            :stderr,
-            "Could not read #{dir_path}: #{:file.format_error(reason)}; skipping config files."
+          Sobelow.Scan.warn(
+            "Could not read #{dir_path}: #{:file.format_error(reason)}; skipping config files.",
+            :unreadable,
+            dir_path
           )
 
           []
