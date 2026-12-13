@@ -11,6 +11,10 @@
     through assignments, helper arguments and returns, and statically resolved
     project modules. The analysis tracks map fields, tuple positions and
     branches to the checked path or SQL text argument.
+  * LiveView `handle_params/3` can trace a URL field through a project helper
+    to an existing file or SQL finding. SARIF and verbose text show the field,
+    including fields bound in a callback pattern. Finding locations, confidence
+    and skip fingerprints stay unchanged.
   * SARIF XSS findings link controller render assignments to matching `raw`
     calls in templates. LiveView findings can also trace an event payload
     through an assign on the returned socket to its use in inline or colocated HEEx.
