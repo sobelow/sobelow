@@ -197,8 +197,9 @@ defmodule Mix.Tasks.Sobelow do
     Enum.each(settings, fn {key, value} -> set_env(key, value) end)
 
     if function_exported?(Mix, :ensure_application!, 1) do
-      Mix.ensure_application!(:ssl)
-      Mix.ensure_application!(:inets)
+      # Older Mix releases do not export this function. Keep the call
+      # dynamic as well as guarded so compiling a downstream check is clean.
+      Enum.each([:ssl, :inets], &apply(Mix, :ensure_application!, [&1]))
     end
 
     cond do
