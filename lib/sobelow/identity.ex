@@ -41,6 +41,21 @@ defmodule Sobelow.Identity do
     end
   end
 
+  # A finding can keep its identity while its caller changes. Compare the
+  # reviewed evidence separately, without recording raw traces in a baseline.
+  def review_context(finding, root) do
+    paths =
+      for steps <- finding.code_flows do
+        for {file, _line, _column, message} <- steps, do: {relative(file, root), message}
+      end
+
+    %{
+      "confidence" => Atom.to_string(finding.confidence),
+      "basis" => Atom.to_string(finding.evidence),
+      "path_digest" => if(paths != [], do: digest(paths))
+    }
+  end
+
   defp key(finding, root) do
     attributes =
       case finding.attributes do

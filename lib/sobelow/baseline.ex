@@ -5,9 +5,9 @@ defmodule Sobelow.Baseline do
   files. Entries identify individual findings, including the checked argument.
   """
 
-  alias Sobelow.ScanError
+  alias Sobelow.{Identity, ScanError}
 
-  @empty %{matched: [], expired: [], stale: [], unexamined: []}
+  @empty %{matched: [], changed: [], expired: [], stale: [], unexamined: []}
 
   @doc """
   Export all unsuppressed findings from a complete report, including findings
@@ -26,6 +26,7 @@ defmodule Sobelow.Baseline do
         Enum.map(report.findings, fn finding ->
           Map.merge(review, %{
             "id" => finding.semantic_id,
+            "evidence" => Identity.review_context(finding, report.root),
             "file" => finding.path,
             "rule_id" => finding.rule.id()
           })
@@ -91,7 +92,7 @@ defmodule Sobelow.Baseline do
               :expired
 
             finding && finding.path == entry["file"] && finding.rule.id() == entry["rule_id"] ->
-              :matched
+              review_state(entry, finding, request.root)
 
             status != :complete or not MapSet.member?(checked, entry["rule_id"]) ->
               :unexamined
@@ -113,6 +114,10 @@ defmodule Sobelow.Baseline do
 
     groups = Enum.group_by(results, &elem(&1, 0), &elem(&1, 1))
     {matches, Map.merge(@empty, groups)}
+  end
+
+  defp review_state(entry, finding, root) do
+    if entry["evidence"] == Identity.review_context(finding, root), do: :matched, else: :changed
   end
 
   defp expired?(nil, _), do: false
