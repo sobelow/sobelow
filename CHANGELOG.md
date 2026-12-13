@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+  * Add an opt-in `--engine next` and `Sobelow.scan/1`. The default remains
+    `legacy`. All 47 active checks return findings through a shared registry
+    and keep their existing `run/N` entry points, names and SARIF IDs.
+  * On `next`, grade checked arguments using bounded request paths independently
+    of output. Helper calls can change confidence. `--threshold` filters display
+    while `--exit` considers all unsuppressed findings. Strict partial scans
+    render available findings before exiting 2. Empty and failed scans exit 2.
+  * Add `--format json-v2`, explicit expiring reviews with `--baseline` and
+    `--write-baseline`, and conventional umbrella scans with `--workspace`.
+    A review stops suppressing a finding if confidence, evidence basis or
+    the observed path changes. The IDs supplement both historical skip formats.
+    `--include-scripts` also covers top-level script expressions on `next`.
+  * Support optional caller-owned snapshots for repeated library scans.
+    Each scan rechecks bytes, rebuilds links, runs checks and applies the
+    current policy. Snapshots can retain sensitive project data.
+  * Recognize direct Phoenix controller, router and endpoint declarations.
+    A single file can contribute both a router and an endpoint. Treat the
+    supplied root as a literal directory even when its name contains glob
+    characters. These fixes can expose previously missed findings.
+  * Bound capture argument expansion and stop cyclic app attribute lookup.
+    Omit verbose TLS snippets for configuration statements to avoid displaying
+    neighboring credentials. Preserve the original nodes for historical hashes.
   * Keep configuration values and adjacent settings out of verbose
     `Config.Secrets` findings. Existing secret fingerprints still match.
   * Read `# sobelow_skip` from comments without rewriting strings or invalidating
@@ -12,7 +34,6 @@
   * Preserve rule names in compact and Flycheck logs, keep the deprecated
     `--with-code` warning on stderr, show check help in `--all-details` and
     reject the retired `Misc.FilePath` check in `--only`.
-
   * Restore function-level `# sobelow_skip` comments above `@doc`, `@impl`,
     `@deprecated`, and matching `@spec` annotations. Previously suppressed
     findings could reappear under `--skip` and cause CI to exit with a failure.
