@@ -3,7 +3,7 @@ defmodule Quality.PageController do
   use QualityWeb, :controller
   alias Map, as: Keys
   alias Quality.Store
-
+  # origin request
   def show(conn, params) do
     # expect direct request SBLW019 0
     File.read(params["path"])

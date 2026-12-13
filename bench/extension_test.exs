@@ -93,10 +93,34 @@ defmodule Sobelow.ExtensionTest do
   end
 
   defp run_scan(ctx, engine, format, extra, code \\ 0) do
-    args = ["--engine", engine, "--private", "--no-config", "--root", ctx.app, "--format", format]
+    select = if engine, do: ["--engine", engine], else: []
+    args = select ++ ["--private", "--no-config", "--root", ctx.app, "--format", format]
     {output, actual} = System.cmd(ctx.executable, args ++ extra)
     assert actual == code, output
     Jason.decode!(output)
+  end
+
+  # Optional independent control. The archive and patch are built outside
+  # ExUnit so the normal CI run never needs git history or another build.
+  if System.argv() != [] do
+    test "the same probe on the frozen scanner needs a separate flow index entry", ctx do
+      ["--compare", registered, indexed] = System.argv()
+      flags = ["--only", "Misc.ChoiceProbe"]
+
+      [without_index, with_index, candidate] =
+        for {file, engine} <- [{registered, nil}, {indexed, nil}, {ctx.executable, "next"}] do
+          scanner = %{ctx | executable: Path.expand(file)}
+          report = run_scan(scanner, engine, "sarif", flags ++ ["--exit", "high"], 1)
+          [%{"results" => [item]}] = report["runs"]
+          assert item["ruleId"] == "SBLW991"
+          assert run_scan(scanner, engine, "json", flags ++ ["--skip"])["total_findings"] == 0
+          item
+        end
+
+      assert [_] = candidate["codeFlows"]
+      assert candidate == with_index
+      assert without_index == Map.delete(with_index, "codeFlows")
+    end
   end
 
   test "a new function rule inherits effective arguments, helper evidence and CI policy", ctx do

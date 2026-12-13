@@ -54,7 +54,7 @@ defmodule Sobelow.RefinementTest do
     assert row["confidence"] == "high", label.name
     assert row["evidence"]["basis"] == "request_path", label.name
     assert [path] = row["evidence"]["paths"]
-    assert hd(path)["file"] == "lib/page_controller.ex"
+    assert {hd(path)["file"], hd(path)["line"]} == QualityCases.request_origin()
     assert hd(path)["message"] =~ "show/2 receives request data"
     assert Map.take(List.last(path), ~w(file line column)) == row["location"]
     assert List.last(path)["message"] =~ "argument #{label.argument + 1} here"
@@ -175,6 +175,22 @@ defmodule Sobelow.RefinementTest do
 
     bad = %{result | "codeFlows" => [%{"threadFlows" => []}]}
     assert_raise RuntimeError, ~r/incomplete trace/, fn -> QualityCases.score(input.([bad])) end
+
+    [flow] = result["codeFlows"]
+    [thread] = flow["threadFlows"]
+    [first | _] = steps = thread["locations"]
+    wrong_source = put_in(first["location"]["physicalLocation"]["region"]["startLine"], 999)
+
+    wrong_argument =
+      put_in(List.last(steps), ~w(location message text), "used as argument 99 here")
+
+    for altered <- [
+          List.replace_at(steps, 0, wrong_source),
+          List.replace_at(steps, -1, wrong_argument)
+        ] do
+      bad = %{result | "codeFlows" => [%{"threadFlows" => [%{"locations" => altered}]}]}
+      assert_raise RuntimeError, ~r/incomplete trace/, fn -> QualityCases.score(input.([bad])) end
+    end
 
     duplicate = input.([result, result])
     assert_raise RuntimeError, ~r/duplicate result/, fn -> QualityCases.score(duplicate) end
