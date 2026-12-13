@@ -15,15 +15,20 @@ defmodule Sobelow.Parse.Template do
   defp template_ast(filepath) do
     case Sobelow.Scan.source(filepath) do
       {:ok, source} ->
-        ast =
-          if Path.extname(filepath) == ".heex" do
-            source |> Sobelow.HEEx.ast(filepath) |> heex_assigns()
-          else
-            EEx.compile_string(source, file: filepath)
-          end
+        result =
+          Sobelow.Snapshot.fetch(:template, filepath, fn ->
+            ast =
+              if Path.extname(filepath) == ".heex" do
+                source |> Sobelow.HEEx.ast(filepath) |> heex_assigns()
+              else
+                EEx.compile_string(source, file: filepath)
+              end
+
+            {:ok, ast}
+          end)
 
         Sobelow.Scan.record(filepath, :scanned)
-        {:ok, ast}
+        result
 
       {:error, reason} ->
         message = "Could not read #{filepath}: #{:file.format_error(reason)}"

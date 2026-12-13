@@ -23,6 +23,7 @@ defmodule Sobelow.Engine do
   end
 
   defp analyze(request, kind, path) do
+    Sobelow.Snapshot.start(request)
     program = Program.prepare(request, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 

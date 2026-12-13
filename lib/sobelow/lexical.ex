@@ -23,8 +23,11 @@ defmodule Sobelow.Lexical do
   # The latter include TLS calls outside definitions, e.g. in a config file.
   def index(path, ast) do
     Sobelow.Scan.fetch({:lexical, Path.expand(path)}, fn ->
-      analysis = analyze(ast, project_modules: Sobelow.Scan.next?())
-      %{scopes: scopes(analysis), calls: all_calls(analysis)}
+      Sobelow.Snapshot.derive(:lexical, path, ast, fn ->
+        Sobelow.Scan.increment(:lexical_indexes)
+        analysis = analyze(ast, project_modules: Sobelow.Scan.next?())
+        %{scopes: scopes(analysis), calls: all_calls(analysis)}
+      end)
     end)
   end
 

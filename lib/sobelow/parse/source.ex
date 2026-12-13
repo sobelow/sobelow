@@ -17,8 +17,18 @@ defmodule Sobelow.Parse.Source do
     {ast, warnings, literals} =
       Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
         case Sobelow.Scan.source(filepath) do
-          {:ok, content} -> parse(content, filepath, skip?)
-          {:error, reason} -> {unreadable_source(filepath, reason), [], %{}}
+          {:ok, content} ->
+            case Sobelow.Snapshot.fetch(:ast, filepath, fn -> parse(content, filepath, skip?) end) do
+              {:ok, result} ->
+                Sobelow.Scan.record(filepath, :scanned)
+                result
+
+              :error ->
+                {{}, [], %{}}
+            end
+
+          {:error, reason} ->
+            {unreadable_source(filepath, reason), [], %{}}
         end
       end)
 
@@ -49,6 +59,7 @@ defmodule Sobelow.Parse.Source do
   end
 
   defp parse(content, filepath, skip?) do
+    Sobelow.Scan.increment(:ast_parses)
     opts = [columns: true, file: filepath]
 
     opts =
@@ -72,15 +83,14 @@ defmodule Sobelow.Parse.Source do
 
     case result do
       {:ok, ast} ->
-        Sobelow.Scan.record(filepath, :scanned)
-        {ast, [], locations}
+        {:ok, {ast, [], locations}}
 
       {:ok, ast, warnings} ->
-        Sobelow.Scan.record(filepath, :scanned)
-        {ast, warnings, locations}
+        {:ok, {ast, warnings, locations}}
 
       {:error, {location, err, token}} ->
-        {syntax_error(filepath, location, err, token), [], %{}}
+        syntax_error(filepath, location, err, token)
+        :error
     end
   end
 
