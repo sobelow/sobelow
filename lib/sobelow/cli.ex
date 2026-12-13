@@ -62,7 +62,8 @@ defmodule Sobelow.CLI do
     end
   end
 
-  defp request(settings, opts) do
+  @doc false
+  def request(settings, opts) do
     unknown = Enum.reject(settings.ignored, &Sobelow.Registry.lookup/1)
 
     if unknown != [] do

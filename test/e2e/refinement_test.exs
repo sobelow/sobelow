@@ -86,9 +86,28 @@ defmodule Sobelow.RefinementTest do
       assert Enum.any?(selected.findings, &(&1.evidence == :request_path)), name
     end
 
-    scan_io("quality", format: "sarif", router: :none)
+    # This fixture deliberately contradicts legacy reachability. Require the
+    # single removed trace to be exactly the call after the missing-key raise.
+    ExUnit.CaptureIO.capture_io(fn ->
+      args = ~w(--engine legacy --format sarif --private --no-config --no-router --root)
+      Mix.Tasks.Sobelow.run(args ++ [QualityCases.root()])
+    end)
+
     old = for {_, items} <- FindingLog.log(), {_, f, _} <- items, do: f
     assert hashes(report.findings) == hashes(old)
+
+    traced = fn entries ->
+      for f <- entries, f.code_flows != [], do: {f.fingerprint, f.code_flows}
+    end
+
+    assert [{key, _}] = traced.(old) -- traced.(report.findings)
+
+    assert [%{site: {file, line, id}}] =
+             Enum.filter(QualityCases.labels(), &(&1.name == "absent_key"))
+
+    assert [removed] = Enum.filter(report.findings, &(&1.fingerprint == key))
+    assert {removed.path, removed.vuln_line_no, removed.rule.id()} == {file, line, id}
+    assert removed.code_flows == []
   end
 
   test "a real pre-refinement review file reopens precisely the changed evidence" do

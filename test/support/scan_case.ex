@@ -3,12 +3,13 @@ defmodule Sobelow.ScanCase do
   Case template for end-to-end scans against the fixture applications in
   `test/fixtures/apps`.
 
-  `Sobelow.run/0` drives the whole pipeline through named processes and
-  application env, so these tests cannot run `async: true`. Each scan resets both
-  before running.
+  Each fixture exercises both engines. The fallback drives named processes
+  and application env, so these tests cannot run `async: true`. Use
+  `Sobelow.scan/1` directly when testing intentional differences.
   """
 
   use ExUnit.CaseTemplate
+  import ExUnit.Assertions
 
   alias Sobelow.FindingLog
   alias Sobelow.Fingerprint
@@ -75,10 +76,17 @@ defmodule Sobelow.ScanCase do
   end
 
   @doc """
-  Scans a fixture app and returns the raw `{stdout, stderr}` it produced.
+  Check the isolated report against the fallback and return the fallback's
+  raw `{stdout, stderr}`, including its historical diagnostic wording.
   """
   def scan_io(fixture, opts \\ []) do
-    prepare_env(fixture, opts)
+    stop_state_processes()
+    settings = @default_env |> Keyword.merge(opts) |> Keyword.put(:root, fixture_path(fixture))
+
+    # Read the same inputs before the legacy invocation can write skips.
+    request = Sobelow.CLI.request(Map.new(settings), [])
+    assert {:ok, report} = Sobelow.scan(request)
+    Enum.each(settings, fn {key, value} -> Application.put_env(:sobelow, key, value) end)
 
     stderr =
       ExUnit.CaptureIO.capture_io(:stderr, fn ->
@@ -87,9 +95,11 @@ defmodule Sobelow.ScanCase do
       end)
 
     receive do
-      {:stdout, stdout} -> {stdout, stderr}
+      {:stdout, stdout} ->
+        assert_compatible(report, settings[:format], stdout)
+        {stdout, stderr}
     after
-      0 -> {"", stderr}
+      0 -> flunk("The fallback did not return its captured output")
     end
   end
 
@@ -158,13 +168,52 @@ defmodule Sobelow.ScanCase do
     path
   end
 
-  defp prepare_env(fixture, opts) do
-    stop_state_processes()
+  # Compare multisets so a duplicate cannot silently disappear. Helper
+  # evidence can change confidence and add traces. An existing trace must
+  # still describe the same occurrence. JSON fixtures also pin grades and
+  # display order via the actual renderer.
+  defp assert_compatible(report, format, stdout) do
+    old = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
+    current = Sobelow.Report.visible(report)
 
-    @default_env
-    |> Keyword.merge(opts)
-    |> Keyword.put(:root, fixture_path(fixture))
-    |> Enum.each(fn {key, value} -> Application.put_env(:sobelow, key, value) end)
+    refute Enum.any?(report.diagnostics, &(&1.status in [:analysis_error, :analysis_limit]))
+    before = Enum.sort_by(old, &occurrence/1)
+    after_scan = Enum.sort_by(current, &occurrence/1)
+    assert Enum.map(before, &occurrence/1) == Enum.map(after_scan, &occurrence/1)
+    assert traces(old) -- traces(current) == []
+
+    for {previous, finding} <- Enum.zip(before, after_scan),
+        previous.confidence != finding.confidence do
+      assert_grade_change(previous.confidence, finding)
+    end
+
+    if format == "json" and stdout != "" do
+      assert Jason.decode!(stdout) == Jason.decode!(Sobelow.Report.render(report, "json"))
+    end
+  end
+
+  defp assert_grade_change(_, %{confidence: :high} = finding) do
+    assert finding.evidence in [:request_path, :event_path]
+    assert finding.code_flows != []
+  end
+
+  defp assert_grade_change(:high, %{confidence: :medium} = finding) do
+    assert finding.evidence == :unresolved
+    assert finding.code_flows == []
+  end
+
+  defp assert_grade_change(_, %{confidence: :low} = finding) do
+    assert finding.evidence == :literal_argument
+    assert finding.code_flows == []
+  end
+
+  defp occurrence(finding) do
+    {finding.type, finding.filename, finding.vuln_line_no, finding.vuln_col_no,
+     finding.vuln_variable, finding.fingerprint, finding.legacy_fingerprint}
+  end
+
+  defp traces(findings) do
+    for f <- findings, f.code_flows != [], do: {occurrence(f), f.code_flows}
   end
 
   # These are named, so a previous scan's process would silently be reused with
