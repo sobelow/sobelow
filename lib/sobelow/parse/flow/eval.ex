@@ -38,7 +38,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     fields =
       for key <- [:params, :query_params, :body_params, :path_params], do: {key, Value.input()}
 
-    [Value.aggregate(:map, fields), Value.input()]
+    [Value.aggregate(input_map(), fields), Value.input()]
   end
 
   defp inputs(%{kind: :live_view, name: :handle_params, arity: 3} = fun) do
@@ -50,10 +50,14 @@ defmodule Sobelow.Parse.Flow.Eval do
     payload =
       Value.step(Value.input(), site(fun, fun.head, "handle_event/3 receives the event payload"))
 
-    [Value.unknown(), payload, Value.aggregate(:socket, [{:assigns, Value.tag(:map)}])]
+    [Value.unknown(), payload, Value.aggregate(:socket, [{:assigns, Value.tag(input_map())}])]
   end
 
   defp inputs(_), do: nil
+
+  # Only a subset of the connection and socket fields is modeled. A
+  # missing entry here cannot establish that a lookup would raise.
+  defp input_map, do: if(Scan.next?(), do: :open_map, else: :map)
 
   defp bind_params(patterns, values) do
     Enum.zip(patterns, values) |> Enum.reduce(%{}, fn {p, v}, env -> Pattern.bind(p, v, env) end)
@@ -215,12 +219,25 @@ defmodule Sobelow.Parse.Flow.Eval do
         {LiveView.assign(values, node, ctx.fun), st}
 
       module == [:Map] and target == nil ->
-        {Value.map_call(name, values), st}
+        {map_result(name, values, ctx.fun, node), st}
 
       true ->
         {Value.unknown(), st}
     end
   end
+
+  # Only a resolved Map call without a project definition reaches here.
+  # Preserve the original engine's paths while evaluating this refinement.
+  defp map_result(:fetch!, values, fun, node) do
+    if Scan.next?() do
+      Value.map_call(:fetch!, values)
+      |> Value.step(site(fun, node, "Map.fetch!/2 selects the requested field"))
+    else
+      Value.unknown()
+    end
+  end
+
+  defp map_result(name, values, _, _), do: Value.map_call(name, values)
 
   defp target({name, _, _} = node, arity, ctx) when is_atom(name) do
     current = ctx.fun.module

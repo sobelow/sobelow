@@ -1,0 +1,200 @@
+{
+  "version": 2,
+  "entries": [
+    {
+      "evidence": {
+        "basis": "request_path",
+        "confidence": "high",
+        "path_digest": "c4dafd958d00f3ae811a2cdea17a36cc6a01224945ad0c6592a7844d603f05d5"
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:21c8425af277cf3d4af446d56d93462a1b2a91a168e3bf6f4d32f31c6e9dae8b",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "request_path",
+        "confidence": "high",
+        "path_digest": "3bd9b6917e4fe0d45769434c1759a6b56e41d788f80a04376f92334cff6952ee"
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:d141f6e4a858c17491210ca9e75952fb54b2282fb54c08aafc3821c30bc9d37b",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "literal_argument",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:c0b9af717cad66698773c509ab0144e39cd77f7377f944fbbb68d5a394446a67",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:d1cdd1bb58c01fbff77263d08ca8831d0ef1b9a260dca29a1b603028b9abf0a0",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW029"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:faee0ae59efe58a6156777266e98f65b1b05ea28a47d3ffb48b8ff92b22ba8b9",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:9d5c64ef4fa98876e3debc6de34f12b8601334a465c58a645597c120d5da4c35",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:be770cedc434178d52acae53f22a3ed9bc05e3d21dbed92e41d49a5e26753594",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW017"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:ec6ee755d7148bfa757dc68228940624e9797bd8fbfb62868b68444e0f226bd3",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW029"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:5dcbc5b93b27eaed8273d0317bdfc4de1017040d83f57eeb32b7ca7bc232aedc",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:57ab1eca5c86869a1d56a067b732316f3b6490f6cafec8a9c6853e111d8b4490",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:f0d87885f8b95c00ccb1fb0efc823c2b703d501f1e2d48f6f54b7d9d9133b5d8",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:a782dafa8558385f22062927e05713369d1d7940f05153aece65ee3eae231055",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "request_path",
+        "confidence": "high",
+        "path_digest": "69c6aa49745756bcc980938bb3a8e244f630178f0635d5c4be4d145e52276fce"
+      },
+      "expires": null,
+      "file": "lib/page_controller.ex",
+      "id": "v2:feffed2f06f5c07c9a9ff256cccf2d387da6150d40de89826afad0d7595595a6",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "request_path",
+        "confidence": "high",
+        "path_digest": "9923a9053350a4475773b7b71f17847807c283fc468193902eb28f61f964ea55"
+      },
+      "expires": null,
+      "file": "lib/store.ex",
+      "id": "v2:47fd0753ccc526a6d9fb2c36e9866cfb6e51f510d56690add68f776173b9bc58",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/store.ex",
+      "id": "v2:fe3eed135803411b29521059f000c18001aa05a456804b01a318fcfbe6f7cdeb",
+      "owner": "quality-fixture",
+      "reason": "Synthetic review before the field refinement",
+      "rule_id": "SBLW021"
+    }
+  ]
+}
