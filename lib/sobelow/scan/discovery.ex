@@ -5,6 +5,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Parse.Calls
   alias Sobelow.Parse.Flow
   alias Sobelow.Parse.Metadata
+  alias Sobelow.Parse.Source
   alias Sobelow.Program.Script
   alias Sobelow.Scan
   alias Sobelow.Utils
@@ -174,12 +175,9 @@ defmodule Sobelow.Scan.Discovery do
   end
 
   defp get_file_meta(filename) do
-    # Warn about malformed skip comments once during preparation.
-    ast = Parse.ast_with_skip_warnings(filename)
-    index = Sobelow.Lexical.index(filename, ast)
-
     file =
-      Sobelow.Snapshot.derive(:metadata, filename, ast, fn ->
+      Source.prepare(filename, fn ast ->
+        index = Sobelow.Lexical.index(filename, ast)
         file_metadata(filename, ast, index)
       end)
 
