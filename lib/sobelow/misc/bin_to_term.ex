@@ -56,6 +56,9 @@ defmodule Sobelow.Misc.BinToTerm do
     Finding.init(@finding_type, meta_file.filename, :high)
     |> Finding.multi_from_def(fun, parse_def(fun))
     |> Enum.map(fn finding ->
+      # Confidence describes decoder options independently of provenance.
+      finding = %{finding | confidence_policy: :rule}
+
       if finding.confidence != :low and safe_option?(finding.vuln_source, piped),
         do: %{finding | confidence: :medium},
         else: finding

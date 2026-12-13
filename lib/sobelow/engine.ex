@@ -153,7 +153,7 @@ defmodule Sobelow.Engine do
       Scan.checked()
 
       Enum.map(findings, fn finding ->
-        %{finding | rule: check, evidence: Evidence.basis(check)}
+        %{finding | rule: check, evidence: finding.evidence || Evidence.basis(check)}
         |> prepare.()
         |> Finding.fetch_fingerprint()
       end)
