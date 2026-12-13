@@ -1,7 +1,12 @@
 defmodule Sobelow.Benchmark do
   @moduledoc false
+  # This same harness also runs against the frozen tree without the new API.
+  @compile {:no_warn_undefined, [Sobelow.Report, {Sobelow, :scan, 1}]}
   @profiles ~w(mixed config phoenix pipelines large-functions small-files heex)
   @formats ~w(quiet json sarif)
+  # The base revision serialized these fields. New metadata is checked in
+  # json-v2 and by the differential harness, not silently added to a v1 digest.
+  @contract ~w(type confidence filename vuln_line_no vuln_col_no vuln_variable vuln_source fun_name fun_line_no fun_source fingerprint legacy_fingerprint code_flows)a
 
   def run(args) do
     {:ok, _} = Application.ensure_all_started(:ex_unit)
@@ -9,6 +14,7 @@ defmodule Sobelow.Benchmark do
     {opts, rest, invalid} =
       OptionParser.parse(args,
         strict: [
+          engine: :string,
           profile: :string,
           format: :string,
           files: :integer,
@@ -22,6 +28,8 @@ defmodule Sobelow.Benchmark do
       )
 
     if rest != [] or invalid != [], do: raise("invalid benchmark arguments")
+    engine = Keyword.get(opts, :engine, "legacy")
+    if engine not in ~w(legacy next reuse), do: raise("unknown engine: #{engine}")
     profiles = select(Keyword.get(opts, :profile, "mixed"), @profiles)
     formats = select(Keyword.get(opts, :format, "quiet"), @formats)
     runs = Keyword.get(opts, :runs, 5)
@@ -40,9 +48,11 @@ defmodule Sobelow.Benchmark do
 
         try do
           dimensions = fixture(root, profile, opts)
-          # Warm loading separately; measured scans always start with fresh state/cache.
-          scan(root, format)
-          measurements = for _ <- 1..runs, do: measure(root, format)
+          # Warm module loading outside the timed region. Reuse starts each
+          # iteration with the very same immutable input snapshot.
+          run = runner(root, format, engine)
+          run.()
+          measurements = for _ <- 1..runs, do: measure(root, format, run)
           signatures = Enum.map(measurements, & &1.signature) |> Enum.uniq()
 
           if length(signatures) != 1,
@@ -55,12 +65,13 @@ defmodule Sobelow.Benchmark do
             do: raise("findings/output changed: #{key}")
 
           times = Enum.map(measurements, & &1.ms) |> Enum.sort()
-          memory = if opts[:memory], do: measure_memory(root, format), else: nil
+          memory = if opts[:memory], do: measure_memory(run), else: nil
 
           %{
             key: key,
             dimensions: dimensions,
             signature: signature,
+            analysis: hd(measurements).analysis,
             median_ms: Enum.at(times, div(runs, 2)),
             min_ms: hd(times),
             max_ms: List.last(times),
@@ -75,6 +86,7 @@ defmodule Sobelow.Benchmark do
       end
 
     report = %{
+      engine: engine,
       runtime: runtime,
       runs: runs,
       results: results,
@@ -104,16 +116,51 @@ defmodule Sobelow.Benchmark do
     [choice]
   end
 
-  defp measure(root, format) do
+  defp runner(root, format, "legacy"), do: fn -> {scan(root, format), nil} end
+
+  defp runner(root, format, engine) do
+    opts = [root: root, router: :none]
+
+    snapshot =
+      if engine == "reuse" do
+        {:ok, report} = Sobelow.scan([snapshot: true] ++ opts)
+        report.snapshot
+      else
+        false
+      end
+
+    fn ->
+      {:ok, report} = Sobelow.scan([snapshot: snapshot] ++ opts)
+
+      output =
+        case Sobelow.Report.render(report, format) do
+          nil -> ""
+          text -> text <> "\n"
+        end
+
+      {output, report}
+    end
+  end
+
+  defp measure(root, format, run) do
     stop_state()
     {before, _} = :erlang.statistics(:reductions)
-    {elapsed, output} = :timer.tc(fn -> scan(root, format) end)
+    {elapsed, {output, report}} = :timer.tc(run)
     {after_scan, _} = :erlang.statistics(:reductions)
 
     %{
       ms: elapsed / 1000,
       reductions: after_scan - before,
-      signature: signature(root, output, format)
+      signature: signature(root, output, format, report),
+      analysis:
+        if(report,
+          do: %{
+            status: report.status,
+            exit_status: report.exit_status,
+            diagnostics: Enum.frequencies_by(report.diagnostics, & &1.status),
+            stats: report.stats
+          }
+        )
     }
   end
 
@@ -134,12 +181,26 @@ defmodule Sobelow.Benchmark do
     end
   end
 
-  defp signature(root, output, format) do
-    findings = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
+  defp signature(root, output, format, report) do
+    findings =
+      if report do
+        report.findings
+      else
+        for {_, rows} <- Sobelow.FindingLog.log(), {_, finding, _} <- rows, do: finding
+      end
 
     contracts =
-      Enum.map(findings, fn {_details, finding, _} ->
-        finding |> Map.from_struct() |> Map.update!(:filename, &normalize(&1, root))
+      Enum.map(findings, fn finding ->
+        finding
+        |> Map.take(@contract)
+        |> Map.update!(:filename, &normalize(&1, root))
+        |> Map.update!(:code_flows, fn paths ->
+          for steps <- paths do
+            for {file, line, column, message} <- steps do
+              {normalize(file, root), line, column, message}
+            end
+          end
+        end)
       end)
       |> Enum.sort()
 
@@ -178,13 +239,13 @@ defmodule Sobelow.Benchmark do
 
   defp normalize(term, _root), do: term
 
-  defp measure_memory(root, format) do
+  defp measure_memory(run) do
     stop_state()
     :erlang.garbage_collect()
     baseline = :erlang.memory(:total)
     owner = self()
     sampler = spawn_link(fn -> sample_memory(owner, baseline) end)
-    scan(root, format)
+    run.()
     send(sampler, :stop)
 
     receive do

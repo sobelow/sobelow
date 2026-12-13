@@ -111,4 +111,22 @@ for engine in legacy next; do
   grep -q '"total_findings": 0' "$scan_tmp/stdout"
 done
 
+# Only explicit v2 baseline creation may write the review file.
+mkdir -p "$scan_tmp/workspace/apps"
+cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/one"
+cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/two"
+expect_status 1 --private --workspace --root "$scan_tmp/workspace"
+grep -q 'Use --engine next' "$scan_tmp/stderr"
+workspace=(--no-config --engine next --workspace --root "$scan_tmp/workspace" --format json-v2)
+expect_status 0 "${workspace[@]}" --write-baseline reviewed.json --baseline-owner team --baseline-reason checked
+grep -q '"unsuppressed": 20' "$scan_tmp/stdout"
+grep -q '"schema_version": 2' "$scan_tmp/stdout"
+cp "$scan_tmp/workspace/reviewed.json" "$scan_tmp/original"
+expect_status 1 "${workspace[@]}" --write-baseline reviewed.json --baseline-owner other --baseline-reason unchecked
+cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
+expect_status 0 "${workspace[@]}" --baseline reviewed.json --exit low
+grep -q '"suppressed": 20' "$scan_tmp/stdout"
+grep -q '"unsuppressed": 0' "$scan_tmp/stdout"
+cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
+
 printf 'Escript smoke checks passed\n'
