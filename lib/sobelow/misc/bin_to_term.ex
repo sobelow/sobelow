@@ -47,18 +47,18 @@ defmodule Sobelow.Misc.BinToTerm do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     piped = piped_calls(fun)
 
     Finding.init(@finding_type, meta_file.filename, :high)
     |> Finding.multi_from_def(fun, parse_def(fun))
-    |> Enum.each(fn finding ->
-      finding =
-        if finding.confidence != :low and safe_option?(finding.vuln_source, piped),
-          do: %{finding | confidence: :medium},
-          else: finding
-
-      Print.add_finding(finding)
+    |> Enum.map(fn finding ->
+      if finding.confidence != :low and safe_option?(finding.vuln_source, piped),
+        do: %{finding | confidence: :medium},
+        else: finding
     end)
   end
 

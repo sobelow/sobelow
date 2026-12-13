@@ -30,6 +30,20 @@ defmodule Sobelow.OutputBehaviorTest do
     assert FindingLog.counts() == %{high: 0, medium: 1, low: 0}
   end
 
+  test "legacy entry points and AST labels keep their reporting contract" do
+    Application.put_env(:sobelow, :format, "json")
+    assert :ok = Sobelow.Vuln.print_finding("mix.lock", "0.0.1", "Fixture", "Demo", "Demo")
+    [{data, finding, nil}] = FindingLog.log().high
+    assert data[:details] == "Demo"
+    assert finding.attributes.cve == "TBA"
+
+    assert Sobelow.Render.Fields.headers(%{finding | attributes: %{pipeline: quoted("named()")}}) ==
+             ["File: mix.lock", "Pipeline: named()", "Line: 0"]
+
+    assert :ok = Sobelow.Crypto.add_findings([], quoted("def test(), do: 1"), %{}, "Crypto")
+    assert :ok = Sobelow.Config.TLSOptions.run(Sobelow.Config.WeakTLS, "Config", "", [], [])
+  end
+
   test "verbose rendering highlights the original sink and normalizes template assigns" do
     ast = quoted("def read(path), do: File.read(path)")
     [sink] = Parse.get_funs_by_module(ast, [:File])

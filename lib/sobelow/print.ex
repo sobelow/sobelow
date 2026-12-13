@@ -1,6 +1,11 @@
 defmodule Sobelow.Print do
   @moduledoc false
   alias Sobelow.{Finding, Parse}
+  alias Sobelow.Render.Fields
+
+  def add_findings(findings, rule \\ nil) do
+    Enum.each(findings, fn finding -> add_finding(%{finding | rule: rule || finding.rule}) end)
+  end
 
   def add_finding(%Finding{} = finding) do
     finding = Finding.fetch_fingerprint(finding)
@@ -8,6 +13,9 @@ defmodule Sobelow.Print do
     case Sobelow.format() do
       "json" ->
         log_json_finding(finding)
+
+      "txt" ->
+        Sobelow.log_finding(finding, Fields.headers(finding))
 
       "compact" ->
         log_compact_finding(finding)
@@ -83,14 +91,7 @@ defmodule Sobelow.Print do
   end
 
   def log_json_finding(%Finding{} = finding) do
-    json_finding = [
-      type: finding.type,
-      file: finding.filename,
-      line: finding.vuln_line_no,
-      variable: finding.vuln_variable
-    ]
-
-    Sobelow.log_finding(json_finding, finding)
+    Sobelow.log_finding(Fields.json(finding), finding)
   end
 
   def finding_header(type, severity) do

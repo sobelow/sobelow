@@ -14,6 +14,9 @@ defmodule Sobelow.Finding do
     :fun_source,
     :fingerprint,
     :legacy_fingerprint,
+    :rule,
+    :argument,
+    attributes: %{},
     code_flows: []
   ]
 
@@ -29,7 +32,8 @@ defmodule Sobelow.Finding do
         %Sobelow.Finding{} = finding,
         fun,
         {vulns, params, {fun_name, fun_line_no}},
-        flows_by_call \\ %{}
+        flows_by_call \\ %{},
+        argument \\ nil
       ) do
     finding = %{finding | fun_name: fun_name, fun_line_no: fun_line_no, fun_source: fun}
 
@@ -40,6 +44,7 @@ defmodule Sobelow.Finding do
           vuln_source: vuln,
           vuln_line_no: Sobelow.Parse.get_fun_line(vuln),
           vuln_col_no: Sobelow.Parse.get_fun_column(vuln),
+          argument: argument,
           code_flows: Map.get(flows_by_call, vuln, []),
           confidence:
             if(Sobelow.Lexical.uncertain?(vuln),
@@ -116,10 +121,18 @@ defmodule Sobelow.Finding do
 
   defp track_alias(_, aliases), do: aliases
 
+  # Public callers can still create findings from just a type string.
+  def rule_module(%{rule: nil, type: type}) when is_binary(type) do
+    type |> String.split(":", parts: 2) |> hd() |> Sobelow.get_mod()
+  end
+
+  def rule_module(finding), do: finding.rule
+
   def fetch_fingerprint(%Sobelow.Finding{} = finding) do
     %{
       finding
-      | fingerprint: fingerprint(finding),
+      | rule: rule_module(finding),
+        fingerprint: fingerprint(finding),
         legacy_fingerprint: legacy_fingerprint(finding)
     }
   end

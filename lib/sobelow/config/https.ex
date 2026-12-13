@@ -19,7 +19,10 @@ defmodule Sobelow.Config.HTTPS do
 
   use Sobelow.Finding
 
-  def run(dir_path, configs) do
+  def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(dir_path, configs) do
     path = dir_path <> "prod.exs"
 
     if "prod.exs" in configs and File.exists?(path) and Parse.ast(path) != {} do
@@ -37,49 +40,26 @@ defmodule Sobelow.Config.HTTPS do
         end)
 
       cond do
-        statuses == [] or :disabled in statuses -> add_finding(path, :high)
-        :unknown in statuses -> add_finding(path, :low)
-        true -> nil
+        statuses == [] or :disabled in statuses -> [finding(path, :high)]
+        :unknown in statuses -> [finding(path, :low)]
+        true -> []
       end
+    else
+      []
     end
   end
 
-  defp add_finding(file, confidence) do
+  defp finding(file, confidence) do
     reason = "HTTPS configuration details could not be found in `prod.exs`."
 
-    finding =
-      %Finding{
-        type: @finding_type,
-        filename: Utils.normalize_path(file),
-        fun_source: nil,
-        vuln_source: reason,
-        vuln_line_no: 0,
-        vuln_col_no: 0,
-        confidence: confidence
-      }
-      |> Finding.fetch_fingerprint()
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, ["File: #{finding.filename}"])
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
+    %Finding{
+      type: @finding_type,
+      filename: Utils.normalize_path(file),
+      fun_source: nil,
+      vuln_source: reason,
+      vuln_line_no: 0,
+      vuln_col_no: 0,
+      confidence: confidence
+    }
   end
 end

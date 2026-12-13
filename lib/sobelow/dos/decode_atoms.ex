@@ -28,12 +28,14 @@ defmodule Sobelow.DOS.DecodeAtoms do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
     Finding.init(@finding_type, meta_file.filename, confidence)
     |> Finding.multi_from_def(fun, parse_def(fun))
-    |> Enum.each(&Print.add_finding(&1))
   end
 
   # All supported decoders take (input, options): input index 0, options index 1.

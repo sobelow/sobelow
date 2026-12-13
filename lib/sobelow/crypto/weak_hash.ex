@@ -36,9 +36,12 @@ defmodule Sobelow.Crypto.WeakHash do
   ]
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     legacy = if meta_file.controller?, do: :medium, else: :low
-    fun |> parse_def(legacy) |> Sobelow.Crypto.add_findings(fun, meta_file, @finding_type)
+    fun |> parse_def(legacy) |> Sobelow.Crypto.findings(fun, meta_file, @finding_type)
   end
 
   # hash(algorithm, data), md5(data), hmac(algorithm, key, data);

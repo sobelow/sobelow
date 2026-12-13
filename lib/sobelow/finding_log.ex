@@ -309,8 +309,7 @@ defmodule Sobelow.FindingLog do
   def format_json(n), do: n
 
   defp format_sarif(finding) do
-    [mod, _] = String.split(finding.type, ":", parts: 2)
-    mod_struct = Sobelow.get_mod(mod)
+    mod_struct = Sobelow.Finding.rule_module(finding)
 
     # `get_mod/1` returns the finding module or nil. Unregistered finding types
     # (and category modules, which have no `id/0`) get a null ruleId.

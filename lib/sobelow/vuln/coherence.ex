@@ -18,28 +18,25 @@ defmodule Sobelow.Vuln.Coherence do
 
   @vuln_vsn ["<=0.5.1"]
 
-  def run(root) do
-    case Vuln.dependency_version(root, "coherence") do
-      {plug_conf, vsn} ->
-        case Version.parse(vsn) do
-          {:ok, vsn} ->
-            if Enum.any?(@vuln_vsn, fn v -> Version.match?(vsn, v) end) do
-              Vuln.print_finding(
-                plug_conf,
-                vsn,
-                "Coherence",
-                "Permissive parameters and privilege escalation",
-                "CVE-2018-20301",
-                "Coherence"
-              )
-            end
+  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
 
-          _ ->
-            nil
-        end
-
-      nil ->
-        nil
+  @doc false
+  def findings(root) do
+    with {file, version} <- Vuln.dependency_version(root, "coherence"),
+         {:ok, version} <- Version.parse(version),
+         true <- Enum.any?(@vuln_vsn, &Version.match?(version, &1)) do
+      [
+        Vuln.finding(
+          file,
+          version,
+          "Coherence",
+          "Permissive parameters and privilege escalation",
+          "CVE-2018-20301",
+          "Coherence"
+        )
+      ]
+    else
+      _ -> []
     end
   end
 end

@@ -38,15 +38,18 @@ defmodule Sobelow.DOS.Zip do
 
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
-    Enum.each([{@archive_calls, confidence}, {@handle_calls, :low}], fn {calls, confidence} ->
+    Enum.flat_map([{@archive_calls, confidence}, {@handle_calls, :low}], fn {calls, confidence} ->
       Finding.init(@finding_type, meta_file.filename, confidence)
       |> Finding.multi_from_def(fun, parse_calls(fun, calls))
-      |> Enum.each(fn finding ->
+      |> Enum.map(fn finding ->
         confidence = if finding.confidence == :high, do: :medium, else: :low
-        Print.add_finding(%{finding | confidence: confidence})
+        %{finding | confidence: confidence}
       end)
     end)
   end

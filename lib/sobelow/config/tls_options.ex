@@ -4,14 +4,22 @@ defmodule Sobelow.Config.TLSOptions do
   alias Sobelow.{Finding, Lexical, Parse, Print, Utils}
 
   def run(check, type, dir_path, configs, files) do
-    Enum.each(configs, &scan_file(check, type, Path.join(dir_path, &1), MapSet.new()))
+    findings(check, type, dir_path, configs, files) |> Print.add_findings(check)
+  end
 
-    Enum.each(files, fn file ->
-      # Discovery has already warned about unreadable sources.
-      if match?({:ok, _}, Sobelow.Scan.source(file.file_path)) do
-        scan_file(check, type, file.file_path, skipped_functions(file, check))
-      end
-    end)
+  def findings(check, type, dir_path, configs, files) do
+    settings =
+      Enum.flat_map(configs, &scan_file(check, type, Path.join(dir_path, &1), MapSet.new()))
+
+    settings ++
+      Enum.flat_map(files, fn file ->
+        # Discovery has already warned about unreadable sources.
+        if match?({:ok, _}, Sobelow.Scan.source(file.file_path)) do
+          scan_file(check, type, file.file_path, skipped_functions(file, check))
+        else
+          []
+        end
+      end)
   end
 
   defp scan_file(check, type, path, skipped) do
@@ -20,20 +28,18 @@ defmodule Sobelow.Config.TLSOptions do
     Lexical.with_context(Lexical.file_calls(ast), fn ->
       ast
       |> check.parse_def(skipped)
-      |> Enum.each(&add_finding(type, path, &1))
+      |> Enum.map(&finding(type, path, &1))
     end)
   end
 
-  defp add_finding(type, path, {call, confidence}) do
-    finding = %{
+  defp finding(type, path, {call, confidence}) do
+    %{
       Finding.init(type, Utils.normalize_path(path), confidence)
       | vuln_source: call,
         vuln_line_no: Parse.get_fun_line(call),
         vuln_col_no: Parse.get_fun_column(call),
         fun_source: call
     }
-
-    Print.add_finding(finding)
   end
 
   defp skipped_functions(file, check) do

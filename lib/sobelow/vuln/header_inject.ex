@@ -21,28 +21,25 @@ defmodule Sobelow.Vuln.HeaderInject do
   # versions of Plug wouldn't support - will leave for now to reflect CVE
   @vuln_vsn ["<=1.3.4 and >=1.3.0", "<=1.2.4 and >=1.2.0", "<=1.1.8 and >=1.1.0", "<=1.0.5"]
 
-  def run(root) do
-    case Vuln.dependency_version(root, "plug") do
-      {plug_conf, vsn} ->
-        case Version.parse(vsn) do
-          {:ok, vsn} ->
-            if Enum.any?(@vuln_vsn, fn v -> Version.match?(vsn, v) end) do
-              Vuln.print_finding(
-                plug_conf,
-                vsn,
-                "Plug",
-                "Header Injection",
-                "CVE-2018-1000883",
-                "HeaderInject"
-              )
-            end
+  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
 
-          _ ->
-            nil
-        end
-
-      nil ->
-        nil
+  @doc false
+  def findings(root) do
+    with {file, version} <- Vuln.dependency_version(root, "plug"),
+         {:ok, version} <- Version.parse(version),
+         true <- Enum.any?(@vuln_vsn, &Version.match?(version, &1)) do
+      [
+        Vuln.finding(
+          file,
+          version,
+          "Plug",
+          "Header Injection",
+          "CVE-2018-1000883",
+          "HeaderInject"
+        )
+      ]
+    else
+      _ -> []
     end
   end
 end

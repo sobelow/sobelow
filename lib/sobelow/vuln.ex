@@ -81,48 +81,19 @@ defmodule Sobelow.Vuln do
   defp lock_entry?(_entry, _package), do: false
 
   def print_finding(file, vsn, package, detail, cve \\ "TBA", mod) do
-    type = "Vuln.#{mod}: Known Vulnerable Dependency - #{package} v#{vsn}"
+    finding(file, vsn, package, detail, cve, mod) |> Print.add_finding()
+  end
 
-    finding =
-      %Finding{
-        type: type,
-        filename: Utils.normalize_path(file),
-        fun_source: nil,
-        vuln_source: nil,
-        vuln_line_no: 0,
-        vuln_col_no: 0,
-        confidence: :high
-      }
-      |> Finding.fetch_fingerprint()
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          details: detail,
-          file: finding.filename,
-          cve: cve,
-          line: 0
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, [
-          "Details: #{detail}",
-          "File: #{finding.filename}",
-          "CVE: #{cve}"
-        ])
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
+  @doc false
+  def finding(file, vsn, package, detail, cve, mod) do
+    %Finding{
+      type: "Vuln.#{mod}: Known Vulnerable Dependency - #{package} v#{vsn}",
+      filename: Utils.normalize_path(file),
+      attributes: %{package: package, version: to_string(vsn), details: detail, cve: cve},
+      vuln_line_no: 0,
+      vuln_col_no: 0,
+      confidence: :high
+    }
   end
 
   def details do

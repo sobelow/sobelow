@@ -19,10 +19,13 @@ defmodule Sobelow.Config.CSWH do
   use Sobelow.Finding
   alias Sobelow.Config
 
-  def run(endpoint) do
+  def run(endpoint), do: findings(endpoint) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(endpoint) do
     ast = Parse.ast(endpoint)
 
-    Enum.each(endpoint_contexts(ast), fn {module, body} ->
+    Enum.flat_map(endpoint_contexts(ast), fn {module, body} ->
       body
       |> Parse.get_funs_of_type(:socket)
       |> handle_sockets(endpoint, endpoint_origin(module))
@@ -87,10 +90,11 @@ defmodule Sobelow.Config.CSWH do
   end
 
   defp handle_sockets(sockets, endpoint, default) do
-    Enum.each(sockets, fn socket ->
+    Enum.map(sockets, fn socket ->
       check_socket_with_default(socket, default)
-      |> add_finding(socket, endpoint)
+      |> socket_finding(socket, endpoint)
     end)
+    |> Enum.reject(&is_nil/1)
   end
 
   def check_socket(socket), do: check_socket_with_default(socket, nil)
@@ -148,49 +152,18 @@ defmodule Sobelow.Config.CSWH do
     end
   end
 
-  defp add_finding(nil, _, _), do: nil
-  defp add_finding({false, _}, _, _), do: nil
+  defp socket_finding(nil, _, _), do: nil
+  defp socket_finding({false, _}, _, _), do: nil
 
-  defp add_finding({true, confidence}, socket, endpoint) do
+  defp socket_finding({true, confidence}, socket, endpoint) do
     finding = Finding.init(@finding_type, Utils.normalize_path(endpoint), confidence)
 
-    finding =
-      %{
-        finding
-        | vuln_source: :highlight_all,
-          vuln_line_no: Parse.get_fun_line(socket),
-          vuln_col_no: Parse.get_fun_column(socket),
-          fun_source: socket
-      }
-      |> Finding.fetch_fingerprint()
-
-    file_header = "File: #{finding.filename}"
-    line_header = "Line: #{finding.vuln_line_no}"
-
-    case Sobelow.format() do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          line: finding.vuln_line_no
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(
-          finding,
-          [file_header, line_header]
-        )
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
+    %{
+      finding
+      | vuln_source: :highlight_all,
+        vuln_line_no: Parse.get_fun_line(socket),
+        vuln_col_no: Parse.get_fun_column(socket),
+        fun_source: socket
+    }
   end
 end

@@ -18,12 +18,14 @@ defmodule Sobelow.Traversal.SendFile do
 
   alias Sobelow.Parse.Flow
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
     Finding.init(@finding_type, meta_file.filename, confidence)
     |> Finding.multi_from_def(fun, parse_def(fun), Flow.for_argument(meta_file, 2))
-    |> Enum.each(&Print.add_finding(&1))
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)

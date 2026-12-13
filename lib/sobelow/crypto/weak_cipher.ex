@@ -30,8 +30,11 @@ defmodule Sobelow.Crypto.WeakCipher do
   ]
   use Sobelow.Finding
 
-  def run(fun, meta_file) do
-    fun |> parse_def() |> Sobelow.Crypto.add_findings(fun, meta_file, @finding_type)
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
+    fun |> parse_def() |> Sobelow.Crypto.findings(fun, meta_file, @finding_type)
   end
 
   # All supported APIs take the cipher at index 0.

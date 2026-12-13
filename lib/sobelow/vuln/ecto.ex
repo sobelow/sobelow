@@ -18,28 +18,25 @@ defmodule Sobelow.Vuln.Ecto do
 
   @vuln_vsn ["2.2.0"]
 
-  def run(root) do
-    case Vuln.dependency_version(root, "ecto") do
-      {plug_conf, vsn} ->
-        case Version.parse(vsn) do
-          {:ok, vsn} ->
-            if Enum.any?(@vuln_vsn, fn v -> Version.match?(vsn, v) end) do
-              Vuln.print_finding(
-                plug_conf,
-                vsn,
-                "Ecto",
-                "Missing `is_nil` requirement",
-                "CVE-2017-20166",
-                "Ecto"
-              )
-            end
+  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
 
-          _ ->
-            nil
-        end
-
-      nil ->
-        nil
+  @doc false
+  def findings(root) do
+    with {file, version} <- Vuln.dependency_version(root, "ecto"),
+         {:ok, version} <- Version.parse(version),
+         true <- Enum.any?(@vuln_vsn, &Version.match?(version, &1)) do
+      [
+        Vuln.finding(
+          file,
+          version,
+          "Ecto",
+          "Missing `is_nil` requirement",
+          "CVE-2017-20166",
+          "Ecto"
+        )
+      ]
+    else
+      _ -> []
     end
   end
 end

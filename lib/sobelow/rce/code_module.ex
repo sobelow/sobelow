@@ -21,14 +21,16 @@ defmodule Sobelow.RCE.CodeModule do
   use Sobelow.Finding
   @code_funs [:eval_string, :eval_file, :eval_quoted]
 
-  def run(fun, meta_file) do
+  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
-    Enum.each(@code_funs, fn code_fun ->
+    Enum.flat_map(@code_funs, fn code_fun ->
       "RCE.CodeModule: Code Execution in `Code.#{code_fun}`"
       |> Finding.init(meta_file.filename, confidence)
       |> Finding.multi_from_def(fun, parse_def(fun, code_fun))
-      |> Enum.each(&Print.add_finding(&1))
     end)
   end
 

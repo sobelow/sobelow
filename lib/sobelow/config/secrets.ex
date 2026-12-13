@@ -21,38 +21,26 @@ defmodule Sobelow.Config.Secrets do
 
   use Sobelow.Finding
 
-  def run(dir_path, configs) do
-    Enum.each(configs, fn conf ->
+  def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
+
+  @doc false
+  def findings(dir_path, configs) do
+    Enum.flat_map(configs, fn conf ->
       path = dir_path <> conf
 
-      if conf != "config.exs" do
-        Config.get_configs_by_file(:secret_key_base, path)
-        |> enumerate_secrets(path)
+      exact =
+        if conf == "config.exs", do: [], else: Config.get_configs_by_file(:secret_key_base, path)
+
+      fuzzy =
+        for pattern <- ["password", "secret"],
+            {fun, values} <- Config.get_fuzzy_configs(pattern, path),
+            {key, value} <- values,
+            do: {fun, key, value}
+
+      for {fun, key, value} <- exact ++ fuzzy,
+          is_binary(value) and value != "" and not env_var?(value) do
+        secret_finding(path, Parse.get_fun_line(fun), key, value)
       end
-
-      Config.get_fuzzy_configs("password", path)
-      |> enumerate_fuzzy_secrets(path)
-
-      Config.get_fuzzy_configs("secret", path)
-      |> enumerate_fuzzy_secrets(path)
-    end)
-  end
-
-  defp enumerate_secrets(secrets, file) do
-    Enum.each(secrets, fn {fun, key, val} ->
-      if is_binary(val) && String.length(val) > 0 && !env_var?(val) do
-        add_finding(file, Parse.get_fun_line(fun), fun, key, val)
-      end
-    end)
-  end
-
-  defp enumerate_fuzzy_secrets(secrets, file) do
-    Enum.each(secrets, fn {fun, vals} ->
-      Enum.each(vals, fn {k, v} ->
-        if is_binary(v) && String.length(v) > 0 && !env_var?(v) do
-          add_finding(file, Parse.get_fun_line(fun), fun, k, v)
-        end
-      end)
     end)
   end
 
@@ -62,54 +50,21 @@ defmodule Sobelow.Config.Secrets do
 
   def env_var?(_), do: false
 
-  defp add_finding(file, line_no, _fun, key, val) do
+  defp secret_finding(file, line_no, key, val) do
     {vuln_line_no, vuln_line_col} = get_vuln_line(file, line_no, val)
 
-    finding =
-      %Finding{
-        type: @finding_type,
-        filename: Utils.normalize_path(file),
-        # The whole config statement can also contain neighboring secrets.
-        # Keep the old fingerprint input but never retain the statement.
-        fun_source: nil,
-        vuln_source: :highlight_all,
-        vuln_line_no: vuln_line_no,
-        vuln_col_no: vuln_line_col,
-        confidence: :high
-      }
-      |> Finding.fetch_fingerprint()
-
-    file_header = "File: #{finding.filename}"
-    line_header = "Line: #{finding.vuln_line_no}"
-    key_header = "Key: #{key}"
-
-    case Sobelow.get_env(:format) do
-      "json" ->
-        json_finding = [
-          type: finding.type,
-          file: finding.filename,
-          line: finding.vuln_line_no,
-          key: key
-        ]
-
-        Sobelow.log_finding(json_finding, finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, [
-          file_header,
-          line_header,
-          key_header
-        ])
-
-      "compact" ->
-        Print.log_compact_finding(finding)
-
-      "flycheck" ->
-        Print.log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
+    %Finding{
+      type: @finding_type,
+      attributes: %{key: key},
+      filename: Utils.normalize_path(file),
+      # The whole config statement can also contain neighboring secrets.
+      # Keep the old fingerprint input but never retain the statement.
+      fun_source: nil,
+      vuln_source: :highlight_all,
+      vuln_line_no: vuln_line_no,
+      vuln_col_no: vuln_line_col,
+      confidence: :high
+    }
   end
 
   # Locates the line/column of the secret value itself, which may differ from the
