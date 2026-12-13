@@ -41,7 +41,9 @@ defmodule Sobelow.SnapshotTest do
 
     warmed = compare([root: root, skip: true, threshold: :high, exit: :low], initial.snapshot)
     assert warmed.diagnostics == initial.diagnostics
-    assert warmed.stats.snapshot_hits == initial.stats.snapshot_misses
+    assert warmed.stats.snapshot_hits > 0
+    assert Map.get(warmed.stats, :snapshot_misses, 0) == 0
+    assert Map.get(warmed.stats, :lexical_indexes, 0) == 0
     assert warmed.stats.source_reads == initial.stats.source_reads
     assert Map.get(warmed.stats, :ast_parses, 0) == 0
     assert warmed.exit_status == 1

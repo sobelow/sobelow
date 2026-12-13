@@ -3,42 +3,66 @@ defmodule Sobelow.Parse.Source do
 
   alias Sobelow.Parse.{Directives, Literals}
 
-  def ast(filepath), do: elem(load(filepath, false), 0)
+  def ast(filepath), do: elem(load(filepath), 0)
 
-  def literals(filepath), do: elem(load(filepath, false), 1)
+  def literals(filepath), do: elem(load(filepath), 2)
 
   @doc false
-  def ast_with_skip_warnings(filepath), do: elem(load(filepath, true), 0)
+  def ast_with_skip_warnings(filepath) do
+    {ast, warnings, _} = load(filepath)
+    emit_warnings(filepath, warnings)
+    ast
+  end
 
-  defp load(filepath, warn?) do
+  # An unchanged source can supply metadata without copying its AST and
+  # lexical index into ETS again. Replay the same warnings and coverage.
+  def prepare(filepath, build) do
+    result =
+      Sobelow.Snapshot.fetch(:metadata, filepath, fn ->
+        {ast, warnings, _} = load(filepath)
+        file = build.(ast)
+        if ast == {}, do: {:failed, file}, else: {:ok, {file, warnings}}
+      end)
+
+    case result do
+      {:ok, {file, warnings}} ->
+        Sobelow.Scan.record(filepath, :scanned)
+        emit_warnings(filepath, warnings)
+        file
+
+      {:failed, file} ->
+        file
+    end
+  end
+
+  defp emit_warnings(_, []), do: :ok
+
+  defp emit_warnings(filepath, warnings) do
+    Sobelow.Scan.fetch({:skip_warnings, Path.expand(filepath)}, fn ->
+      Enum.each(warnings, &warn_unrecognised_skip(filepath, &1))
+    end)
+  end
+
+  defp load(filepath) do
     path = Path.expand(filepath)
     skip? = Sobelow.get_env(:skip)
 
-    {ast, warnings, literals} =
-      Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
-        case Sobelow.Scan.source(filepath) do
-          {:ok, content} ->
-            case Sobelow.Snapshot.fetch(:ast, filepath, fn -> parse(content, filepath, skip?) end) do
-              {:ok, result} ->
-                Sobelow.Scan.record(filepath, :scanned)
-                result
+    Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
+      case Sobelow.Scan.source(filepath) do
+        {:ok, content} ->
+          case Sobelow.Snapshot.fetch(:ast, filepath, fn -> parse(content, filepath, skip?) end) do
+            {:ok, result} ->
+              Sobelow.Scan.record(filepath, :scanned)
+              result
 
-              :error ->
-                {{}, [], %{}}
-            end
+            :error ->
+              {{}, [], %{}}
+          end
 
-          {:error, reason} ->
-            {unreadable_source(filepath, reason), [], %{}}
-        end
-      end)
-
-    if warn? and warnings != [] do
-      Sobelow.Scan.fetch({:skip_warnings, path}, fn ->
-        Enum.each(warnings, &warn_unrecognised_skip(filepath, &1))
-      end)
-    end
-
-    {ast, literals}
+        {:error, reason} ->
+          {unreadable_source(filepath, reason), [], %{}}
+      end
+    end)
   end
 
   defp unreadable_source(filepath, reason) do
