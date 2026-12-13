@@ -196,6 +196,10 @@ defmodule Sobelow do
   @doc false
   defdelegate parse_remote_version(body), to: Sobelow.VersionCheck
 
+  @doc """
+  Look up a category, check or historical alias by name. Returns `nil` for
+  an unknown name. Use `rules/0` to enumerate active checks.
+  """
   defdelegate get_mod(name), to: Sobelow.Registry, as: :lookup
 
   def get_ignored do

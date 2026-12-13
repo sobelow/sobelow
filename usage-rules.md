@@ -85,9 +85,10 @@ overwrite a file. It does not convert or update `.sobelow-skips`.
 Check `baseline.matched`, `changed`, `expired`, `stale` and `unexamined`.
 A change in confidence, evidence basis or the observed path requires a new
 review even when the finding ID stays the same. The path digest ignores
-line and column shifts. An expired review cannot suppress a finding. Incomplete coverage and filtered inputs
-can leave reviews unexamined. Review files may contain team-specific notes,
-and ordinary verbose text can contain source. Handle both accordingly.
+line and column shifts. An expired review cannot suppress a finding.
+Incomplete coverage and filtered inputs can leave reviews unexamined.
+Review files may contain team-specific notes, and ordinary verbose text
+can contain source. Handle both accordingly.
 
 ## Confidence levels are triage guidance, not severity
 
@@ -254,10 +255,11 @@ Sobelow flags patterns for review. The default engine grades confidence
 using the enclosing function. The next engine can use an observed request
 path to a particular argument, or mark a private helper argument as an
 observed literal. A template assignment alone does not prove request origin.
-Rule-specific grades still apply. Run `mix sobelow --verbose` (or `-v`) to see a possible source-to-sink
-path above the code snippet when one is available. Each step shows its location
-relative to the scan root and what happened to the value. SARIF includes the
-same paths in `codeFlows` for the following findings.
+Rule-specific grades still apply. Run `mix sobelow --verbose` (or `-v`) to
+see a possible source-to-sink path above the code snippet when available.
+Each step shows its location relative to the scan root and what happened
+to the value. SARIF includes the same paths in `codeFlows` for the following
+findings.
 
 - A controller `XSS.Raw` result links the render assignment to each matching
   `raw` expression in the selected EEx or HEEx template.
