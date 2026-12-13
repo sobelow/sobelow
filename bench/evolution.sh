@@ -7,7 +7,9 @@ repo=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395
-draft=65303a51f60c675046fc35b3ecc55765d568ac94
+# Tree of the rebased draft (72dc5d1). Rebase merging can give the
+# commit a new ID without changing the compiler inputs.
+draft=e2ebec52b61781c303904858213107afc3326daa
 export MIX_ENV=prod MIX_DEPS_PATH="$repo/deps"
 unset MIX_BUILD_PATH MIX_BUILD_ROOT
 

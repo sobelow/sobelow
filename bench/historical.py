@@ -1,5 +1,6 @@
 """Compare the frozen end-to-end fixtures at one absolute root using Elixir 1.20."""
 
+import argparse
 from collections import Counter
 import json
 import os
@@ -13,6 +14,7 @@ import tempfile
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parent
 BASE = "e1b5b89aeec1450c29b5530e3cbe9938dec4d395"
+MAIN = "a83fb57cc61427adb2fd904e8a0f445c248d5e53"
 
 
 def instrument(root, engine):
@@ -44,10 +46,10 @@ def instrument(root, engine):
     assert output == cli_scan(root, ["--engine", "legacy"])''')
 
 
-def capture(work, engine):
+def capture(work, engine, revision):
     root = work / "scanner"
     root.mkdir()
-    archive = subprocess.check_output(["git", "archive", BASE], cwd=REPO)
+    archive = subprocess.check_output(["git", "archive", revision], cwd=REPO)
     subprocess.run(["tar", "-xf", "-"], cwd=root, input=archive, check=True)
     if engine == "next":
         shutil.rmtree(root / "lib")
@@ -73,7 +75,7 @@ def capture(work, engine):
     return observations
 
 
-def compare(before, after):
+def compare(before, after, revision):
     if before.keys() != after.keys():
         raise ValueError(f"unpaired calls: {before.keys() ^ after.keys()}")
     totals, changes = Counter(), Counter()
@@ -85,8 +87,12 @@ def compare(before, after):
         traces = Counter((ident, trace) for ident, _, trace in left if trace)
         if traces - Counter((ident, trace) for ident, _, trace in right):
             raise ValueError(f"lost trace: {key}")
+        if revision == MAIN and old["legacy"] != new["legacy"]:
+            raise ValueError(f"fallback behavior changed: {key}")
         if old["output"] != new["output"]:
-            raise ValueError(f"{key[-1]} output changed: {key}")
+            if revision != MAIN or not old["promoted"] or new["output"] != old["promoted"]:
+                raise ValueError(f"{key[-1]} output changed: {key}")
+            totals["json_promotions"] += 1
         totals["calls"] += 1
         totals["occurrences"] += len(left)
         totals["traces"] += sum(traces.values())
@@ -101,14 +107,25 @@ def compare(before, after):
             changes[f"{start} to {end}"] += 1
 
     print(json.dumps({"observations": totals, "grades": changes}, indent=2, sort_keys=True))
-    if totals != dict(calls=483, occurrences=3495, traces=109, json=316,
-                      complete=473, partial=8, empty=2):
+    if revision == MAIN:
+        expected = dict(calls=564, occurrences=3623, traces=116, json=378,
+                        complete=542, partial=20, empty=2, json_promotions=1)
+    else:
+        expected = dict(calls=483, occurrences=3495, traces=109, json=316,
+                        complete=473, partial=8, empty=2)
+    if totals != expected:
         raise ValueError("unexpected coverage or fixture counts")
-    if changes != {"high to low": 3, "high to medium": 3, "low to high": 6, "medium to high": 15}:
+    promotions = 9 if revision == MAIN else 6
+    if changes != {"high to low": 3, "high to medium": 3,
+                   "low to high": promotions, "medium to high": 15}:
         raise ValueError("unexpected confidence changes")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--main", action="store_true",
+                        help="compare against the pinned main after #85, #86 and #90")
+    revision = MAIN if parser.parse_args().main else BASE
     with tempfile.TemporaryDirectory(prefix="sobelow-history-") as directory:
         work = Path(directory)
-        compare(capture(work, "original"), capture(work, "next"))
+        compare(capture(work, "original", revision), capture(work, "next", revision), revision)
