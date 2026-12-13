@@ -1,0 +1,17 @@
+ash-project/ash 1d2bc66cfab9fa9c42e7bd7986f315a32b486a25 . initial 678 8953 0
+elixir-broadway/broadway 0d09c6eceffe849a78383e6ad5ebdad205ba14cc . initial 22 227 0
+elixir-ecto/ecto fdf5a7cc3aa72bc67a68aea75268a028ca0eaba3 . initial 58 2670 0
+elixir-lang/ex_doc 2a51b2bb715a398138776e00ca959cc71bab2ce9 . initial 31 694 0
+elixir-lang/gen_stage 6591314f2f9c20bb237fda9b784442a8976bd34c . initial 10 331 0
+elixir-plug/plug c59b76075a0c5e43ab54216d0eef27d21cb5b4f5 . initial 44 894 1
+hexpm/hexpm cdd5956553fab48c06e009be541e7266560cdd1f . initial 660 8007 134
+livebook-dev/livebook dcdaa559a0395884a79a50a8add550882e5374f3 . initial 267 5143 2
+michalmuskala/jason 4ede42858eb19f80ec9e863aab52df466eab8608 . initial 10 296 0
+oban-bg/oban feff9b551b2fcdea5ab954e384f684475f2a069d . initial 70 903 0
+phoenixframework/phoenix b962e71f36a160fc6312781a15db541bbaf43e83 . initial 75 1534 0
+phoenixframework/phoenix_live_view 564995864a543bdc0b640d79156c03d183b70358 . initial 56 2080 0
+elixir-nx/nx 460eeeab12446cbd0e2472e4d84257d25dbb83d1 nx holdout 41 2251 0
+phoenixframework/phoenix_live_dashboard c08acf7af68c9104e76ced5cc8ed8735b97499a5 . holdout 37 576 1
+plausible/analytics 9e2c4467f8ca404a6fb510db16949a4aa6e73c3b . holdout 672 5247 119
+sneako/finch 459d7debbe2f007a49bb2920348544a341db4a7e . holdout 23 337 0
+wojtekmach/req 70df5038949f1cbfe3b63370c9f66f24ac109762 . holdout 39 650 0
