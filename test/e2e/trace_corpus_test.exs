@@ -126,6 +126,37 @@ defmodule Sobelow.TraceCorpusTest do
     end
   end
 
+  test "a private reader retains its grade when only the URL path is added" do
+    source = """
+    defmodule PrivateLive do
+      use Phoenix.LiveView
+      def handle_params(params, _uri, socket) do
+        open(params["document"])
+        {:noreply, socket}
+      end
+      defp open(path), do: File.read(path)
+    end
+    """
+
+    path = temp_fixture_file(@app, "lib/private_live.ex", source)
+    options = [root: fixture_path(@app), exit: :high] ++ @only
+    assert {:ok, with_url} = Sobelow.scan(options)
+    File.write!(path, String.replace(source, ~s|params["document"]|, "socket.assigns.document"))
+    assert {:ok, local} = Sobelow.scan(options)
+
+    assert [first] = Enum.filter(with_url.findings, &(&1.path == "lib/private_live.ex"))
+    assert [second] = Enum.filter(local.findings, &(&1.path == "lib/private_live.ex"))
+    assert first.confidence == second.confidence and first.confidence == :low
+    assert with_url.exit_status == 0 and local.exit_status == 0
+    assert first.evidence == :request_path and second.evidence == :unresolved
+    assert [[{_, _, _, message} | _]] = first.code_flows
+    assert message =~ ~s|params["document"]|
+    assert second.code_flows == []
+    assert first.semantic_id == second.semantic_id
+    assert first.fingerprint == second.fingerprint
+    assert first.legacy_fingerprint == second.legacy_fingerprint
+  end
+
   test "deeply nested URL parameters report a field limit and keep the finding" do
     depth = Sobelow.Parse.Flow.Limits.bound(:field_depth)
     keys = String.duplicate(~s|["path"]|, depth + 1)
@@ -135,6 +166,34 @@ defmodule Sobelow.TraceCorpusTest do
     assert report.status == :partial and report.exit_status == 2
     assert [%{status: :analysis_limit, limit: :field_depth, value: ^depth}] = report.diagnostics
     assert [%{confidence: :low, code_flows: [_]}] = report.findings
+  end
+
+  test "a limit reached in a callback pattern still identifies the entry point" do
+    depth = Sobelow.Parse.Flow.Limits.bound(:field_depth)
+
+    pattern =
+      Enum.reduce(1..(depth + 1), "selected", fn _, inner ->
+        ~s|%{"path" => #{inner}}|
+      end)
+
+    path =
+      temp_fixture_file(@app, "lib/pattern.ex", """
+      defmodule NestedLive do
+        use Phoenix.LiveView
+        def handle_params(#{pattern}, _, socket) do
+          File.read(selected)
+          {:noreply, socket}
+        end
+      end
+      """)
+
+    assert {:ok, report} = Sobelow.scan([root: fixture_path(@app), strict: true] ++ @only)
+    assert report.exit_status == 2
+
+    assert [%{status: :analysis_limit, file: ^path, line: 3, limit: :field_depth}] =
+             report.diagnostics
+
+    assert Enum.any?(report.findings, &(&1.path == "lib/pattern.ex" and &1.code_flows != []))
   end
 
   test "the pre-existing user skip hides the same read with URL evidence" do

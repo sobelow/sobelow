@@ -12,8 +12,6 @@ defmodule Sobelow.Parse.Flow.Eval do
         {flows, sockets}
 
       inputs ->
-        env = bind_params(fun.params, inputs)
-
         ctx = %{
           fun: fun,
           functions: functions,
@@ -25,6 +23,8 @@ defmodule Sobelow.Parse.Flow.Eval do
         {result, _, state} =
           Lexical.with_context(fun.scope, fn ->
             Limits.at(fun, fn ->
+              # A nested pattern can reach a field limit before the body.
+              env = bind_params(fun.params, inputs)
               eval(body, env, ctx, %{flows: flows, fuel: Limits.bound(:helper_calls)})
             end)
           end)

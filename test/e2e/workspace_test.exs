@@ -46,6 +46,49 @@ defmodule Sobelow.WorkspaceTest do
     {:ok, root: root}
   end
 
+  test "project checks only join callers and decoders within one child", %{root: root} do
+    caller = """
+    defmodule Routes do
+      def read(conn), do: Archive.decode(conn.params["body"])
+    end
+    """
+
+    decoder = """
+    defmodule Archive do
+      def decode(value), do: Plug.Crypto.non_executable_binary_to_term(value, [:safe])
+    end
+    """
+
+    opts = [root: root, workspace: true, only: ["Misc.BinToTerm"], skip: true, exit: :high]
+    File.write!(Path.join(root, "apps/alpha/lib/caller.ex"), caller)
+    File.write!(Path.join(root, "apps/beta/lib/decoder.ex"), decoder)
+    assert {:ok, split} = Sobelow.scan([snapshot: true] ++ opts)
+    assert split.status == :complete and split.exit_status == 0
+    assert split.findings == []
+
+    File.write!(Path.join(root, "apps/alpha/lib/decoder.ex"), decoder)
+    File.write!(Path.join(root, "apps/beta/lib/caller.ex"), caller)
+    assert {:ok, joined} = Sobelow.scan([snapshot: split.snapshot] ++ opts)
+    assert joined.exit_status == 1
+    assert [alpha, beta] = joined.findings
+    assert alpha.path == "apps/alpha/lib/decoder.ex"
+    assert beta.path == "apps/beta/lib/decoder.ex"
+    assert alpha.fingerprint == beta.fingerprint
+    refute alpha.semantic_id == beta.semantic_id
+
+    for {finding, app} <- [{alpha, "alpha"}, {beta, "beta"}] do
+      assert [[{from, _, _, _}, {to, _, _, _}]] = finding.code_flows
+      assert String.ends_with?(from, "apps/#{app}/lib/caller.ex")
+      assert String.ends_with?(to, "apps/#{app}/lib/decoder.ex")
+    end
+
+    File.write!(Path.join(root, "apps/alpha/.sobelow-skips"), alpha.legacy_fingerprint)
+    assert {:ok, skipped} = Sobelow.scan([snapshot: joined.snapshot] ++ opts)
+    assert skipped.findings == [beta]
+    assert [%{reason: :legacy_fingerprint, finding: hidden}] = skipped.suppressed
+    assert hidden.semantic_id == alpha.semantic_id
+  end
+
   test "children stay isolated and the root lockfile contributes once", %{root: root} do
     opts = [root: root, workspace: true, only: ~w(Traversal Config.CSRF Config.CSWH Vuln.Ecto)]
     assert {:ok, report} = Sobelow.scan(opts)
