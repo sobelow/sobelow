@@ -1,6 +1,71 @@
 # Scan benchmarks
 
-## Run and compare
+## Compare the engines
+
+Start with a trusted checkout of this branch. Use the same immutable project
+roots for both engines. The comparison runs escripts with `--private` and
+`--no-config`, never writes a skip file and keeps scanner diagnostics on
+stderr. The report contains file names, rule IDs and summaries. Treat it
+and the diagnostics as potentially private.
+
+```sh
+mix deps.get
+MIX_ENV=prod mix escript.build
+MIX_ENV=test mix run --no-start bench/compare.exs test/fixtures/apps/*
+```
+
+This compares the branch's default engine with `next`. Shared fixes affect
+both. To measure changes relative to the original, build the exact base in
+a separate directory. Retain the comparison JSON with the executable hashes.
+
+```sh
+base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395
+comparison_dir=$(mktemp -d)
+mkdir "$comparison_dir/base"
+git archive "$base" | tar -x -C "$comparison_dir/base"
+(
+  cd "$comparison_dir/base"
+  mix deps.get
+  MIX_ENV=prod mix escript.build
+)
+MIX_ENV=test mix run --no-start bench/compare.exs \
+  --reference "$comparison_dir/base/sobelow" \
+  --out "$comparison_dir/difference.json" test/fixtures/apps/*
+```
+
+Supply one or more project roots as positional arguments. Use `--candidate`
+to specify a different trusted build. `--skip`, `--only`, `--include-scripts`,
+`--include-mix-tasks`, `--threshold`, `--exit` and `--strict` apply to both
+scanners. Compare conventional umbrella children as separate roots here.
+Check the aggregate `--workspace` behavior separately.
+
+The tool compares JSON occurrences and SARIF result multisets. It reports
+added and removed findings, changed confidence and possible line moves.
+A possible move pairs a single unmatched occurrence on each side with the
+same file, rule and other JSON fields. Ambiguous changes stay separate.
+It also compares locations, historical SARIF fingerprints and traces,
+including duplicate counts. It checks candidate SARIF keys against v2 and
+reports coverage, evidence, suppressions and both scanners' exit codes.
+
+| Comparison status | Exit |
+| --- | --- |
+| Complete comparison, including differences by default | 0 |
+| Complete with differences and `--fail-on-change` | 1 |
+| A report is missing, inconsistent, empty or partial | 2 |
+
+A scan with zero findings and complete coverage is a valid comparison.
+The reference has no v2 coverage counters. `reference_coverage.status` is
+`reported` when it produced consistent counts and exits with no recorded
+failures. A SARIF parse or read failure makes the comparison partial even
+if the reference marked the invocation successful. Silent omissions in
+older builds still require review.
+A reference that halts before rendering has no comparable findings.
+The candidate still runs and its policy and coverage remain in the report.
+
+Read [the engine design](ENGINE.md) and the [measured comparison](COMPARISON.md)
+before deciding what to run on a broader corpus.
+
+## Measure generated workloads
 
 ```sh
 # One source/config profile, quiet output; defaults to five measured runs.
@@ -22,17 +87,51 @@ and `--format quiet|json|sarif|all`. `--files` and `--endpoints` customize only
 
 The script generates source-only applications in unique temporary directories
 and removes them, including on failures. No target code is compiled or executed.
-Each combination warms module loading, then measures fresh scans with fresh
-finding processes and caches. Timing includes discovery, preparation, checks,
-collection and output; it excludes Mix startup, compilation, fixture generation,
-and contract hashing. Source preparation and reporting are included.
+Each combination warms module loading, then measures independent scans.
+Only the explicit reuse mode carries prepared file data between calls.
+Timing includes discovery, preparation, checks, collection and output.
+It excludes Mix startup, compilation, fixture generation and contract hashing.
 
 Every measured iteration must produce the same findings and output. References
-require the same Elixir version and OTP major version. They compare all Finding
-fields, including both fingerprints and original function/sink ASTs, plus the
-rendered report. Root paths are normalized; maps are canonicalized before
-hashing. Changing a fixture or detection behaviour requires reviewing the
-reference difference, not silently regenerating the reference.
+require the same Elixir version and OTP major version. They compare all
+Finding fields present on the original revision, including both skip hashes
+and original function and call ASTs, plus the rendered report. The harness
+normalizes root paths in filenames and trace steps and canonicalizes maps
+before hashing. Older captures can have path-dependent trace hashes. Run the
+same branch harness from both trees to distinguish those from real changes.
+
+Select `--engine legacy` (default), `--engine next` (fresh) or `--engine reuse`
+(unchanged files using the same immutable snapshot). The two new paths also
+require complete scans and hash `json-v2` evidence outside the timed region.
+Use `--reference` to compare unchanged reuse with a fresh capture. For a
+candidate expected to change findings, collect a separate reference first
+and inspect each difference.
+
+```sh
+# Continue in the same shell as the frozen build above.
+harness="$PWD/bench/scan.exs"
+run_matrix() {
+  MIX_ENV=test mix run --no-start "$harness" --profile all --format all \
+    --runs 5 --memory "$@"
+}
+(
+  cd "$comparison_dir/base"
+  run_matrix --engine legacy --save-reference "$comparison_dir/base-ref.json" \
+    --out "$comparison_dir/base.json"
+)
+run_matrix --engine legacy --reference "$comparison_dir/base-ref.json" \
+  --out "$comparison_dir/legacy.json"
+run_matrix --engine next --save-reference "$comparison_dir/next-ref.json" \
+  --out "$comparison_dir/next.json"
+run_matrix --engine reuse --reference "$comparison_dir/next-ref.json" \
+  --out "$comparison_dir/reuse.json"
+```
+
+The legacy measurement uses the Mix task with captured output. The two next
+paths use `Sobelow.scan/1` and `Report.render/3` directly. All include rendering
+and exclude VM startup. Avoid concurrent jobs during timing. Hashing full
+ASTs for the large-functions workload can use substantially more memory than
+the timed scan. The [comparison notes](COMPARISON.md) explain the limits.
 
 `--memory` samples total BEAM VM memory every 5 ms during a separate scan. It
 reports baseline, sampled peak and increase. Sampling can miss short peaks;
@@ -57,7 +156,7 @@ The large-function case intentionally emits many findings sharing a large
 function AST, exercising collection and source retention. It exaggerates the
 benefit of deduplicating that source compared with ordinary projects.
 
-## Results for this optimization batch
+## Historical results before the engine comparison
 
 Local macOS on Apple Silicon, Elixir 1.20.4 / OTP 29, 14 schedulers. Baseline
 medians use three measured runs; optimized medians use five. The baseline is the

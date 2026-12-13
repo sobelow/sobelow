@@ -8,6 +8,18 @@ defmodule Sobelow.Request do
   annotations and historical `.sobelow-skips` entries. `threshold` selects the
   displayed findings. `exit` evaluates all unsuppressed findings independently.
   `strict` makes incomplete coverage an error in the returned CI decision.
+  Both levels accept `:low`, `:medium` or `:high`. The default `exit: false`
+  disables the finding threshold. Empty and failed scans still return 2.
+
+  Set `router: :none` to disable router checks. Set `include_mix_tasks: true`
+  or `include_scripts: true` to expand discovery. Exclude individual paths
+  with `ignore_files`. Supply a reviewed `baseline` path independently from
+  `skip`. The optional `as_of` date overrides the UTC date for review expiry.
+  Use `snapshot: true` or a previous `Sobelow.Snapshot` for repeated scans.
+
+      request = %Sobelow.Request{root: ".", only: ["Traversal"], exit: :high}
+      {:ok, report} = Sobelow.scan(request)
+      report.exit_status
   """
 
   alias Sobelow.{Registry, ScanError}
