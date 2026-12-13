@@ -9,11 +9,30 @@ with [the extension and quality comparison](EVOLUTION.md). Run
 branch history. It uses the same labeled input on three revisions and
 compares the work required to register a check that reports a trace.
 
+## Replay the historical fixtures
+
+Use a trusted checkout with `e1b5b89` in its history. Run `mix deps.get`,
+then `python3 bench/historical.py` with Git, tar, Python 3.9 or newer
+and Elixir 1.20. The [driver](historical.py) stages the original tests
+and each scanner in turn at the same temporary path. It removes the
+directory on exit. Test logs go to stderr. The JSON summary goes to stdout.
+
+The [recorder](historical.ex) pairs completed fixture calls by test,
+invocation number, fixture and format. It compares occurrence counts
+including duplicates, locations, variables, source expressions, both
+historical skip hashes and existing traces. The gate also checks the
+distribution of confidence changes, coverage counts, decoded JSON
+stdout, editor output lines, quiet output and GitHub annotations.
+Text and SARIF can include new evidence and changed grades. See the
+[reviewed differences](COMPARISON.md#historical-fixtures) and packaged
+checks for those formats. The fixtures are synthetic. This command does
+not need the public source cache.
+
 ## Replay public source layouts
 
-From a trusted Sobelow checkout with Git, Python 3.9 or newer and Elixir
-1.20, run the following commands. The first replay downloads pinned Git
-objects. The second uses that cache without network access.
+Use a trusted Sobelow checkout containing `e1b5b89`, Git, tar, Python 3.9
+or newer and Elixir 1.20. The first replay downloads pinned Git objects.
+The second uses that cache without network access.
 
 ```sh
 mix deps.get
@@ -32,14 +51,26 @@ regression cases now. Keep future evaluation projects separate.
 The runner reads regular source blobs under `lib`, `web`, `priv` and
 `scripts` plus `.html.eex` and `.html.heex` under the first two directories
 and direct `config/*.exs` files. It reads `mix.exs` only for metadata.
-It never checks out or runs a target or installs its dependencies. In a
-disposable scanner build it replaces all selectable checks with two
-[input probes](layout_probe.ex). The [driver](corpus.exs) verifies the
-inventory and starts each project in a fresh VM. Both CLI invocations
-enable Mix task sources and scripts. It also runs the library with new
-and reused inputs. The default must agree with that library. The only
-extra observations allowed on the default are independently enumerated
-top-level script bodies.
+It never checks out or runs a target or installs its dependencies.
+Each project gets two fresh VMs.
+
+1. [Original discovery](frozen_layout.exs) runs on the unmodified scanner
+   at `e1b5b89` with an empty category list. It records locations and
+   digests of definitions with their controller context, templates and
+   parsed configuration. No checks run.
+2. In a temporary branch build the runner replaces all selectable checks
+   with two [input probes](layout_probe.ex). The [driver](corpus.exs)
+   verifies the inventory. Both CLI invocations enable Mix task sources
+   and scripts. The default must agree with the library using new and
+   reused inputs. The only extra observations allowed on the default are
+   independently enumerated top-level script bodies.
+
+The driver checks the old and new inputs against a separate syntax walk.
+It requires every original location and verifies the syntax of each new
+definition inside its protocol or implementation. Only a nested `defimpl`
+moving into its own scope can change an existing digest. The driver
+reconstructs both versions of the enclosing expression to check that
+difference. A controller classification change fails this comparison.
 
 The [recorded TSV](results/corpus.tsv) includes the base input count
 (`.ex` files and HTML templates), `def` and `defp` sites including multiple
@@ -48,12 +79,17 @@ The scanned count sums base inputs, visible scripts and selected configs.
 The eight excluded configs are for development or tests. Hidden files
 are outside discovery. Project descriptors are outside the file totals.
 
-The replay fails on a count or location mismatch against a separate
-syntax walk, a missing or extra probe observation, changed probe inputs,
-changed historical hashes, different JSON rows, incomplete analysis,
-or different fresh and reused reports. It exercises real source shapes
-and dispatch. It gives no estimate of vulnerability prevalence, detection
-accuracy or production scan speed. Use the labeled fixtures below for
+`frozen_definitions` includes script definitions. Add `added_impl` and
+`added_protocol` to this column to get `definitions` plus `script_definitions`
+on the branch. `split_impl` counts changed enclosing expressions. It does
+not add to the definition total.
+
+The replay also fails on a missing or extra branch probe observation,
+changed probe inputs or historical hashes between the two CLI engines,
+different JSON rows, incomplete analysis, or different fresh and reused
+reports. It exercises real source shapes and dispatch. It gives no
+estimate of vulnerability prevalence, detection accuracy or production
+scan speed. Use the labeled fixtures below for
 rule behavior.
 
 ## Compare the engines
