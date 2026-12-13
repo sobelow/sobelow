@@ -65,7 +65,7 @@ defmodule Sobelow.Utils do
     if File.dir?(filepath) do
       extension = if Sobelow.get_env(:include_scripts), do: "{ex,exs}", else: "ex"
 
-      Path.wildcard(filepath <> "/**/*." <> extension)
+      Path.wildcard(literal_directory(filepath) <> "/**/*." <> extension)
       |> Enum.reject(fn path ->
         !Sobelow.get_env(:include_mix_tasks) && String.contains?(path, "/mix/tasks/")
       end)
@@ -85,10 +85,16 @@ defmodule Sobelow.Utils do
 
   def template_files(filepath, _directory \\ "") do
     if File.dir?(filepath) do
-      Path.wildcard(filepath <> "/**/*.html.{heex,eex}")
+      Path.wildcard(literal_directory(filepath) <> "/**/*.html.{heex,eex}")
     else
       []
     end
+  end
+
+  # Only the scanner-supplied suffix is a glob. A project named "[app]"
+  # must never discover sources or templates under a sibling named "a".
+  defp literal_directory(path) do
+    String.replace(path, ["\\", "[", "]", "{", "}", "?", "*"], &("\\" <> &1))
   end
 
   # Setup Utils
@@ -97,27 +103,26 @@ defmodule Sobelow.Utils do
       ast = Parse.ast(filepath)
       {_, project_block} = Macro.prewalk(ast, [], &extract_project_block/2)
       {_, app_name} = Macro.prewalk(project_block, [], &extract_app_name/2)
-      binarize_app_name(app_name, ast)
+      binarize_app_name(app_name, ast, [])
     end
   end
 
-  defp binarize_app_name(app_name, _) when is_binary(app_name), do: app_name
-  defp binarize_app_name(app_name, _) when is_atom(app_name), do: Atom.to_string(app_name)
+  defp binarize_app_name(app_name, _, _) when is_binary(app_name), do: app_name
+  defp binarize_app_name(app_name, _, _) when is_atom(app_name), do: Atom.to_string(app_name)
 
-  defp binarize_app_name({:@, _, [{module_attribute, _, _}]}, ast) do
-    ast
-    |> Macro.prewalk([], fn
-      {:@, _, [{^module_attribute, _, [name]}]}, [] ->
-        {[], name}
-
-      ast, acc ->
-        {ast, acc}
-    end)
-    |> elem(1)
-    |> binarize_app_name(ast)
+  defp binarize_app_name({:@, _, [{attr, _, _}]}, ast, seen) do
+    unless attr in seen do
+      ast
+      |> Macro.prewalk([], fn
+        {:@, _, [{^attr, _, [name]}]}, [] -> {[], name}
+        node, acc -> {node, acc}
+      end)
+      |> elem(1)
+      |> binarize_app_name(ast, [attr | seen])
+    end
   end
 
-  defp binarize_app_name(app_name, _), do: app_name
+  defp binarize_app_name(app_name, _, _), do: app_name
 
   defp extract_project_block({:def, _, [{:project, _, _}, [do: block]]} = ast, _) do
     {ast, block}

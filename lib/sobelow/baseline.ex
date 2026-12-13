@@ -121,7 +121,13 @@ defmodule Sobelow.Baseline do
   defp excluded?(file, request) do
     path = Path.expand(file, request.root)
 
-    (not request.include_scripts and String.starts_with?(file, ["scripts/", "priv/"])) or
+    local = if request.workspace, do: Regex.replace(~r/\Aapps\/[^\/]+\//, file, ""), else: file
+
+    script? =
+      String.starts_with?(local, ["scripts/", "priv/"]) or
+        (String.starts_with?(local, ["web/", "lib/"]) and Path.extname(local) == ".exs")
+
+    (not request.include_scripts and script?) or
       (not request.include_mix_tasks and String.contains?(file, "/mix/tasks/")) or
       Enum.any?(request.ignore_files, &(Path.expand(&1, request.root) == path))
   end

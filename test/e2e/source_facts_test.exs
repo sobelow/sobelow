@@ -86,4 +86,52 @@ defmodule Sobelow.SourceFactsTest do
       refute inspect(found) =~ "EXAMPLE"
     end)
   end
+
+  @tag :tmp_dir
+  test "source and template discovery treat the selected directory literally", %{tmp_dir: dir} do
+    File.cp_r!(fixture_path("no_router"), Path.join(dir, "a"))
+
+    for name <- ["[app]", "{a,b}", "control?*", "plain"] do
+      root = Path.join(dir, name)
+      File.cp_r!(fixture_path("basic"), root)
+      {:ok, report} = Sobelow.scan(root: root)
+      assert report.status == :complete
+      assert report.counts.scanned == 6
+      assert length(report.findings) == 10
+      assert Enum.any?(report.findings, &(&1.rule == Sobelow.XSS.Raw))
+      assert Enum.all?(report.findings, &String.starts_with?(&1.path, ["lib/", "config/"]))
+    end
+  end
+
+  @tag :tmp_dir
+  test "cyclic application attributes do not stall discovery", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule Sample do
+      @first @second
+      @second @first
+      def project, do: [app: @first]
+    end
+    """)
+
+    assert {:error, %Sobelow.ScanError{}} = Sobelow.scan(root: dir)
+  end
+
+  test "TLS checks cannot reprint a neighboring config value when secrets are disabled" do
+    temp_fixture_file("no_router", "config/settings.exs", """
+    config :no_router,
+      password: "NEIGHBOR_CANARY",
+      ssl: [verify: :verify_none, versions: [:tlsv1]]
+    """)
+
+    rules = ["Config.TLSVerify", "Config.WeakTLS"]
+    {output, _} = scan_io("no_router", only: rules, format: "txt", verbose: true)
+    assert output =~ "Config.TLSVerify"
+    refute output =~ "NEIGHBOR_CANARY"
+    {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), only: rules)
+    assert length(report.findings) == 2
+
+    for format <- ~w(txt compact json json-v2 sarif github flycheck quiet) do
+      refute Report.render(report, format, verbose: true) =~ "NEIGHBOR_CANARY"
+    end
+  end
 end
