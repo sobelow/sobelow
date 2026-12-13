@@ -96,7 +96,7 @@ defmodule Sobelow.ScanCase do
 
     receive do
       {:stdout, stdout} ->
-        assert_compatible(report, settings[:format], stdout)
+        assert_compatible(report, settings, stdout)
         {stdout, stderr}
     after
       0 -> flunk("The fallback did not return its captured output")
@@ -172,7 +172,7 @@ defmodule Sobelow.ScanCase do
   # evidence can change confidence and add traces. An existing trace must
   # still describe the same occurrence. JSON fixtures also pin grades and
   # display order via the actual renderer.
-  defp assert_compatible(report, format, stdout) do
+  defp assert_compatible(report, settings, stdout) do
     old = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
     current = Sobelow.Report.visible(report)
 
@@ -187,9 +187,32 @@ defmodule Sobelow.ScanCase do
       assert_grade_change(previous.confidence, finding)
     end
 
-    if format == "json" and stdout != "" do
-      assert Jason.decode!(stdout) == Jason.decode!(Sobelow.Report.render(report, "json"))
+    actual = if settings[:out] in [nil, ""], do: stdout, else: File.read!(settings[:out])
+    assert_output(settings[:format], actual, report)
+  end
+
+  # Verbose text can describe new paths. Its formatting has separate tests.
+  defp assert_output("txt", _, _), do: :ok
+
+  defp assert_output(format, actual, report) do
+    workspace = System.get_env("GITHUB_WORKSPACE") || File.cwd!()
+    rendered = Sobelow.Report.render(report, format, github_workspace: workspace) || ""
+
+    case format do
+      "json" -> assert Jason.decode!(actual) == Jason.decode!(rendered)
+      "sarif" -> assert sarif_sites(actual) == sarif_sites(rendered)
+      editor when editor in ["compact", "flycheck"] -> assert lines(actual) == lines(rendered)
+      _ -> assert String.trim_trailing(actual) == String.trim_trailing(rendered)
     end
+  end
+
+  defp lines(text), do: text |> String.split("\n", trim: true) |> Enum.sort()
+
+  defp sarif_sites(text) do
+    %{"runs" => [run]} = Jason.decode!(text)
+
+    # Grades and traces are checked against their evidence above.
+    run["results"] |> Enum.map(&Map.drop(&1, ["level", "codeFlows"])) |> Enum.sort()
   end
 
   defp assert_grade_change(_, %{confidence: :high} = finding) do
