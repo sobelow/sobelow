@@ -19,6 +19,10 @@ for dir in base draft current; do
   (cd "$work/$dir" && mix escript.build) >&2
 done
 
+# Qualify the unmodified frozen build before adding historical probes.
+jason="$work/current/_build/prod/lib/jason/ebin"
+elixir -pa "$jason" bench/cutover.exs "$work/current/sobelow" "$work/base/sobelow" >&2
+
 flags=(--private --no-config --no-router --root "$repo/test/fixtures/apps/quality" --format sarif)
 "$work/base/sobelow" "${flags[@]}" > "$work/base.sarif"
 "$work/draft/sobelow" --engine next "${flags[@]}" > "$work/draft.sarif"
@@ -37,7 +41,6 @@ flags=(--private --no-config --no-router --root "$repo/test/fixtures/apps/qualit
   git apply --include="$index" "$repo/bench/base-probe.patch"
   mix escript.build
 ) >&2
-jason="$work/current/_build/prod/lib/jason/ebin"
 elixir -pa "$jason" bench/extension_test.exs --compare "$work/registered" "$work/base/sobelow" >&2
 elixir -pa "$jason" bench/field_matrix.exs "$work/current/sobelow" "$work/draft/sobelow" >&2
 elixir -pa "$jason" bench/quality.exs --verify \
