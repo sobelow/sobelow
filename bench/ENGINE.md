@@ -37,6 +37,8 @@ contracts. The new structured format is explicitly versioned.
    nodes with locations. It associates real comment directives with statements
    and records selected literal coordinates during parsing. The Elixir 1.12
    fallback accepts whole-line directives adjacent to declarations.
+   A quoted `use` or `import` inside a helper does not set a role for the
+   surrounding module. The parser retains the original quoted expression.
 4. `FunctionAnalysis` shares call and pipe indexes for the current definition.
    `Program.Call` retains the original location while computing effective
    arguments for pipes and captures. The checked argument uses zero-based

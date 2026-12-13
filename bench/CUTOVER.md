@@ -27,7 +27,10 @@ scanner at `e1b5b89`.
    exit decision. In particular, helper paths can change confidence.
    `--include-scripts` includes top-level expressions. Templates in both
    `web` and `lib` and protocol implementations beside ordinary modules
-   can introduce results. Unreadable directories, missing explicit routers
+   can introduce results. A nested implementation can remove a duplicate
+   previously attributed to its enclosing function. Direct Phoenix declarations
+   can change confidence. Quoted setup in a helper does not make that helper
+   a controller. Unreadable directories, missing explicit routers
    and analysis limits now appear in the coverage decision. SARIF marks
    an incomplete invocation unsuccessful. Editor formats can change order.
 5. Keep `--skip` for existing annotations and `.sobelow-skips`. Edit
@@ -50,7 +53,7 @@ switching policy or rewriting skips while investigating a difference.
 | [Packaged commands](cutover.exs) | All 47 occurrences from the frozen all-rules fixture with literal dependency versions keep their SARIF results, including locations and fingerprints. Both branch engines report one additional `Config.Headers` at `lib/router.ex:4`. The default retains the five original traces and adds 13. |
 | Historical suppressions | The frozen skip file leaves only that new result. Both branch commands write the same file for all 48 occurrences across 47 rules. Each reads the other's skips, and all three read the old MD5 format. |
 | [Rule evolution](EVOLUTION.md) | Three temporary checks cover function, rendering and router inputs. All seven labeled request paths have a high-confidence trace, none of eight other review sites is high, and four clean controls stay clean. A shared change reopens exactly seven reviews. The generated field checks cover 1,152 variations. |
-| [Public layouts](results/corpus.tsv) | All 17 pinned projects complete. The separately enumerated definition locations match both engines. The default adds only the two expected top-level script bodies. The CLI, library and reused inputs agree on the probe results. |
+| [Public layouts](results/corpus.tsv) | All 17 pinned projects complete. Both branch engines retain every original definition location and agree with the independent syntax walk. The default adds only the two expected top-level script bodies. The CLI, library and reused inputs agree on the probe results. |
 | [Generated workloads](README.md#measure-generated-workloads) | Across seven workloads and three formats, the fallback matches the frozen contracts. Reused inputs match fresh `next` reports. Review differences between engines separately from timings. |
 
 The [17 revisions](corpus.lock) include Phoenix, LiveView, Ecto, Ash,
@@ -61,11 +64,26 @@ declarations. The first twelve projects exposed 301 missing definition
 sites in mixed files and a limit reached by four independent field choices.
 The five remaining projects first ran after those fixes.
 
-The [public replay](README.md#replay-public-source-layouts) uses only two
-inert probes in a temporary scanner. It tests discovery, parsing, analysis
-completion, dispatch, hashing and report stability. No target is compiled
-or run. Detection and confidence checks use controlled fixtures. The small
-labeled set cannot estimate accuracy on production applications.
+[Original discovery](frozen_layout.exs) on `e1b5b89` contributed 41,230
+definition locations. Both branch engines kept every one and added 322
+implementation definitions and two protocol declarations. One enclosing
+function changed because a nested implementation now has its own scope.
+All 257 template and 25 selected configuration digests matched.
+
+The independent check caught 25 unintended controller assignments in
+three projects. Their web helpers returned quoted setup for other modules.
+Both branch engines agreed on the incorrect role. After the fix those
+inputs matched the original. A [controlled test](../test/e2e/dynamic_inputs_test.exs)
+pairs a helper with a direct controller and checks confidence and request
+evidence. A second test verifies that a nested implementation reports its
+own call once and accepts both historical skip formats.
+
+The [public replay](README.md#replay-public-source-layouts) runs only
+discovery and parsing on the frozen code and two inert probes in a temporary
+branch build. It tests coverage, dispatch, hashing and report stability.
+No target is compiled or run. Detection and confidence checks use controlled
+fixtures. The small labeled set cannot estimate accuracy on production
+applications.
 [Measurements](COMPARISON.md) separate fresh escript launches from
 in-process workloads. Both branch engines share performance improvements.
 The fallback has lower median times on most generated cases.
@@ -73,8 +91,9 @@ The fallback has lower median times on most generated cases.
 ## Reproduce
 
 Use a trusted checkout with full branch history. The frozen and extension
-builds need that history. The public replay uses Git, Python 3.9 or later
-and Elixir 1.20. Run from the repository root.
+builds need that history. The historical fixture and public layout replays
+use Git, tar, Python 3.9 or later and Elixir 1.20. Run from the repository
+root.
 
 ```sh
 mix deps.get
@@ -83,6 +102,7 @@ MIX_ENV=test mix coveralls.html
 MIX_ENV=prod mix escript.build
 bash test/escript_smoke.sh
 MIX_ENV=dev mix docs --warnings-as-errors
+python3 bench/historical.py
 bash bench/evolution.sh
 cache=$(mktemp -d)
 python3 bench/corpus.py --cache "$cache" > "$cache/actual.tsv"
