@@ -15,25 +15,12 @@ defmodule Sobelow.Scan.Discovery do
     app_name = Utils.get_app_name(project_root <> "mix.exs")
     if !is_binary(app_name), do: file_error()
 
-    # Older Phoenix apps split sources between web/ and lib/.
-    phx_post_1_2? = !File.dir?(project_root <> "web")
-
-    lib_root =
-      if phx_post_1_2? do
-        project_root <> "lib"
-      else
-        project_root <> "web"
-      end
-
-    ignored = Sobelow.get_ignored()
-    allowed = categories -- ignored
-
-    source_paths = Utils.all_files(lib_root)
-
-    {lib_paths, tmp_default_router} =
-      if phx_post_1_2?,
-        do: {[], ""},
-        else: {Utils.all_files(project_root <> "lib"), project_root <> "/web/router.ex"}
+    # Older Phoenix apps split sources and templates between web/ and lib/.
+    web = project_root <> "web"
+    lib = project_root <> "lib"
+    roots = if File.dir?(web), do: [web, lib], else: [lib]
+    allowed = categories -- Sobelow.get_ignored()
+    source_paths = Enum.flat_map(roots, &Utils.all_files/1)
 
     extra_paths =
       if Sobelow.get_env(:include_scripts) do
@@ -45,24 +32,19 @@ defmodule Sobelow.Scan.Discovery do
         []
       end
 
-    if source_paths == [] and lib_paths == [] and extra_paths == [] and not Scan.next?() do
+    if source_paths == [] and extra_paths == [] and not Scan.next?() do
       raise Sobelow.ScanError,
             "No source files were found under the scan root. Check --root and source path options."
     end
 
     # Prepare metadata before checks emit findings. Ignoring every source is
     # a valid selection, not the same as discovering no sources at all.
-    root_meta_files = get_meta_files(source_paths)
-    template_meta_files = get_meta_templates(lib_root)
-    libroot_meta_files = get_meta_files(lib_paths)
-    extra_meta_files = get_meta_files(extra_paths)
-    default_router = get_router(tmp_default_router, phx_post_1_2?)
-
-    {routers, endpoints} =
-      get_phoenix_files(root_meta_files ++ libroot_meta_files, default_router)
-
+    source_files = get_meta_files(source_paths)
+    template_meta_files = get_meta_templates(roots)
+    default_router = if web in roots, do: Path.join(web, "router.ex")
+    {routers, endpoints} = get_phoenix_files(source_files, default_router)
     ignored_checks = if routers == [], do: no_router(), else: []
-    files = root_meta_files ++ libroot_meta_files ++ extra_meta_files
+    files = source_files ++ get_meta_files(extra_paths)
 
     {files, templates} =
       if Sobelow.code_flows?(),
@@ -86,57 +68,43 @@ defmodule Sobelow.Scan.Discovery do
   # CLI options use strings; config files can use atoms.
   defp router_disabled?, do: Sobelow.get_env(:router) in [:none, ":none"]
 
-  defp get_router(tmp_default_router, phx_post_1_2?) do
-    if router_disabled?() do
-      ""
-    else
-      do_get_router(tmp_default_router, phx_post_1_2?)
-    end
-  end
+  defp get_phoenix_files(files, default) do
+    routers = for file <- files, file.router?, do: file.file_path
+    endpoints = for file <- files, file.is_endpoint?, do: file.file_path
 
-  defp do_get_router("", true) do
-    case Sobelow.get_env(:router) do
-      nil -> ""
-      "" -> ""
-      router -> Path.expand(router, Sobelow.get_env(:root))
-    end
-  end
-
-  defp do_get_router(tmp_default_router, _) do
-    case Sobelow.get_env(:router) do
-      nil -> Path.expand(tmp_default_router)
-      "" -> Path.expand(tmp_default_router)
-      router -> Path.expand(router, Sobelow.get_env(:root))
-    end
-  end
-
-  defp get_phoenix_files(meta_files, router) do
-    phoenix_files = %{
-      routers: for(file <- meta_files, file.router?, do: file.file_path),
-      endpoints: for(file <- meta_files, file.is_endpoint?, do: file.file_path)
-    }
-
-    uniq_phoenix_files =
-      if File.exists?(router) do
-        ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files) || [])
-        Scan.discover([router], ignored?)
-
-        if ignored?.(router) do
-          phoenix_files
-        else
-          Map.update!(phoenix_files, :routers, &Enum.uniq(&1 ++ [router]))
-        end
-      else
-        phoenix_files
+    additional =
+      case Sobelow.get_env(:router) do
+        disabled when disabled in [:none, ":none"] -> []
+        fallback when fallback in [nil, ""] -> router_path(default, false)
+        explicit -> router_path(explicit, true)
       end
 
-    {uniq_phoenix_files.routers, uniq_phoenix_files.endpoints}
+    {Enum.uniq(routers ++ additional), endpoints}
   end
 
-  defp get_meta_templates(root) do
+  defp router_path(nil, _), do: []
+
+  defp router_path(path, explicit?) do
+    file = if explicit?, do: Path.expand(path, Sobelow.get_env(:root)), else: Path.expand(path)
+    ignored? = Scan.ignored_file?(file, Sobelow.get_env(:ignored_files) || [])
+    exists? = File.regular?(file)
+
+    if exists? or (explicit? and Scan.next?()) do
+      Scan.discover([file], fn _ -> ignored? end)
+
+      if not exists? do
+        Scan.record(file, :unreadable, "Could not read requested router #{file}")
+      end
+    end
+
+    if exists? and not ignored?, do: [file], else: []
+  end
+
+  defp get_meta_templates(roots) do
     ignored_files = Sobelow.get_env(:ignored_files)
 
-    Utils.template_files(root)
+    roots
+    |> Enum.flat_map(&Utils.template_files/1)
     |> Sobelow.Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
     |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
     |> Sobelow.Snapshot.prepare(:template, fn path ->
