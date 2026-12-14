@@ -132,6 +132,10 @@ Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
 optional `Sobelow.Snapshot` values private. They may contain source code.
 For review files and workspace rules, see [Usage Rules](usage-rules.md).
 
+To try local diagnostics on save alongside ElixirLS, see
+`bench/editor/README.md` in the source checkout. The prototype scans saved
+files and links findings to available evidence in other files.
+
 ## Options
 
 Resolve `--root` and `--out` from the working directory. File exclusions,
