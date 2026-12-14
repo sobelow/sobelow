@@ -14,9 +14,7 @@ defmodule Sobelow.Identity do
     findings
     |> Enum.map(&%{&1 | path: relative(&1.filename, root)})
     |> Enum.group_by(&key(&1, root))
-    |> Enum.flat_map(fn group ->
-      for {id, finding} <- number(group), do: %{finding | semantic_id: id}
-    end)
+    |> number(fn finding, id -> %{finding | semantic_id: id} end)
   end
 
   # Earlier inline event paths skipped the call and argument descriptors.
@@ -25,20 +23,22 @@ defmodule Sobelow.Identity do
     root = prefixes(root)
 
     findings
-    |> Enum.filter(&(&1.rule == Sobelow.XSS.Raw and not is_nil(&1.call)))
+    |> Enum.filter(&(&1.rule == Sobelow.XSS.Raw and &1.argument == 0 and not is_nil(&1.call)))
     |> Enum.group_by(&key(%{&1 | argument: nil, call: nil}, root))
-    |> Enum.flat_map(&number/1)
+    |> number(fn finding, id -> {id, finding.semantic_id} end)
   end
 
-  defp number({key, group}) do
-    count = length(group)
+  defp number(groups, build) do
+    Enum.flat_map(groups, fn {key, group} ->
+      count = length(group)
 
-    group
-    |> Enum.sort_by(&{&1.vuln_line_no, &1.vuln_col_no})
-    |> Enum.with_index(1)
-    |> Enum.map(fn {finding, index} ->
-      id = "v2:" <> digest([key, value(count), value(index)])
-      {id, finding}
+      group
+      |> Enum.sort_by(&{&1.vuln_line_no, &1.vuln_col_no})
+      |> Enum.with_index(1)
+      |> Enum.map(fn {finding, index} ->
+        id = "v2:" <> digest([key, value(count), value(index)])
+        build.(finding, id)
+      end)
     end)
   end
 

@@ -27,7 +27,8 @@ defmodule ReviewQueue do
     items =
       for id <- states["changed"] do
         review = Map.fetch!(old, id)
-        row = Map.fetch!(current, id)
+        current_id = Map.get(states["aliases"] || %{}, id, id)
+        row = Map.fetch!(current, current_id)
 
         unless review["rule_id"] == row["rule_id"] and review["file"] == row["location"]["file"],
           do: raise(ArgumentError)
