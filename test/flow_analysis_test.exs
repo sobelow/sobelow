@@ -19,6 +19,51 @@ defmodule Sobelow.FlowAnalysisTest do
 
   defp result(source), do: elem(evaluate(source), 0)
 
+  @take {"flow.ex", 1, 3, "Map.take/2 keeps field"}
+
+  test "a selected request key can still be absent, but an excluded key must be absent" do
+    [shape] = selected = Value.take(Value.input(), [:name, "name", 1], @take)
+    key = Value.literal(:name)
+    default = Value.literal("fallback")
+    name = Value.field(selected, :name)
+    assert [[{_, _, _, "Map.take/2 keeps field :name"}]] = Value.trails(name)
+    assert Value.map_call(:get, [selected, key, default]) == name ++ default
+    assert Value.map_call(:fetch!, [selected, key]) == name
+    assert [ok, error] = Value.map_call(:fetch, [selected, key])
+    assert Value.field([ok], 1) == name
+    assert [error] == Value.literal(:error)
+    assert Value.known?(shape, ast("%{name: _}")) == :maybe
+
+    {present, absent} = Value.split(selected, ast("%{name: _}"))
+    assert Value.map_call(:get, [present, key, default]) == name
+    assert Value.map_call(:get, [absent, key, default]) == default
+    assert Value.map_call(:fetch!, [absent, key]) == []
+    assert Value.map_call(:fetch, [absent, key]) == [error]
+    assert Value.known?(shape, ast("%{other: _}")) == :no
+    assert Value.map_call(:get, [selected, Value.literal(1.0), default]) == default
+    assert Value.map_call(:get, [Value.take(selected, [], @take), key, default]) == default
+    assert Value.map_call(:get, [Value.put(selected, :name, default), key, name]) == default
+    assert Value.take(Value.literal(nil), [:name], @take) == []
+    assert Value.take(selected, [:name, ast("dynamic()")], @take) == Value.unknown()
+  end
+
+  test "filtering wide alternatives retains nested payloads only with their own tag" do
+    choices =
+      for i <- 1..12 do
+        payload = if i == 11, do: Value.input(), else: Value.literal("fixed")
+        data = Value.aggregate(:map, path: payload)
+        Value.aggregate(:map, id: Value.literal(i), data: data, other: Value.input())
+      end
+      |> Value.union()
+      |> Value.take([:id, :data], @take)
+
+    assert Value.map_call(:fetch!, [choices, Value.literal(:other)]) == []
+    {matched, rest} = Value.split(choices, ast("%{id: 11}"))
+    path = fn rows -> rows |> Value.field(:data) |> Value.field(:path) end
+    assert [[{_, _, _, "Map.take/2 keeps field :data"}]] = Value.trails(path.(matched))
+    assert path.(rest) == Value.literal("fixed")
+  end
+
   test "independent map fields retain their own alternatives without multiplying shapes" do
     choice = Value.union([Value.literal(:a), Value.literal(:b)])
     request = Value.union([Value.input(), Value.literal(:other)])

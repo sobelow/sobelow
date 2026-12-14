@@ -14,16 +14,31 @@ defmodule Sobelow.Identity do
     findings
     |> Enum.map(&%{&1 | path: relative(&1.filename, root)})
     |> Enum.group_by(&key(&1, root))
-    |> Enum.flat_map(fn {key, group} ->
-      count = length(group)
+    |> Enum.flat_map(fn group ->
+      for {id, finding} <- number(group), do: %{finding | semantic_id: id}
+    end)
+  end
 
-      group
-      |> Enum.sort_by(&{&1.vuln_line_no, &1.vuln_col_no})
-      |> Enum.with_index(1)
-      |> Enum.map(fn {finding, index} ->
-        id = "v2:" <> digest([key, value(count), value(index)])
-        %{finding | semantic_id: id}
-      end)
+  # Earlier inline event paths skipped the call and argument descriptors.
+  # Reconstruct those review keys without making new IDs depend on a trace.
+  def legacy_event_ids(findings, root) do
+    root = prefixes(root)
+
+    findings
+    |> Enum.filter(&(&1.rule == Sobelow.XSS.Raw and not is_nil(&1.call)))
+    |> Enum.group_by(&key(%{&1 | argument: nil, call: nil}, root))
+    |> Enum.flat_map(&number/1)
+  end
+
+  defp number({key, group}) do
+    count = length(group)
+
+    group
+    |> Enum.sort_by(&{&1.vuln_line_no, &1.vuln_col_no})
+    |> Enum.with_index(1)
+    |> Enum.map(fn {finding, index} ->
+      id = "v2:" <> digest([key, value(count), value(index)])
+      {id, finding}
     end)
   end
 

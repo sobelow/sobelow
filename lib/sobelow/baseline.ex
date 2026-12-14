@@ -77,7 +77,7 @@ defmodule Sobelow.Baseline do
   def match([], _, _, _, _), do: {%{}, @empty}
 
   def match(entries, findings, request, rules, status) do
-    by_id = Map.new(findings, &{&1.semantic_id, &1})
+    by_id = review_index(entries, findings, request.root)
     checked = MapSet.new(rules, & &1.id())
     today = request.as_of || Date.utc_today()
 
@@ -104,16 +104,39 @@ defmodule Sobelow.Baseline do
               :stale
           end
 
-        {state, id, entry}
+        {state, id, entry, finding}
       end
 
     matches =
-      for {:matched, id, entry} <- results,
+      for {:matched, _, entry, finding} <- results,
           into: %{},
-          do: {id, Map.take(entry, ~w(owner reason expires))}
+          do: {finding.semantic_id, Map.take(entry, ~w(owner reason expires))}
 
     groups = Enum.group_by(results, &elem(&1, 0), &elem(&1, 1))
     {matches, Map.merge(@empty, groups)}
+  end
+
+  defp review_index(entries, findings, root) do
+    current = Map.new(findings, &{&1.semantic_id, &1})
+
+    missing =
+      for %{"id" => id, "evidence" => %{"basis" => "event_path"}} <- entries,
+          not Map.has_key?(current, id),
+          into: MapSet.new(),
+          do: id
+
+    if MapSet.size(missing) == 0 do
+      current
+    else
+      # A current review always takes precedence over a historical alias.
+      reviewed = MapSet.new(entries, & &1["id"])
+
+      for {id, finding} <- Identity.legacy_event_ids(findings, root),
+          MapSet.member?(missing, id),
+          not MapSet.member?(reviewed, finding.semantic_id),
+          into: current,
+          do: {id, finding}
+    end
   end
 
   defp review_state(entry, finding, root) do

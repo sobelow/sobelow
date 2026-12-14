@@ -1,0 +1,70 @@
+{
+  "version": 2,
+  "entries": [
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "medium",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/download_controller.ex",
+      "id": "v2:7cdf69cfe451f8a93c6c19e724ae7868783260d92367e49605425abcff6c0c77",
+      "owner": "fixtures",
+      "reason": "Before field selection",
+      "rule_id": "SBLW021"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/preview_live.ex",
+      "id": "v2:294d43d5f57eb93c28340e71e1a7f8adac079fd7bd0d652dd3488c11c276da83",
+      "owner": "fixtures",
+      "reason": "Before field selection",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/preview_live.ex",
+      "id": "v2:0200cc1b06e8266c4a24536a01321c30fe088e58e8ccc778e85f278e5cb6dea0",
+      "owner": "fixtures",
+      "reason": "Before field selection",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "event_path",
+        "confidence": "low",
+        "path_digest": "8c74d2ce44fc4eb5136a24442942b3ef0c6dbddc9b20172b50166ee71c7e0ca2"
+      },
+      "expires": null,
+      "file": "lib/preview_live.ex",
+      "id": "v2:768bde62fa033486265520ae3c9b9f2de255f736399976471b467b3e346a4cc7",
+      "owner": "fixtures",
+      "reason": "Before field selection",
+      "rule_id": "SBLW030"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/preview_live.ex",
+      "id": "v2:a4fce2f2202e6f98186d25df0cad7a38b17dc8a6937d06befa706f94e7e1d49f",
+      "owner": "fixtures",
+      "reason": "Before field selection",
+      "rule_id": "SBLW030"
+    }
+  ]
+}

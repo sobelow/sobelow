@@ -6,6 +6,7 @@ defmodule Sobelow.Parse.Flow.Value do
   # separate so a tag from one tuple cannot select the payload of another.
   alias Sobelow.Parse.Flow.{Choices, Limits}
   @variants Limits.bound(:variants)
+  @fields Limits.bound(:fields)
   @depth Limits.bound(:field_depth)
   @steps Limits.bound(:steps)
   def unknown, do: tag(:unknown)
@@ -92,7 +93,10 @@ defmodule Sobelow.Parse.Flow.Value do
   defp project(shape, key) when not is_map_key(shape, [key]), do: %{[] => :unknown}
 
   defp project(shape, key) do
-    for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
+    case Map.fetch!(shape, [key]) do
+      {:optional, tag} -> %{[] => tag}
+      _ -> for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
+    end
   end
 
   def step(values, location) do
@@ -102,6 +106,7 @@ defmodule Sobelow.Parse.Flow.Value do
   end
 
   defp advance(%Choices{} = choices, location), do: Choices.step(choices, &step(&1, location))
+  defp advance({:optional, tag}, location), do: {:optional, advance(tag, location)}
 
   defp advance({:input, trail}, location) when length(trail) < @steps,
     do: {:input, [location | trail]}
@@ -140,6 +145,70 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp location(site), do: site
 
+  # A literal key list closes the result, even for a request with unknown
+  # keys. A selected key on that request can still be absent. Store that
+  # uncertainty per field, without enumerating all subsets of the keys.
+  def take(maps, keys, site) do
+    case key_sites(keys, site, %{}) do
+      :unknown ->
+        unknown()
+
+      sites ->
+        for shape <- Choices.expand(maps), possible_map?(shape) do
+          take_fields(shape, sites)
+        end
+        |> bounded(:take)
+    end
+  end
+
+  defp key_sites([], _, sites), do: sites
+
+  defp key_sites([key | keys], {file, line, column, text} = site, sites)
+       when is_atom(key) or is_binary(key) or is_number(key) do
+    cond do
+      Map.has_key?(sites, key) ->
+        key_sites(keys, site, sites)
+
+      map_size(sites) + 1 >= @fields ->
+        Limits.reached(:fields)
+        :unknown
+
+      true ->
+        step = {file, line, column, text <> " " <> inspect(key, printable_limit: 64)}
+        key_sites(keys, site, Map.put(sites, key, step))
+    end
+  end
+
+  defp key_sites(_, _, _), do: :unknown
+
+  defp take_fields(shape, sites) do
+    fields =
+      for {[key | _] = path, tag} <- shape,
+          {:ok, step} <- [Map.fetch(sites, key)],
+          into: %{[] => :map},
+          do: {path, advance(tag, step)}
+
+    if shape[[]] == :map do
+      fields
+    else
+      Enum.reduce(sites, fields, fn {key, step}, acc ->
+        Map.put_new_lazy(acc, [key], fn ->
+          %{[] => tag} = project(shape, key)
+          {:optional, advance(tag, step)}
+        end)
+      end)
+      |> Choices.check()
+    end
+  end
+
+  defp presence(shape, key) do
+    case Map.fetch(shape, [key]) do
+      {:ok, {:optional, _}} -> :maybe
+      {:ok, _} -> :present
+      :error -> if shape[[]] == :map, do: :absent, else: :maybe
+    end
+  end
+
   def map_call(:put, [map, [%{[] => {:literal, key}}], value]),
     do: put(Enum.filter(Choices.expand(map), &possible_map?/1), key, value)
 
@@ -147,10 +216,10 @@ defmodule Sobelow.Parse.Flow.Value do
 
   def map_call(:get, [map, [%{[] => {:literal, key}}], default]) do
     for shape <- Choices.expand(map), possible_map?(shape) do
-      case {Map.has_key?(shape, [key]), Map.get(shape, [])} do
-        {true, _} -> field([shape], key)
-        {false, :map} -> default
-        _ -> union([field([shape], key), default], :field)
+      case presence(shape, key) do
+        :present -> field([shape], key)
+        :absent -> default
+        :maybe -> union([field([shape], key), default], :field)
       end
     end
     |> union(:field)
@@ -161,7 +230,7 @@ defmodule Sobelow.Parse.Flow.Value do
   def map_call(:fetch!, [map, [%{[] => {:literal, key}}]]) do
     for shape <- Choices.expand(map),
         possible_map?(shape),
-        Map.has_key?(shape, [key]) or Map.get(shape, []) != :map do
+        presence(shape, key) != :absent do
       field([shape], key)
     end
     |> union(:field)
@@ -171,10 +240,10 @@ defmodule Sobelow.Parse.Flow.Value do
     for shape <- Choices.expand(map), possible_map?(shape) do
       ok = aggregate({:tuple, 2}, [{0, literal(:ok)}, {1, field([shape], key)}])
 
-      cond do
-        Map.has_key?(shape, [key]) -> ok
-        Map.get(shape, []) == :map -> literal(:error)
-        true -> union([ok, literal(:error)])
+      case presence(shape, key) do
+        :present -> ok
+        :absent -> literal(:error)
+        :maybe -> union([ok, literal(:error)])
       end
     end
     |> union(:field)
@@ -282,14 +351,19 @@ defmodule Sobelow.Parse.Flow.Value do
   # Untested siblings never need to be expanded into a product.
   defp match_entries(shape, entries, open?) do
     Enum.reduce_while(entries, {[shape], []}, fn {key, pattern}, {[row], rest} ->
-      cond do
-        Map.has_key?(row, [key]) ->
+      case Map.fetch(row, [key]) do
+        {:ok, {:optional, tag}} ->
+          absent = Map.delete(row, [key])
+          rest = union([rest, [absent]], :pattern)
+          narrow(shape, Map.put(row, [key], tag), key, pattern, rest)
+
+        {:ok, _} ->
           narrow(shape, row, key, pattern, rest)
 
-        open? ->
+        :error when open? ->
           {:cont, {[row], [shape]}}
 
-        true ->
+        :error ->
           {:halt, {[], [shape]}}
       end
     end)

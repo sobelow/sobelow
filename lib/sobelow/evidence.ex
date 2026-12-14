@@ -17,8 +17,6 @@ defmodule Sobelow.Evidence do
   def grade(%{attributes: %{template: _}} = finding, _, _),
     do: %{finding | evidence: :template_assignment}
 
-  def grade(%{evidence: :event_path, code_flows: [_ | _]} = finding, _, _), do: finding
-
   def grade(finding, fun, meta) do
     index = finding.argument || Registry.argument(finding.rule)
     node = finding.vuln_source
@@ -28,6 +26,9 @@ defmodule Sobelow.Evidence do
     policy = finding.rule.confidence_policy(finding)
 
     cond do
+      finding.evidence == :event_path and paths != [] ->
+        finding
+
       is_nil(index) ->
         finding
 
