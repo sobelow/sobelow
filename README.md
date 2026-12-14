@@ -129,6 +129,11 @@ In the source checkout, `bench/CUTOVER.md` covers the migration and known
 differences. See `bench/README.md` to run the comparison and
 `bench/EVOLUTION.md` for the labeled tests and review example.
 
+For a local pull request summary, run `bench/review.exs --markdown` with
+a trusted baseline and complete base and head JSON v2 reports. See
+[`bench/REVIEW.md`](https://github.com/sobelow/sobelow/blob/main/bench/REVIEW.md)
+for a caller change that reopens a review in an unchanged helper.
+
 The library API works offline and supports concurrent requests. It reads files
 without loading the target Mix project, starting named collectors, writing
 output or halting the VM. A completed report can be rendered more than once.

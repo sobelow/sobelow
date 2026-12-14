@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+  * Compare base and head reports locally with `bench/review.exs --markdown`
+    in the source checkout. JSON v2 includes the baseline checksum, source
+    selection and the reviewed path digest for visible findings. The
+    comparison uses the head scan's CI decision and exits 2 when it cannot
+    establish a reliable comparison.
   * Add an opt-in `:sobelow` Mix compiler for ElixirLS and an escript
     language server, `sobelow --lsp`. Both update unopened files on save,
     show cross-file evidence and report incomplete coverage. See the
