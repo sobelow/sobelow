@@ -54,7 +54,8 @@ elixir -pa _build/prod/lib/jason/ebin bench/review.exs --markdown \
 ```
 
 The example exits **1**. Only line 13 changed. The base accepted 15 reviews
-and exited 0. The head accepts 14 and reopens this one.
+and exited 0. The head accepts 14 and reopens this one. The location below
+uses Elixir 1.20. Elixir 1.12 places the call at column 38.
 
 - `SBLW019` at `lib/page_controller.ex:45:39` · argument 0 · `v2:c0b9af717cad` · accepted → reopened
   - low (`literal_argument`) → high (`request_path`) · path added

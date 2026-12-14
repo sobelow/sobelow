@@ -60,12 +60,18 @@ defmodule Sobelow.ReviewSummaryTest do
     assert md =~ "| Base | 15 | 0 | 0 | 0 | 0 |"
     assert md =~ "| Head | 14 | 1 | 0 | 0 | 0 |"
     assert md =~ "accepted → reopened"
-    assert md =~ "`SBLW019` at `lib/page_controller.ex:45:39` · argument 0"
+
+    # Elixir 1.12 locates File.read at the dot, later parsers at the name.
+    assert [%{"location" => %{"line" => 45, "column" => column}}] =
+             Jason.decode!(head)["findings"]
+
+    assert column in [38, 39]
+    assert md =~ "`SBLW019` at `lib/page_controller.ex:45:#{column}` · argument 0"
     assert md =~ "low (`literal_argument`) → high (`request_path`) · path added"
 
     assert md =~
              "Head path · `lib/page_controller.ex:7:7` → `lib/page_controller.ex:13:5` → " <>
-               "`lib/page_controller.ex:45:22` → `lib/page_controller.ex:45:39`"
+               "`lib/page_controller.ex:45:22` → `lib/page_controller.ex:45:#{column}`"
 
     refute String.contains?(md, ["PRIVATE", "File.read", "params", "from_constant", root])
     assert {^md, 1} = ReviewSummary.compare(trusted, base, head)
