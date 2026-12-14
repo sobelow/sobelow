@@ -211,6 +211,10 @@ partial scans, filtered reports, unexamined reviews or missing changed
 rows. It expects the actual baseline used for that scan.
 It cannot authenticate a review file or evaluate the underlying code.
 
+To distinguish changes introduced by a pull request from reviews that
+had already reopened, [compare base and head reports](REVIEW.md) with
+`bench/review.exs --markdown`.
+
 Replaying the original review file uncovered a runtime-dependent ordering of
 call descriptor fields. The v2 key now uses a fixed field order. The same
 fixture runs across the CI matrix. Adding display metadata leaves IDs

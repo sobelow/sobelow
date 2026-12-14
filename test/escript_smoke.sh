@@ -231,6 +231,30 @@ elixir -pa _build/prod/lib/jason/ebin -e '
     Enum.filter(items, &(&1["change"] == "lost_path"))
 ' "$scan_tmp/queue"
 
+# The seven already reopened reviews belong to the base. Only the changed
+# caller adds a new path in this comparison. Keep the head's exit decision.
+cp "$scan_tmp/stdout" "$scan_tmp/base.json"
+markdown=(elixir -pa _build/prod/lib/jason/ebin bench/review.exs --markdown \
+  "$review_fixture" "$scan_tmp/base.json" "$scan_tmp/stdout")
+expect_review() {
+  local status=0
+  "${markdown[@]}" > "$scan_tmp/review.md" || status=$?
+  test "$status" -eq "$1"
+  if grep -Eq 'quality-fixture|Synthetic review|PRIVATE_FIELD|params\[' "$scan_tmp/review.md"; then
+    exit 1
+  fi
+}
+controller="$scan_tmp/quality/lib/page_controller.ex"
+sed 's/from_constant("guide.txt")/from_constant(params["PRIVATE_FIELD"])/' "$controller" > "$scan_tmp/head.ex"
+mv "$scan_tmp/head.ex" "$controller"
+expect_status 1 "${reviewed[@]}"
+expect_review 1
+grep -q "0 new findings .* 1 evidence change" "$scan_tmp/review.md"
+grep -q "Head path .*lib/page_controller.ex:13:.*lib/page_controller.ex:45:" "$scan_tmp/review.md"
+cp "$scan_tmp/review.md" "$scan_tmp/first.md"
+expect_review 1
+cmp "$scan_tmp/first.md" "$scan_tmp/review.md"
+
 expect_incomplete_queue() {
   local status=0
   "${queue[@]}" > "$scan_tmp/queue" 2> "$scan_tmp/review-error" || status=$?
@@ -240,11 +264,15 @@ expect_incomplete_queue() {
 }
 expect_status 1 "${reviewed[@]}" --threshold high
 expect_incomplete_queue
+expect_review 2
+grep -q 'Comparison unavailable' "$scan_tmp/review.md"
 expect_status 1 "${reviewed[@]}" --only SQL.Query
 expect_incomplete_queue
 printf 'def invalid(' > "$scan_tmp/quality/lib/broken.ex"
 expect_status 2 "${reviewed[@]}" --strict
 expect_incomplete_queue
+expect_review 2
+grep -q 'unparseable at .*lib/broken.ex' "$scan_tmp/review.md"
 
 elixir -pa _build/prod/lib/jason/ebin bench/cutover.exs ./sobelow
 

@@ -42,9 +42,14 @@ defmodule Sobelow.Baseline do
   def export(_, _), do: {:error, %ScanError{message: "A baseline requires a complete scan"}}
 
   @doc false
-  def read!(%{baseline: nil}), do: []
+  def read!(request), do: elem(read_with_digest!(request), 0)
 
-  def read!(request) do
+  # Hash the exact bytes we evaluated. Two files can have identical review
+  # IDs and notes but accept different evidence for the same helper.
+  @doc false
+  def read_with_digest!(%{baseline: nil}), do: {[], nil}
+
+  def read_with_digest!(request) do
     path = Path.expand(request.baseline, request.root)
 
     with {:ok, bytes} <- Sobelow.IO.read_file(path),
@@ -52,7 +57,7 @@ defmodule Sobelow.Baseline do
            Jason.decode(bytes),
          true <- Enum.all?(entries, &entry?/1),
          true <- Enum.uniq_by(entries, & &1["id"]) == entries do
-      entries
+      {entries, :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)}
     else
       _ -> raise ScanError, "Cannot read a valid version 2 baseline from #{path}"
     end

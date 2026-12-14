@@ -1,7 +1,12 @@
-# Standalone consumer. Only Jason and the two exported documents are needed.
+# Standalone consumer. Only Jason and the exported documents are needed.
+Code.require_file("review_summary.exs", __DIR__)
+
 defmodule ReviewQueue do
+  @moduledoc false
+  alias Sobelow.Benchmark.{ReviewInputs, ReviewSummary}
+
   @paths ~w(request_path event_path)
-  @states ~w(matched changed expired stale unexamined)
+  @states ReviewInputs.states()
 
   def build(
         %{"version" => 2, "entries" => entries},
@@ -59,6 +64,17 @@ defmodule ReviewQueue do
   defp change(old, new) when old in @paths and new not in @paths, do: :lost_path
   defp change(_, _), do: :changed_evidence
 
+  def main(["--markdown", baseline, base, head]) do
+    {markdown, code} = ReviewSummary.compare(read(baseline), read(base), read(head))
+    IO.puts(markdown)
+    System.halt(code)
+  end
+
+  def main(["--markdown" | _]) do
+    IO.puts(:stderr, "Usage: bench/review.exs --markdown BASELINE.json BASE.json HEAD.json")
+    System.halt(2)
+  end
+
   def main(args) do
     [baseline, report] = Enum.map(args, fn path -> path |> File.read!() |> Jason.decode!() end)
     IO.puts(Jason.encode!(build(baseline, report), pretty: true))
@@ -70,6 +86,14 @@ defmodule ReviewQueue do
       )
 
       System.halt(2)
+  end
+
+  defp read(path) do
+    with true <- File.regular?(path), {:ok, bytes} <- File.read(path) do
+      bytes
+    else
+      _ -> nil
+    end
   end
 end
 

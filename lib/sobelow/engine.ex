@@ -9,7 +9,7 @@ defmodule Sobelow.Engine do
 
   def scan(input) do
     request = Request.new!(input)
-    entries = Baseline.read!(request)
+    {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
     projects =
       for {options, kind, path} <- Workspace.projects(request) do
@@ -18,7 +18,7 @@ defmodule Sobelow.Engine do
         end)
       end
 
-    {:ok, Report.build(request, projects, entries)}
+    {:ok, Report.build(request, projects, entries, baseline_sha256)}
   rescue
     error in ScanError -> {:error, error}
   end

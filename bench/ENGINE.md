@@ -84,6 +84,13 @@ It does not establish that a particular request reached it. Verbose text
 and SARIF include available paths. Raw reports, review notes and snapshots
 can be sensitive even if a renderer omits source snippets.
 
+For [base and head comparisons](REVIEW.md), `inputs` records the SHA-256 of
+the baseline bytes (`null` without a baseline), workspace, script, Mix task
+and skip settings, the number of explicit file exclusions and router
+selection. A custom router uses a digest of its root-relative path.
+Visible `evidence.path_digest` uses the same line-independent digest as the
+review entry. It is `null` without a recorded path.
+
 ## Review identity and isolation
 
 - Old skips still use the existing phash2 and MD5 inputs. Preserve original

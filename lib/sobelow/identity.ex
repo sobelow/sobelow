@@ -44,7 +44,7 @@ defmodule Sobelow.Identity do
 
   # Legacy findings can contain either a display path or an absolute path
   # with its leading slash removed. Normalize both only for the v2 view.
-  defp prefixes(root) do
+  def prefixes(root) do
     absolute = Path.expand(root)
     {absolute, Utils.normalize_path(absolute) <> "/", Utils.normalize_path(root) <> "/"}
   end

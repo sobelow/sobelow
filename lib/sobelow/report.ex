@@ -23,6 +23,7 @@ defmodule Sobelow.Report do
     :snapshot,
     :rules,
     :baseline,
+    :inputs,
     projects: [],
     findings: [],
     suppressed: [],
@@ -76,7 +77,7 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  def build(request, segments, entries) do
+  def build(request, segments, entries, baseline_sha256 \\ nil) do
     projects = Enum.map(segments, & &1.project)
     rules = segments |> Enum.flat_map(& &1.rules) |> Enum.uniq()
     stats = sum(segments, :stats)
@@ -90,6 +91,15 @@ defmodule Sobelow.Report do
     %__MODULE__{
       root: request.root,
       baseline: baseline,
+      inputs: %{
+        baseline_sha256: baseline_sha256,
+        include_scripts: request.include_scripts,
+        include_mix_tasks: request.include_mix_tasks,
+        workspace: request.workspace,
+        skip: request.skip,
+        file_exclusions: length(request.ignore_files),
+        router: router_input(request.router, request.root)
+      },
       snapshot: Sobelow.Snapshot.collect(request, segments),
       rules: rules,
       threshold: request.threshold,
@@ -104,6 +114,15 @@ defmodule Sobelow.Report do
       status: status,
       exit_status: decision(request, findings, status)
     }
+  end
+
+  # Compare explicit selections across checkouts without exporting custom paths.
+  defp router_input(nil, _), do: :auto
+  defp router_input(:none, _), do: :none
+
+  defp router_input(path, root) do
+    relative = path |> Path.expand(root) |> Path.relative_to(Path.expand(root))
+    :crypto.hash(:sha256, relative) |> Base.encode16(case: :lower)
   end
 
   defp sum(items, key) do
