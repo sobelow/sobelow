@@ -12,9 +12,10 @@ defmodule Sobelow.Snapshot do
   """
 
   alias Sobelow.Scan
+  alias Sobelow.Scan.Packed
 
   # Bump the schema when the shape or meaning of a local artifact changes.
-  @version {4, System.version(), System.otp_release()}
+  @version {5, System.version(), System.otp_release()}
   @derive {Inspect, only: [:version]}
   defstruct version: @version, projects: %{}
   @opaque t :: %__MODULE__{}
@@ -63,7 +64,7 @@ defmodule Sobelow.Snapshot do
 
   @doc false
   # Read and hash in parallel. Workers prepare changed files. Hits use the
-  # coordinator's original nodes without copying them to or from a worker.
+  # coordinator's retained artifacts without sending them to a worker.
   def prepare(paths, kind, fun) do
     cache = previous()
 
@@ -118,13 +119,13 @@ defmodule Sobelow.Snapshot do
       {^digest, value} ->
         :ets.insert(table, {{:retained, key}, true})
         Scan.increment(:snapshot_hits)
-        {:ok, value}
+        {:ok, Packed.read(value)}
 
       _ ->
         Scan.increment(:snapshot_misses)
 
         with {:ok, value} <- fun.() do
-          :ets.insert(table, {{:artifact, key}, {digest, value}})
+          :ets.insert(table, {{:artifact, key}, {digest, Packed.new(value)}})
           {:ok, value}
         end
     end

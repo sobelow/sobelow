@@ -9,6 +9,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Program.Script
   alias Sobelow.Registry
   alias Sobelow.Scan
+  alias Sobelow.Scan.Packed
   alias Sobelow.Scan.SourceTree
   alias Sobelow.Utils
 
@@ -149,7 +150,7 @@ defmodule Sobelow.Scan.Discovery do
   defp get_file_meta(filename) do
     file =
       Source.prepare(filename, fn ast ->
-        index = Sobelow.Lexical.index(filename, ast)
+        index = Sobelow.Lexical.index(filename, ast, :compact)
         file_metadata(filename, ast, index)
       end)
 
@@ -165,8 +166,19 @@ defmodule Sobelow.Scan.Discovery do
       })
     end
 
-    file
+    %{file | scan_contexts: Enum.map(file.scan_contexts, &lazy/1)}
   end
+
+  # Preserve [] for the empty-project decision. Open each nonempty group in
+  # the worker enumerating it, after the cross-file pass has finished.
+  defp lazy(%{functions: %Packed{} = packed} = context) do
+    %{context | functions: Stream.flat_map([packed], &Packed.read/1)}
+  end
+
+  defp lazy(context), do: context
+
+  defp pack(%{functions: []} = context), do: context
+  defp pack(context), do: %{context | functions: Packed.new(context.functions)}
 
   defp file_metadata(filename, ast, index) do
     {meta_funs, contexts, facts} = Metadata.file_facts(ast)
@@ -217,8 +229,9 @@ defmodule Sobelow.Scan.Discovery do
     %{
       filename: Utils.normalize_path(filename),
       file_path: Path.expand(filename),
-      scan_contexts: scan_contexts,
-      flow_definitions: definitions,
+      scan_contexts: if(Scan.next?(), do: Enum.map(scan_contexts, &pack/1), else: scan_contexts),
+      flow_definitions: Flow.prepare(definitions),
+      decoder?: facts.decoder?,
       tls_options?: facts.tls_options?,
       capture_limit: facts.capture_limit,
       signatures:
