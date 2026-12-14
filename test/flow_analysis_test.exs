@@ -129,6 +129,23 @@ defmodule Sobelow.FlowAnalysisTest do
     {matching, _} = Value.split(Value.step(rows, :site), ast("%{id: 11}"))
     assert Value.field(matching, :id) == Value.literal(11)
     assert Value.field(matching, 10) == Value.step(Value.input(), :site)
+
+    updated = Value.map_call(:put, [rows, Value.literal(:id), Value.literal(:same)])
+    assert updated == Value.put(base, :id, Value.literal(:same))
+  end
+
+  test "a wide tuple join keeps a late input out of the rejected rows" do
+    tuples =
+      for i <- 1..12 do
+        payload = if i == 11, do: Value.input(), else: Value.literal(:fixed)
+        Value.aggregate({:tuple, 2}, [{0, Value.literal(i)}, {1, payload}])
+      end
+
+    rows = Value.union(tuples)
+    assert Choices.expand(rows) == Enum.concat(tuples)
+    {matched, rest} = Value.split(Value.step(rows, :site), ast("{11, _}"))
+    assert Value.field(matched, 1) == Value.step(Value.input(), :site)
+    assert Value.field(rest, 1) == Value.literal(:fixed)
   end
 
   test "LiveView keeps the assign on a socket in a later row" do
