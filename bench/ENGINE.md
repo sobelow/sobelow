@@ -157,14 +157,24 @@ as the caller keeps it.
   It omits intermediate steps. An annotation on one caller cannot suppress
   a second caller. The review records a digest of the observed paths and
   ignores line numbers in the display variable.
-- The flow limits are 256 helper calls, depth 12, 8 value alternatives,
-  128 fields, field depth 12 and 48 trail steps. Independent scalar choices
-  in a new field can share one container. Distinct branch containers keep
-  their own tags and payloads. When the alternative limit is reached, an
-  unknown value prevents the remaining literals from proving a fixed input.
-  Capture expansion is bounded at 255 arguments. A reported limit makes
-  coverage incomplete. These are analysis budgets. The scanner places no
-  overall limit on process memory, file size or runtime.
+- The flow pass allows 256 helper calls, helper depth 12, 8 alternatives
+  per join, 128 fields per shape, field depth 12 and 48 trail steps.
+  Independent fields share a container. For example, a map with twelve
+  fields that each select one of two tuples stores twelve pairs of choices.
+  Matching a tuple tag selects the payload from the same branch and leaves
+  the other tuple available to later clauses.
+- At a wide join, consecutive atom tags or records with a common constructor
+  can share one alternative. Each table holds up to 8 rows and 128 fields
+  in source order. Further joins expand and deduplicate these rows before
+  grouping them again. Nested choices count toward a separate limit of
+  1,024 stored fields per shape (`choice_fields`).
+- If the choices still exceed the budget, the first `variants` diagnostic
+  for that entry point includes the `operation` and the number of distinct
+  alternatives `attempted` before grouping. An unknown value prevents
+  the remaining literals from proving a fixed input. Reported analysis
+  limits make coverage partial and `--strict` exits 2 after rendering
+  findings. Capture expansion is bounded at 255 arguments. The scanner
+  places no overall limit on process memory, file size or runtime.
 - The six existing `Vuln` checks read literal package versions. They provide
   no general advisory feed. Missing dependency metadata cannot establish
   that dependencies are up to date. Keep the existing dependency audit.

@@ -2,7 +2,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   @moduledoc false
 
   alias Sobelow.{Finding, Lexical}
-  alias Sobelow.Parse.Flow.{Branches, Limits, LiveView, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Branches, Choices, Limits, LiveView, Pattern, Value}
   alias Sobelow.Scan
   alias Sobelow.Scan.Packed
   alias Sobelow.Traversal.FileModule
@@ -78,14 +78,14 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   def eval({:=, _, [pat, rhs]} = node, env, ctx, st) do
     {value, env, st} = eval(rhs, env, ctx, st)
-    value = Enum.reject(value, &(Value.known?(&1, pat) == :no))
+    {value, _} = Value.split(value, pat)
     value = Value.step(value, site(ctx.fun, node, "#{label(rhs)} is bound to #{label(pat)}"))
     {value, Pattern.bind(pat, value, env), st}
   end
 
   def eval({:case, _, [subject, [do: clauses]]}, env, ctx, st) when is_list(clauses) do
     {value, env, st} = eval(subject, env, ctx, st)
-    Branches.clauses(clauses, value, env, ctx, st, "case")
+    Branches.clauses(clauses, value, env, ctx, st, :case)
   end
 
   def eval({kind, _, [left, right]} = node, env, ctx, st) when kind in [:and, :or, :&&, :||],
@@ -287,11 +287,11 @@ defmodule Sobelow.Parse.Flow.Eval do
       Enum.zip([fun.params, args, values])
       |> Enum.with_index()
       |> Enum.reduce_while(%{}, fn {{pat, arg, value}, i}, env ->
-        case Enum.reject(value, &(Value.known?(&1, pat) == :no)) do
-          [] ->
+        case Value.split(value, pat) do
+          {[], _} ->
             {:halt, nil}
 
-          matches ->
+          {matches, _} ->
             caller =
               "#{ctx.fun.name}/#{ctx.fun.arity} passes #{label(arg)} as argument #{i + 1} of #{sig}"
 
@@ -401,7 +401,8 @@ defmodule Sobelow.Parse.Flow.Eval do
   # function agrees. An unknown visit invalidates a previous literal summary.
   defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
     if Scan.next?() do
-      literal? = values != [] and Enum.all?(values, &match?(%{[] => {:literal, _}}, &1))
+      literal? =
+        values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
       update_in(
         acc,

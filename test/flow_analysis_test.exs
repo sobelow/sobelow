@@ -2,7 +2,7 @@ defmodule Sobelow.FlowAnalysisTest do
   use ExUnit.Case, async: true
 
   alias Sobelow.Lexical
-  alias Sobelow.Parse.Flow.{Eval, LiveView, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Choices, Eval, Limits, LiveView, Pattern, Value}
   alias Sobelow.Parse.Flow
 
   defp ast(source), do: Code.string_to_quoted!(source, columns: true)
@@ -38,6 +38,134 @@ defmodule Sobelow.FlowAnalysisTest do
     nested = Value.aggregate(:map, inner: maps)
     assert nested |> Value.field(:inner) |> Value.field(:e) == Value.step(request, :site)
     assert Value.map_call(:fetch!, [maps, Value.literal(:d)]) == choice
+  end
+
+  test "independent structured fields preserve whole choices on projection and replacement" do
+    first = Value.aggregate({:tuple, 2}, [{0, Value.literal(:ok)}, {1, Value.input()}])
+    second = Value.aggregate({:tuple, 2}, [{0, Value.literal(:skip)}, {1, Value.literal(0)}])
+    variants = Value.union([first, second])
+    map = Value.aggregate(:map, for(key <- 1..16, do: {key, variants}))
+
+    assert length(map) <= 8
+    assert Value.field(map, 16) == variants
+    assert Value.map_call(:get, [map, Value.literal(12)]) == variants
+    assert map |> Value.step(:site) |> Value.field(9) == Value.step(variants, :site)
+
+    replacement = Value.map_call(:put, [map, Value.literal(16), Value.literal(:gone)])
+    assert Value.field(replacement, 16) == Value.literal(:gone)
+    assert Value.field(replacement, 15) == variants
+    assert Value.put(map, 1, []) == []
+    assert Value.put([], 1, variants) == []
+  end
+
+  test "a nested tag selects only its payload and leaves the other row for the next arm" do
+    code = """
+    store = %{item: if(input, do: {:ok, "fixed"}, else: {:skip, input})}
+    """
+
+    for source <- [
+          "case store do %{item: {:ok, v}} -> v; _ -> 0 end",
+          "case store do %{item: {:skip, _}} -> 0; %{item: {_, v}} -> v end",
+          "case store do %{item: {:skip, _}} -> 0; other -> {_, v} = other.item; v end",
+          "case store do %{item: {:ok, _}} -> 1; %{item: {:skip, _}} -> 2; _ -> input end",
+          "case store do %{item: {:ok, _}} = s -> {_, v} = s.item; v; _ -> 0 end",
+          "case store do %{item: {:ok, v}} when is_binary(v) -> v; _ -> 0 end",
+          "with %{item: {:ok, v}} <- store, do: v, else: (_ -> 0)",
+          "%{item: {:ok, v}} = store\nv"
+        ] do
+      assert Value.trails(result(code <> source)) == [], source
+    end
+
+    assert result(code <> "case store do %{item: {:skip, v}} -> v; _ -> 0 end")
+           |> Value.trails() != []
+
+    assert result(code <> "with %{item: {:skip, v}} <- store, do: v, else: (_ -> 0)")
+           |> Value.trails() != []
+  end
+
+  test "a partial multi-key match preserves the rejected combinations in order" do
+    input = Value.union([Value.literal(true), Value.literal(false)])
+    record = Value.aggregate(:map, a: input, b: input)
+    {matched, rest} = Value.split(record, ast("%{a: true, b: false}"))
+    assert Value.field(matched, :a) == Value.literal(true)
+    assert Value.field(matched, :b) == Value.literal(false)
+
+    for a <- [true, false], b <- [true, false] do
+      pattern = ast("%{a: #{a}, b: #{b}}")
+      {accepted, _} = Value.split(rest, pattern)
+      assert Enum.empty?(accepted) == (a and not b)
+    end
+  end
+
+  test "wide scalar choices still occupy one field apiece" do
+    choice = Value.union([Value.input(), Value.literal(nil)])
+    fields = Value.aggregate(:map, for(key <- 1..100, do: {key, choice}))
+    assert Value.field(fields, 1) == choice
+    assert Value.field(fields, 100) == choice
+  end
+
+  test "a table of distinct atom tags preserves truth, literal matches and missing branches" do
+    entries = Enum.map_join(1..12, "\n", &~s("#{&1}" -> :option_#{&1}))
+    test = "tag = case input do\n#{entries}\n_ -> false\nend\n"
+    assert result(test <> "if tag, do: input, else: nil") |> Value.trails() != []
+    assert result(test <> "if tag, do: nil, else: input") |> Value.trails() != []
+    assert result(test <> "tag || input") |> Value.trails() != []
+
+    assert result(test <> "case tag do :option_11 -> input; _ -> :fixed end") |> Value.trails() !=
+             []
+
+    assert result(test <> "case tag do :absent -> input; _ -> :fixed end") ==
+             Value.literal(:fixed)
+  end
+
+  test "wide records use smaller tables and preserve order through a second join" do
+    base = Value.aggregate(:map, for(i <- 1..20, do: {i, Value.input()}))
+    records = Enum.map(1..12, &Value.put(base, :id, Value.literal(&1)))
+    rows = Value.union(records)
+    assert length(rows) <= Limits.bound(:variants)
+    assert Choices.expand(rows) == Enum.concat(records)
+    assert Value.union([rows, rows]) == rows
+
+    {matching, _} = Value.split(Value.step(rows, :site), ast("%{id: 11}"))
+    assert Value.field(matching, :id) == Value.literal(11)
+    assert Value.field(matching, 10) == Value.step(Value.input(), :site)
+  end
+
+  test "LiveView keeps the assign on a socket in a later row" do
+    fun = %{file: "example.ex", module: [:Example], kind: :live_view, name: :handle_event}
+
+    sockets =
+      for i <- 1..12 do
+        Value.aggregate(:socket, assigns: Value.aggregate(:open_map, id: Value.literal(i)))
+      end
+      |> Value.union()
+
+    call = ast("assign(socket, :item, input)")
+    updated = LiveView.assign([sockets, Value.literal(:item), Value.input()], call, fun)
+    reply = Value.aggregate({:tuple, 2}, [{0, Value.literal(:noreply)}, {1, updated}])
+    assigns = LiveView.returned(fun, reply, %{})[{fun.file, fun.module}]
+    {selected, _} = Value.split(assigns, ast("%{id: 12}"))
+    assert [[{_, _, _, marker}]] = selected |> Value.field(:item) |> Value.trails()
+    assert marker =~ "@item"
+  end
+
+  test "nested alternatives pay for depth and width without charging siblings twice" do
+    choice = Value.union([Value.literal(:left), Value.input()])
+
+    deep =
+      Enum.reduce(1..14, choice, fn _, values ->
+        Value.union([Value.aggregate(:map, item: values), Value.literal(:none)])
+      end)
+
+    selected = Enum.reduce(1..14, deep, fn _, values -> Value.field(values, :item) end)
+    assert selected == Value.unknown()
+
+    many = Value.aggregate(:map, for(i <- 1..70, do: {i, Value.input()}))
+
+    alternatives = Value.union([many, Value.put(many, 2, Value.literal(0))])
+    packed = Value.aggregate(:map, item: alternatives)
+    assert Value.field(packed, :item) == alternatives
+    assert Value.put(packed, :second, alternatives) == Value.unknown()
   end
 
   test "overflow cannot turn a late input or unknown into proof of a constant" do

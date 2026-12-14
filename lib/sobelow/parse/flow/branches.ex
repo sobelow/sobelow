@@ -1,7 +1,7 @@
 defmodule Sobelow.Parse.Flow.Branches do
   @moduledoc false
 
-  alias Sobelow.Parse.Flow.{Eval, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Choices, Eval, Pattern, Value}
 
   # Evaluate each possible arm with its own bindings. The expression returns
   # alternatives, while bindings introduced inside a clause stay inside it.
@@ -9,7 +9,7 @@ defmodule Sobelow.Parse.Flow.Branches do
     {_, results, st} =
       Enum.reduce(clauses, {subject, [], st}, fn
         {:->, _, [[pattern], body]} = arm, {remaining, results, acc} ->
-          {matches, rest} = split(remaining, pattern)
+          {matches, rest} = Value.split(remaining, pattern)
 
           if matches == [] do
             {rest, results, acc}
@@ -24,14 +24,14 @@ defmodule Sobelow.Parse.Flow.Branches do
           acc
       end)
 
-    {Value.union(Enum.reverse(results)), env, st}
+    {Value.union(Enum.reverse(results), kind), env, st}
   end
 
   def conditional(kind, cond_ast, opts, node, env, ctx, st) do
     {condition, env, st} = Eval.eval(cond_ast, env, ctx, st)
 
     arms =
-      Enum.flat_map(condition, fn shape ->
+      Enum.flat_map(Choices.expand(condition), fn shape ->
         case truth(shape) do
           :unknown -> [:do, :else]
           true -> [:do]
@@ -48,7 +48,7 @@ defmodule Sobelow.Parse.Flow.Branches do
         {v, acc}
       end)
 
-    {Value.union(values), env, st}
+    {Value.union(values, kind), env, st}
   end
 
   defp opposite(:do), do: :else
@@ -65,19 +65,19 @@ defmodule Sobelow.Parse.Flow.Branches do
     conjunction? = kind in [:and, :&&]
 
     {skip, evaluate?} =
-      Enum.reduce(lhs, {[], false}, fn shape, {skip, evaluate?} ->
+      Enum.reduce(Choices.expand(lhs), {[], false}, fn shape, {skip, evaluate?} ->
         case operand_truth(shape, kind) do
-          :unknown -> {Value.union([skip, short_result(kind, shape)]), true}
+          :unknown -> {Value.union([skip, short_result(kind, shape)], kind), true}
           :invalid -> {skip, evaluate?}
           ^conjunction? -> {skip, true}
-          _ -> {Value.union([skip, [shape]]), evaluate?}
+          _ -> {Value.union([skip, [shape]], kind), evaluate?}
         end
       end)
 
     if evaluate? do
       step = Eval.site(ctx.fun, node, "#{kind} evaluates its right operand")
       {v, _, st} = Eval.eval(right, mark_env(env, step), ctx, st)
-      {Value.union([skip, v]), env, st}
+      {Value.union([skip, v], kind), env, st}
     else
       {skip, env, st}
     end
@@ -116,9 +116,9 @@ defmodule Sobelow.Parse.Flow.Branches do
       Enum.reduce_while(parts, {env, [], st}, fn
         {:<-, _, [pat, expr]} = match, {vars, failed, acc} ->
           {value, vars, acc} = Eval.eval(expr, vars, ctx, acc)
-          {ok, failed_here} = split(value, pat)
+          {ok, failed_here} = Value.split(value, pat)
           fail_step = Eval.site(ctx.fun, match, "with takes the unmatched value")
-          failed = Value.union([failed, Value.step(failed_here, fail_step)])
+          failed = Value.union([failed, Value.step(failed_here, fail_step)], :with)
           step = Eval.site(ctx.fun, match, "with matches this pattern")
 
           if ok == [],
@@ -138,31 +138,15 @@ defmodule Sobelow.Parse.Flow.Branches do
       case opts[:else] do
         arms when is_list(arms) ->
           step = Eval.site(ctx.fun, node, "with enters else")
-          clauses(arms, failed, mark_env(env, step), ctx, st, "with else")
+          clauses(arms, failed, mark_env(env, step), ctx, st, :"with else")
 
         _ ->
           {failed, env, st}
       end
 
-    {Value.union([ok, other]), env, st}
+    {Value.union([ok, other], :with), env, st}
   end
 
   defp mark_env(env, marker),
     do: Map.new(env, fn {k, {version, v}} -> {k, {version, Value.step(v, marker)}} end)
-
-  defp split(values, pattern) do
-    pairs = Enum.map(values, &{&1, status(&1, pattern)})
-
-    {for({v, match} <- pairs, match != :no, do: v),
-     for({v, match} <- pairs, match != :yes, do: v)}
-  end
-
-  defp status(_shape, {:when, _, [_, false]}), do: :no
-  defp status(shape, {:when, _, [pat, true]}), do: Value.known?(shape, pat)
-
-  defp status(shape, {:when, _, [pat | _]}) do
-    if Value.known?(shape, pat) == :no, do: :no, else: :maybe
-  end
-
-  defp status(shape, pat), do: Value.known?(shape, pat)
 end
