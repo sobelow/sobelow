@@ -2,6 +2,7 @@ defmodule Sobelow.SourceMemoryTest do
   use Sobelow.ScanCase, async: false
 
   alias Sobelow.{Lexical, Parse, Program, Request, Scan, Snapshot}
+  alias Sobelow.Parse.Flow.Index
 
   @moduletag :tmp_dir
 
@@ -15,6 +16,42 @@ defmodule Sobelow.SourceMemoryTest do
     """)
 
     :ok
+  end
+
+  test "the flow index preserves arity conflicts and releases its table on return or error", %{
+    tmp_dir: root
+  } do
+    helper = %{module: [:Store], name: :read, arities: 1..2, value: :helper}
+    overlap = %{helper | arities: 1..1, value: :overlap}
+    files = [%{flow_definitions: [helper]}, %{flow_definitions: [overlap]}]
+
+    check = fn index ->
+      assert Index.member?(index, {[:Store], :read, 1})
+      assert Index.get(index, {[:Store], :read, 1}) == :ambiguous
+      assert Index.get(index, {[:Store], :read, 2}) == :helper
+      refute Index.member?(index, {[:Store], :read, 3})
+      assert Index.get(index, {[:Store], :read, 3}) == nil
+      index
+    end
+
+    assert is_map(Index.with_functions(files, check))
+
+    Scan.with_scan(fn ->
+      Scan.configure_request(Request.new!(root: root))
+      table = Index.with_functions(files, check)
+      assert :ets.info(table) == :undefined
+
+      assert_raise RuntimeError, "stop", fn ->
+        Index.with_functions(files, fn index ->
+          assert :ets.info(index, :protection) == :private
+          send(self(), {:index, index})
+          raise "stop"
+        end)
+      end
+
+      assert_received {:index, failed}
+      assert :ets.info(failed) == :undefined
+    end)
   end
 
   test "prepared files and snapshots keep repeated syntax compact", %{tmp_dir: root} do
