@@ -94,7 +94,7 @@ def response(server, request):
             return packet["result"]
 
 
-def helper(server, root, high):
+def helper(server, root, high, position):
     uri = (root / "lib/store.ex").as_uri()
     confidence = "high confidence" if high else "low confidence"
     while True:
@@ -105,10 +105,7 @@ def helper(server, root, high):
         for diag in params["diagnostics"]:
             if diag["source"] != "Sobelow":
                 continue
-            if params["uri"] != uri or diag["range"]["start"] != {
-                "line": 1,
-                "character": 27,
-            }:
+            if params["uri"] != uri or diag["range"]["start"] != position:
                 raise RuntimeError(f"unexpected diagnostic: {params}")
             if "Traversal.FileModule" not in diag["message"]:
                 raise RuntimeError("missing rule name")
@@ -153,12 +150,12 @@ def initialize(server, folder, doc, elixir_ls):
     return before, start
 
 
-def exercise(server, root, saves, elixir_ls):
+def exercise(server, root, saves, elixir_ls, position):
     file = root / "lib/entry.ex"
     doc = {"uri": file.as_uri()}
     folder = {"name": "demo", "uri": root.as_uri()}
     before, start = initialize(server, folder, doc, elixir_ls)
-    links = helper(server, root, True)
+    links = helper(server, root, True, position)
     cold = (monotonic() - start) * 1000
     times = []
     for version in range(2, saves + 2):
@@ -176,7 +173,7 @@ def exercise(server, root, saves, elixir_ls):
             )
         start = monotonic()
         send(server, "textDocument/didSave", {"textDocument": doc})
-        if helper(server, root, high) != (high and links):
+        if helper(server, root, high, position) != (high and links):
             raise RuntimeError("unexpected change in evidence support")
         times.append((monotonic() - start) * 1000)
     if not elixir_ls:
@@ -217,7 +214,7 @@ def timeout(*_):
     raise TimeoutError("server did not return expected diagnostics")
 
 
-def measure(files, saves, els):
+def measure(files, saves, els, position):
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         generate(root, files)
@@ -230,7 +227,7 @@ def measure(files, saves, els):
         ) as server:
             try:
                 signal.alarm(300)
-                return exercise(server, root, saves, els)
+                return exercise(server, root, saves, els, position)
             finally:
                 signal.alarm(0)
                 if server.returncode is None:
@@ -247,6 +244,9 @@ def main():
     args = parser.parse_args()
     if min(args.files) < 2 or args.saves < 2:
         parser.error("use at least two files and two saves")
+    # Match the parser's call position before starting either timed VM.
+    version = subprocess.check_output(["elixir", "-e", "IO.write(System.version())"])
+    position = {"line": 1, "character": 26 if version.startswith(b"1.12.") else 27}
     signal.signal(signal.SIGALRM, timeout)
     print("server files initial_ms p50_ms p95_ms before_MiB peak_MiB shutdown_MiB cross_file")
     servers = [None]
@@ -254,7 +254,7 @@ def main():
         servers.append(args.elixir_ls.resolve())
     for files in args.files:
         for els in servers:
-            *metrics, links = measure(files, args.saves, els)
+            *metrics, links = measure(files, args.saves, els, position)
             name = "ElixirLS" if els else "standalone"
             print(name, files, *(f"{n:.1f}" for n in metrics), links, flush=True)
 

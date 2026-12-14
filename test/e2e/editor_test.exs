@@ -7,6 +7,9 @@ defmodule Sobelow.EditorTest do
   alias Sobelow.Editor.{Diagnostics, Workspace}
 
   @moduletag :tmp_dir
+  # Elixir 1.12 locates a qualified call at the dot, later parsers at the name.
+  @call_offset if String.starts_with?(System.version(), "1.12."), do: -1, else: 0
+
   @caller """
   defmodule Demo.Controller do
     use Demo.Web, :controller
@@ -48,7 +51,7 @@ defmodule Sobelow.EditorTest do
     assert site["code"] == "SBLW019"
     assert site["message"] =~ "Traversal.FileModule"
     assert site["message"] =~ "high confidence"
-    assert site["range"]["start"] == %{"line" => 1, "character" => 28}
+    assert site["range"]["start"] == %{"line" => 1, "character" => 28 + @call_offset}
     assert hd(site["relatedInformation"])["location"]["uri"] == entry
 
     # The controller is the only document saved. Its own finding disappears
@@ -222,7 +225,7 @@ defmodule Sobelow.EditorTest do
     server = start_server(ctx.root, false)
     initial = compare(server, ctx.root, %{}, false)
     [site] = initial[Diagnostics.uri(ctx.helper)]
-    assert site["range"]["start"]["character"] == String.length(prefix) + 1
+    assert site["range"]["start"]["character"] == String.length(prefix) + 1 + @call_offset
     refute Map.has_key?(site, "relatedInformation")
 
     folder = %{name: "demo", uri: Diagnostics.uri(ctx.root)}
