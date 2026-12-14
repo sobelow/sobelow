@@ -252,5 +252,6 @@ elixir -pa _build/prod/lib/jason/ebin bench/cutover.exs ./sobelow
 # out of the shipped build and run both engines against the same project.
 elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
 elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
+elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs --filters ./sobelow
 
 printf 'Escript smoke checks passed\n'
