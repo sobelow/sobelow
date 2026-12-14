@@ -108,6 +108,20 @@ defmodule Sobelow.FlowAnalysisTest do
     assert Value.known?(hd(rows), ast("%{other: _}")) == :no
   end
 
+  test "losing a field at the depth bound proves neither an input nor a fixed default" do
+    depth = Limits.bound(:field_depth)
+
+    for {op, site} <- [take: @take, drop: @drop] do
+      fields = Value.filter_fields(Value.input(), op, [:path], site)
+      wrapped = Enum.reduce(1..depth, fields, fn _, row -> Value.aggregate(:map, child: row) end)
+      selected = Enum.reduce(1..depth, wrapped, fn _, row -> Value.field(row, :child) end)
+      fixed = Value.literal("index")
+
+      assert Value.map_call(:get, [selected, Value.literal(:path), fixed]) ==
+               Value.unknown() ++ fixed
+    end
+  end
+
   test "independent map fields retain their own alternatives without multiplying shapes" do
     choice = Value.union([Value.literal(:a), Value.literal(:b)])
     request = Value.union([Value.input(), Value.literal(:other)])

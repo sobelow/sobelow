@@ -71,10 +71,13 @@ defmodule Sobelow.Parse.Flow.Value do
     replacement
     |> Enum.reduce(base, fn {path, entry}, fields ->
       if length(path) + Choices.depth(entry) < @depth do
-        Map.put(fields, [key | path], entry)
+        # A truncated descendant may have marked this parent first.
+        Map.put_new(fields, [key | path], entry)
       else
         Limits.reached(:field_depth)
-        fields
+        # Losing a field must not turn an optional key into a definite
+        # absence, or make a dropped key fall back to the original input.
+        Map.put(fields, Enum.take([key | path], @depth), :unknown)
       end
     end)
     |> Choices.check()
