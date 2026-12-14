@@ -99,6 +99,15 @@ defmodule Sobelow.FlowAnalysisTest do
     assert path.(rest) == Value.literal("fixed")
   end
 
+  test "a match on an unmodeled map excludes the request default from the successful branch" do
+    rows = Value.filter_fields(Value.unknown(), :drop, [:other], @drop)
+    {present, absent} = Value.split(rows, ast("%{path: _}"))
+    args = [Value.literal(:path), Value.input()]
+    assert Value.map_call(:get, [present | args]) == Value.unknown()
+    assert Value.map_call(:get, [absent | args]) == Value.input()
+    assert Value.known?(hd(rows), ast("%{other: _}")) == :no
+  end
+
   test "independent map fields retain their own alternatives without multiplying shapes" do
     choice = Value.union([Value.literal(:a), Value.literal(:b)])
     request = Value.union([Value.input(), Value.literal(:other)])

@@ -391,8 +391,6 @@ defmodule Sobelow.Parse.Flow.Value do
 
   # A successful pattern proves membership. The next clause must also
   # consider the row where the key was absent, even for a wildcard match.
-  defp optional(shape, %{[] => :open_map} = row, _, _, _), do: {:cont, {[row], [shape]}}
-
   defp optional(shape, row, key, pattern, rest) do
     present = replace(row, key, project(row, key))
 
