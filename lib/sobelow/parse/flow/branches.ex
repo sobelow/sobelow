@@ -56,6 +56,7 @@ defmodule Sobelow.Parse.Flow.Branches do
 
   defp truth(%{[] => {:literal, value}}), do: value not in [false, nil]
   defp truth(%{[] => {:tuple, _}}), do: true
+  defp truth(%{[] => {:open_map, _}}), do: true
   defp truth(%{[] => tag}) when tag in [:map, :open_map, :socket], do: true
   defp truth(_), do: :unknown
 

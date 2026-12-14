@@ -31,7 +31,7 @@ defmodule Sobelow.FieldSelectionTest do
 
   @cases [
     # With "path" present its value can reach each use, independently of "title".
-    {:selected, ~s|["title", "path"]|,
+    {:selected, ~s|["title", "path"]|, ~s|["title"]|,
      %{
        controller: {:high, :request_path, true},
        event: {:high, :request_path, true},
@@ -39,7 +39,7 @@ defmodule Sobelow.FieldSelectionTest do
        assign: {:low, :event_path, true}
      }},
     # Removing the key forces Map.get/3 to return "index.html".
-    {:omitted, ~s|["title"]|,
+    {:omitted, ~s|["title"]|, ~s|["path"]|,
      %{
        controller: {:low, :literal_argument, false},
        event: {:low, :literal_argument, false},
@@ -47,7 +47,7 @@ defmodule Sobelow.FieldSelectionTest do
        assign: {:low, :unresolved, false}
      }},
     # A runtime list establishes neither membership nor absence.
-    {:dynamic, ~s|attrs["keys"]|,
+    {:dynamic, ~s|attrs["keys"]|, ~s|attrs["keys"]|,
      %{
        controller: {:medium, :unresolved, false},
        event: {:low, :unresolved, false},
@@ -56,15 +56,19 @@ defmodule Sobelow.FieldSelectionTest do
      }}
   ]
 
-  for {name, keys, labels} <- @cases do
+  for {name, take, drop, labels} <- @cases, {op, keys} <- [take: take, drop: drop] do
     @tag :tmp_dir
-    test "Map.take/2 with #{name} keys", %{tmp_dir: root} do
+    test "Map.#{op}/2 with #{name} keys", %{tmp_dir: root} do
       File.cp_r!(fixture_path(@app), root)
       helper = Path.join(root, @helper)
 
       File.write!(
         helper,
-        String.replace(File.read!(helper), ~s|["title", "path"]|, unquote(keys))
+        String.replace(
+          File.read!(helper),
+          ~s|Map.take(["title", "path"])|,
+          unquote("Map.#{op}(#{keys})")
+        )
       )
 
       labels = Map.put(unquote(Macro.escape(labels)), :title, {:low, :event_path, true})
@@ -84,7 +88,7 @@ defmodule Sobelow.FieldSelectionTest do
         assert {item.confidence, item.evidence, item.code_flows != []} == Map.fetch!(labels, role),
                inspect(role)
 
-        if item.code_flows != [], do: assert_path(item, role)
+        if item.code_flows != [], do: assert_path(item, role, unquote(op))
       end
 
       assert_reviews(report, unquote(name))
@@ -145,6 +149,96 @@ defmodule Sobelow.FieldSelectionTest do
     end
   end
 
+  test "a retained path cannot override the response context or decoder options" do
+    temp_fixture_file("no_router", "lib/response.ex", """
+    defmodule ResponseController do
+      use Web, :controller
+      alias Map, as: Fields
+      import Map, only: [drop: 2]
+
+      def show(conn, params) do
+        attrs = Fields.take(params, ["body", "title"]) |> drop(["title"])
+        body = Map.fetch!(attrs, "body")
+        :erlang.binary_to_term(body, [:safe])
+        conn = put_resp_content_type(conn, "application/xml")
+        send_resp(conn, 200, body)
+      end
+    end
+    """)
+
+    for {check, arg, grade} <- [{"XSS.SendResp", 2, :low}, {"Misc.BinToTerm", 0, :medium}] do
+      opts = [root: fixture_path("no_router"), only: [check]] ++ @opts
+      assert {:ok, report} = Sobelow.scan(opts)
+      assert report.status == :complete and report.exit_status == 0
+
+      assert [%{argument: ^arg, confidence: ^grade, evidence: :request_path, code_flows: [path]}] =
+               report.findings
+
+      messages = Enum.map(path, &elem(&1, 3))
+      assert ~s|Map.take/2 keeps field "body"| in messages
+      assert ~s|Map.drop/2 keeps field "body"| in messages
+      refute Enum.any?(messages, &(&1 =~ "title"))
+    end
+  end
+
+  test "aliases, local definitions and dynamic list elements cannot impersonate a filter" do
+    temp_fixture_file("no_router", "lib/shadow.ex", """
+    defmodule ShadowController do
+      use Web, :controller
+      alias Other.Fields, as: Map
+
+      def show(_, p) do
+        first(Map.take(p, ["path"]))
+        second(drop(p, ["title"]))
+        third(Elixir.Map.take(p, ["path", p["key"]]))
+      end
+
+      defp drop(record, keys), do: opaque(record, keys)
+      defp first(record), do: File.read(Elixir.Map.get(record, "path", "fixed"))
+      defp second(record), do: File.read(Elixir.Map.get(record, "path", "fixed"))
+      defp third(record), do: File.read(Elixir.Map.get(record, "path", "fixed"))
+    end
+    """)
+
+    assert {:ok, report} = Sobelow.scan([root: fixture_path("no_router")] ++ @opts)
+    assert report.status == :complete and report.exit_status == 0
+    assert length(report.findings) == 3
+
+    for item <- report.findings do
+      assert %{confidence: :medium, evidence: :unresolved, code_flows: []} = item
+    end
+  end
+
+  test "a whole map assigned to a socket exposes only retained fields in external HEEx" do
+    temp_fixture_file("no_router", "lib/form_live.ex", """
+    defmodule FormLive do
+      use Phoenix.LiveView
+      def handle_event("preview", payload, socket) do
+        fields = payload |> Map.drop(["private"]) |> Map.take(["private", "body"])
+        {:noreply, assign(socket, :form, fields)}
+      end
+    end
+    """)
+
+    temp_fixture_file("no_router", "lib/form_live.html.heex", """
+    {raw(@form["body"])}
+    {raw(@form["private"])}
+    {raw(@form["other"])}
+    """)
+
+    opts = [root: fixture_path("no_router"), only: ["XSS.Raw"]] ++ @opts
+    assert {:ok, report} = Sobelow.scan(opts)
+    assert report.status == :complete and report.exit_status == 0
+
+    assert [
+             %{vuln_line_no: 1, evidence: :event_path, code_flows: [path]},
+             %{vuln_line_no: 2, evidence: :template_expression, code_flows: []},
+             %{vuln_line_no: 3, evidence: :template_expression, code_flows: []}
+           ] = report.findings
+
+    assert Enum.count(path, &(elem(&1, 3) =~ ~s|keeps field "body"|)) == 2
+  end
+
   @tag :tmp_dir
   test "wide filters respect the field budget, including after a snapshot hit", %{tmp_dir: root} do
     File.cp_r!(fixture_path(@app), root)
@@ -184,7 +278,7 @@ defmodule Sobelow.FieldSelectionTest do
     assert Map.get(replay.stats, :ast_parses, 0) == 0
   end
 
-  defp assert_path(item, role) do
+  defp assert_path(item, role, op) do
     assert [steps] = item.code_flows
     {file, line, message} = Map.fetch!(@origins, role)
     assert {origin, ^line, _, ^message} = hd(steps)
@@ -198,7 +292,7 @@ defmodule Sobelow.FieldSelectionTest do
     else
       assert Enum.any?(steps, fn {source, number, _, text} ->
                String.ends_with?(source, @helper) and number == 4 and
-                 text =~ "Map.take/2" and text =~ ~s|"path"| and not (text =~ "title")
+                 text =~ "Map.#{op}/2" and text =~ ~s|"path"| and not (text =~ "title")
              end)
 
       assert Enum.any?(steps, &(elem(&1, 3) =~ "path/1 returns"))

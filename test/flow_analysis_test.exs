@@ -20,9 +20,10 @@ defmodule Sobelow.FlowAnalysisTest do
   defp result(source), do: elem(evaluate(source), 0)
 
   @take {"flow.ex", 1, 3, "Map.take/2 keeps field"}
+  @drop {"flow.ex", 2, 3, "Map.drop/2 keeps field"}
 
   test "a selected request key can still be absent, but an excluded key must be absent" do
-    [shape] = selected = Value.take(Value.input(), [:name, "name", 1], @take)
+    [shape] = selected = Value.filter_fields(Value.input(), :take, [:name, "name", 1], @take)
     key = Value.literal(:name)
     default = Value.literal("fallback")
     name = Value.field(selected, :name)
@@ -41,10 +42,44 @@ defmodule Sobelow.FlowAnalysisTest do
     assert Value.map_call(:fetch, [absent, key]) == [error]
     assert Value.known?(shape, ast("%{other: _}")) == :no
     assert Value.map_call(:get, [selected, Value.literal(1.0), default]) == default
-    assert Value.map_call(:get, [Value.take(selected, [], @take), key, default]) == default
+
+    assert Value.map_call(:get, [Value.filter_fields(selected, :take, [], @take), key, default]) ==
+             default
+
     assert Value.map_call(:get, [Value.put(selected, :name, default), key, name]) == default
-    assert Value.take(Value.literal(nil), [:name], @take) == []
-    assert Value.take(selected, [:name, ast("dynamic()")], @take) == Value.unknown()
+    assert Value.filter_fields(Value.literal(nil), :take, [:name], @take) == []
+
+    assert Value.filter_fields(selected, :take, [:name, ast("dynamic()")], @take) ==
+             Value.unknown()
+  end
+
+  test "drop masks implicit request keys until a write, including through another filter" do
+    input = Value.input({"flow.ex", 1, 1, "params"})
+    dropped = Value.filter_fields(input, :drop, ["path"], @drop)
+    selected = Value.filter_fields(input, :take, ["path", "title"], @take)
+    key = Value.literal("path")
+    fixed = Value.literal("index")
+
+    for rows <- [
+          dropped,
+          Value.filter_fields(dropped, :take, ["path", "title"], @take),
+          Value.filter_fields(dropped, :drop, ["other"], @drop),
+          Value.filter_fields(selected, :drop, ["path"], @drop)
+        ] do
+      assert Value.map_call(:get, [rows, key, fixed]) == fixed
+      assert Value.map_call(:fetch!, [rows, key]) == []
+      assert Value.map_call(:fetch, [rows, key]) == Value.literal(:error)
+      assert Value.split(rows, ast(~s|%{"path" => _}|)) == {[], rows}
+      assert Value.map_call(:get, [Value.put(rows, "path", input), key]) == input
+      assert [steps] = rows |> Value.field("title") |> Value.trails()
+      assert List.last(steps) == {"flow.ex", 1, 1, ~s|params["title"]|}
+      assert Enum.all?(steps, &(elem(&1, 3) =~ "title"))
+
+      {found, missing} = Value.split(rows, ast(~s|%{"title" => _}|))
+      title = Value.literal("title")
+      assert Value.map_call(:get, [found, title, fixed]) == Value.field(rows, "title")
+      assert Value.map_call(:get, [missing, title, fixed]) == fixed
+    end
   end
 
   test "filtering wide alternatives retains nested payloads only with their own tag" do
@@ -55,7 +90,7 @@ defmodule Sobelow.FlowAnalysisTest do
         Value.aggregate(:map, id: Value.literal(i), data: data, other: Value.input())
       end
       |> Value.union()
-      |> Value.take([:id, :data], @take)
+      |> Value.filter_fields(:take, [:id, :data], @take)
 
     assert Value.map_call(:fetch!, [choices, Value.literal(:other)]) == []
     {matched, rest} = Value.split(choices, ast("%{id: 11}"))
