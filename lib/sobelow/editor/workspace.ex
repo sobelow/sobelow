@@ -11,7 +11,7 @@ defmodule Sobelow.Editor.Workspace do
   end
 
   def refresh(pid), do: GenServer.call(pid, :refresh, :infinity)
-  def close(pid), do: GenServer.stop(pid)
+  def close(pid, clear? \\ true), do: GenServer.call(pid, {:close, clear?}, :infinity)
 
   @impl true
   def init({options, related?, publish, scan}) do
@@ -34,18 +34,20 @@ defmodule Sobelow.Editor.Workspace do
     {:reply, :ok, if(state.running, do: state, else: start_scan(state))}
   end
 
+  def handle_call({:close, clear?}, _from, state) do
+    if clear?, do: publish(state, %{})
+    {:stop, :normal, :ok, state}
+  end
+
   defp start_scan(%{worker: nil} = state) do
     owner = self()
     %{options: options, related?: related?, scan: scan} = state
 
-    run = fn snapshot ->
-      {entries, next} =
-        case scan.(Keyword.put(options, :snapshot, snapshot)) do
-          {:ok, report} -> {Diagnostics.entries(report), report.snapshot}
-          {:error, _} -> {Diagnostics.failure(options[:root]), true}
-        end
+    {root, options} = Keyword.pop!(options, :root)
 
-      {Diagnostics.by_uri(entries, options[:root], related?), next}
+    run = fn snapshot ->
+      {entries, next} = Diagnostics.scan(root, options, snapshot, scan)
+      {Diagnostics.by_uri(entries, root, related?), next}
     end
 
     worker =
@@ -112,7 +114,7 @@ defmodule Sobelow.Editor.Workspace do
   end
 
   @impl true
-  def terminate(reason, state) do
+  def terminate(_reason, state) do
     if state.worker do
       {pid, ref} = state.worker
       Process.exit(pid, :kill)
@@ -121,7 +123,5 @@ defmodule Sobelow.Editor.Workspace do
         {:DOWN, ^ref, :process, ^pid, _} -> :ok
       end
     end
-
-    if reason == :normal, do: publish(state, %{})
   end
 end

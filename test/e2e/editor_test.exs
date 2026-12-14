@@ -1,10 +1,7 @@
-for file <- ~w(diagnostics.ex workspace.ex),
-    do: Code.require_file("../../bench/editor/#{file}", __DIR__)
-
 defmodule Sobelow.EditorTest do
   use ExUnit.Case, async: false
 
-  alias Sobelow.Editor.{Diagnostics, Workspace}
+  alias Sobelow.Editor.{Compiler, Diagnostics, Workspace}
 
   @moduletag :tmp_dir
   # Elixir 1.12 locates a qualified call at the dot, later parsers at the name.
@@ -69,6 +66,7 @@ defmodule Sobelow.EditorTest do
     partial = compare(server, root, changed)
     assert [%{"code" => "coverage", "message" => message}] = partial[entry]
     assert message =~ "partial"
+    assert hd(partial[entry])["range"]["start"]["line"] == 1
     refute message =~ "CANARY_PRIVATE"
     assert partial[store] == [low]
 
@@ -129,6 +127,13 @@ defmodule Sobelow.EditorTest do
 
     assert Enum.sort([first.location.uri, second.location.uri]) ==
              Enum.sort([Diagnostics.uri(ctx.caller), Diagnostics.uri(other)])
+
+    assert [warning, a, b] = Compiler.diagnostics(ctx.root, [only: ["Misc.BinToTerm"]], nil)
+    assert warning.file == ctx.helper
+    assert warning.message =~ "Path 1"
+    assert warning.message =~ "Path 2"
+    assert a.severity == :information and b.severity == :information
+    assert Enum.sort([a.file, b.file]) == Enum.sort([ctx.caller, other])
   end
 
   test "several saves in flight discard obsolete publications and reuse the owned snapshot",
@@ -227,6 +232,8 @@ defmodule Sobelow.EditorTest do
     [site] = initial[Diagnostics.uri(ctx.helper)]
     assert site["range"]["start"]["character"] == String.length(prefix) + 1 + @call_offset
     refute Map.has_key?(site, "relatedInformation")
+    assert site["message"] =~ "lib/caller.ex:3:"
+    refute site["message"] =~ ctx.root
 
     folder = %{name: "demo", uri: Diagnostics.uri(ctx.root)}
 
@@ -245,9 +252,107 @@ defmodule Sobelow.EditorTest do
     stop_server(server, map_size(initial))
   end
 
-  defp start_server(root, related? \\ true, watch? \\ false) do
-    script = Path.expand("../../bench/editor/server.exs", __DIR__)
+  test "review edits clear existing diagnostics and changed evidence reopens the helper", ctx do
+    assert {:ok, report} = Sobelow.scan(root: ctx.root, router: :none)
+    assert {:ok, reviewed} = Sobelow.Baseline.export(report, owner: "team", reason: "reviewed")
+    path = Path.join(ctx.root, "review.json")
+    File.write!(path, Jason.encode!(%{version: 2, entries: []}))
+    server = start_server(ctx.root, true, true, %{baseline: "review.json"})
+    initial = compare(server, ctx.root, %{})
 
+    File.write!(path, reviewed)
+
+    send_packet(server, "workspace/didChangeWatchedFiles", %{
+      changes: [%{uri: Diagnostics.uri(path), type: 2}]
+    })
+
+    assert publications(server, 2) == Map.new(initial, fn {uri, _} -> {uri, []} end)
+
+    File.write!(ctx.caller, String.replace(@caller, ~s|params["path"]|, "0"))
+    save(server, ctx.caller)
+    store = Diagnostics.uri(ctx.helper)
+    assert %{^store => [site]} = publications(server, 1)
+    assert site["message"] =~ "low confidence"
+    refute site["relatedInformation"]
+    stop_server(server, 1)
+  end
+
+  test "folders with a shared prefix keep separate results and use the configured threshold",
+       ctx do
+    other = ctx.root <> "-other"
+    File.cp_r!(ctx.root, other)
+    server = start_server(ctx.root, true, false, %{threshold: "high", only: ["Traversal"]})
+    first = compare(server, ctx.root, %{})
+    assert map_size(first) == 2
+    folder = %{uri: Diagnostics.uri(other), name: "Second"}
+
+    send_packet(server, "workspace/didChangeWorkspaceFolders", %{
+      event: %{removed: [], added: [folder]}
+    })
+
+    second = compare(server, other, %{})
+    assert map_size(second) == 2
+    for uri <- Map.keys(second), do: refute(Map.has_key?(first, uri))
+
+    # Editing both files on disk but notifying only the second folder must
+    # leave the first folder's diagnostics in place.
+    for root <- [ctx.root, other] do
+      File.write!(Path.join(root, "lib/caller.ex"), "defmodule Demo.Controller do\nend")
+    end
+
+    save(server, Path.join(other, "lib/caller.ex"))
+    assert publications(server, 2) == Map.new(second, fn {uri, _} -> {uri, []} end)
+
+    send_packet(server, "workspace/didChangeWorkspaceFolders", %{
+      event: %{removed: [folder], added: []}
+    })
+
+    stop_server(server, map_size(first))
+  end
+
+  test "umbrella scans keep the location and evidence in the selected child", ctx do
+    child = Path.join(ctx.tmp_dir, "apps/demo")
+    File.mkdir_p!(Path.dirname(child))
+    File.rename!(ctx.root, child)
+    options = %{workspace: true, only: ["Traversal"], ignore_files: ["apps/demo/lib/caller.ex"]}
+    server = start_server(ctx.tmp_dir, true, false, options)
+    uri = Diagnostics.uri(Path.join(child, "lib/store.ex"))
+    assert %{^uri => [site]} = publications(server, 1)
+    assert site["message"] =~ "low confidence"
+    refute site["relatedInformation"]
+    stop_server(server, 1)
+  end
+
+  test "an empty project reports missing coverage and an unexpected workspace exit releases the worker",
+       ctx do
+    File.rm!(ctx.caller)
+    File.rm!(ctx.helper)
+    parent = self()
+    publish = fn uri, items -> send(parent, {:publish, uri, items}) end
+    workspace = Workspace.open([root: ctx.root, only: ["Traversal"]], true, publish)
+    assert_receive {:publish, uri, [%{code: "coverage"} = warning]}, 5000
+    assert uri == Diagnostics.uri(Path.join(ctx.root, "mix.exs"))
+    assert warning.message =~ "empty"
+    {worker, _} = :sys.get_state(workspace).worker
+    ref = Process.monitor(worker)
+    Process.unlink(workspace)
+    Process.exit(workspace, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^worker, :normal}, 5000
+  end
+
+  test "a race with a deleted or invalid source cannot drop an existing finding", ctx do
+    assert {:ok, report} = Sobelow.scan(root: ctx.root)
+    entries = Diagnostics.entries(report)
+    File.rm!(ctx.helper)
+    File.write!(ctx.caller, :binary.copy(<<255, 10>>, 5))
+    view = Diagnostics.by_uri(entries, ctx.root, true)
+    assert [site] = view[Diagnostics.uri(ctx.helper)]
+    assert site.range.start.character == 28 + @call_offset
+    assert [%{location: %{uri: caller}} | _] = site.relatedInformation
+    assert caller == Diagnostics.uri(ctx.caller)
+  end
+
+  defp start_server(root, related? \\ true, watch? \\ false, options \\ %{}) do
     args = [
       "--erl",
       "+S 2:2",
@@ -255,7 +360,8 @@ defmodule Sobelow.EditorTest do
       Application.app_dir(:jason, "ebin"),
       "-pa",
       Application.app_dir(:sobelow, "ebin"),
-      script
+      "-e",
+      "Mix.Tasks.Sobelow.main([\"--lsp\"])"
     ]
 
     port =
@@ -273,7 +379,11 @@ defmodule Sobelow.EditorTest do
     send_packet(
       port,
       "initialize",
-      %{rootUri: Diagnostics.uri(root), capabilities: capabilities},
+      %{
+        rootUri: Diagnostics.uri(root),
+        capabilities: capabilities,
+        initializationOptions: options
+      },
       1
     )
 

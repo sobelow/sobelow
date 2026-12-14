@@ -266,18 +266,29 @@ defmodule Sobelow.Scan do
     paths
   end
 
-  def record(path, status, message \\ nil) do
+  def record(path, status, message \\ nil, position \\ nil) do
     if table = current() do
       key = {:file, Path.expand(path)}
+      details = if status in [:unparseable, :unreadable], do: details(message, position)
       # A secondary consumer cannot undo an ignore or a parse diagnostic.
       from = if status == :unparseable, do: [:pending, :scanned], else: [:pending]
 
       Enum.each(from, fn previous ->
-        :ets.select_replace(table, [{{key, previous, :_}, [], [{:const, {key, status, message}}]}])
+        :ets.select_replace(table, [{{key, previous, :_}, [], [{:const, {key, status, details}}]}])
       end)
     end
 
     :ok
+  end
+
+  # Keep positions without passing parser tokens or exception fields to reports.
+  defp details(message, line) when is_integer(line), do: %{message: message, line: line}
+
+  defp details(message, position) do
+    for key <- [:line, :column],
+        is_integer(position[key]),
+        into: %{message: message},
+        do: {key, position[key]}
   end
 
   def finish_discovery do
@@ -304,8 +315,8 @@ defmodule Sobelow.Scan do
     diagnostics =
       files
       |> Enum.flat_map(fn
-        {{:file, file}, status, message} when status in [:unreadable, :unparseable] ->
-          [%{file: file, status: status, message: message}]
+        {{:file, file}, status, details} when status in [:unreadable, :unparseable] ->
+          [Map.merge(details, %{file: file, status: status})]
 
         _ ->
           []

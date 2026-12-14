@@ -9,9 +9,9 @@ with [the extension and quality comparison](EVOLUTION.md). Run
 branch history. It uses the same labeled input on three revisions and
 compares the work required to register a check that reports a trace.
 
-For local diagnostics on save, see the [editor experiment](editor/README.md).
-It compares a standalone language server with a Mix compiler under ElixirLS
-and measures save latency and memory on generated projects.
+For local diagnostics on save, see the [editor benchmarks](editor/README.md).
+They compare save latency and memory use for the Mix compiler under
+ElixirLS and the standalone language server on generated projects.
 
 ## Replay the historical fixtures
 

@@ -99,7 +99,7 @@ defmodule Sobelow.Parse.Template do
         do: "#{file}:#{Map.get(error, :line)} Could not parse template",
         else: Exception.message(error)
 
-    Sobelow.Scan.record(file, :unparseable, detail)
+    Sobelow.Scan.record(file, :unparseable, detail, Map.take(error, [:line, :column]))
   end
 
   defp shift_inline_columns(ast, sigil, literal, first_line) do

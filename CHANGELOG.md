@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+  * Add an opt-in `:sobelow` Mix compiler for ElixirLS and an escript
+    language server, `sobelow --lsp`. Both update unopened files on save,
+    show cross-file evidence and report incomplete coverage. See the
+    [editor guide](EDITOR.md) for setup. Parse diagnostics now include
+    line and column when available. Finding locations and skip hashes
+    are unchanged by the editor integration.
   * **Default change.** The Mix task and escript use the offline `next` engine.
     Pass `--engine legacy` for the fallback. `Sobelow.scan/1` provides the
     isolated API. `Sobelow.run/0` keeps its existing behavior. All 47 active

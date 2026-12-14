@@ -83,3 +83,7 @@ jobs:
         run: |
           MIX_ENV=prod mix escript.build
           bash test/escript_smoke.sh
+
+      - name: Check the Hex package in stock ElixirLS
+        if: ${{ matrix.checkFormatAndWarnings }}
+        run: bash test/elixir_ls_smoke.sh

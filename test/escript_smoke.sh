@@ -254,4 +254,6 @@ elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
 elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
 elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs --filters ./sobelow
 
+python3 bench/editor/measure.py --smoke
+
 printf 'Escript smoke checks passed\n'

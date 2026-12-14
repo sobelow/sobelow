@@ -1,214 +1,144 @@
-# Sobelow diagnostics on save
+# Editor integration checks
 
-**Pursue a standalone language server for saved files.** Both prototypes
-updated an unopened helper after a controller edit. Only the standalone
-server let the editor navigate from the helper to the caller. It can run
-beside ElixirLS and scan without building the application. This experiment
-lives in the source checkout and adds no dependency or command to the Hex
-package.
+[Enable diagnostics on save](../../EDITOR.md) in an application. The
+commands below exercise the packaged integrations on generated projects.
 
-## Try it
+## Which integration to use
 
-Build once in a trusted Sobelow checkout. Use the same Elixir and OTP
-versions to launch the server.
+**Start with the Mix compiler for teams that already use ElixirLS.**
+Developers keep their current editor setup. The project opts in once
+through `mix.exs`. Stock ElixirLS
+[collects the warnings during compilation](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/build.ex#L197-L215)
+and [combines them with other diagnostics](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/server.ex#L2175-L2274).
+Its [renderer](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/diagnostics.ex#L324-L403)
+does not translate custom Mix diagnostic details to cross-file links.
+Sobelow puts the ordered trace on the warning and emits a selectable
+information entry at each cross-file call. The host serializes builds and
+decides when to replace or clear diagnostics. A slow scan adds build time.
+
+**Choose `sobelow --lsp` for native evidence links or to avoid a project
+build.** The escript uses LSP
+[related information](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#diagnostic)
+and owns its publications. Each folder has one
+[worker](../../lib/sobelow/editor/workspace.ex) and at most one pending
+scan. Every accepted change advances the generation. A superseded scan
+can supply content-keyed inputs to the next generation, but cannot publish
+a finding, warning or clear. A save during analysis can therefore wait for
+two scans. Running a separate server alongside ElixirLS costs another VM.
+
+## Correctness checks
+
+- [Mix compiler tests](../../test/e2e/editor_compiler_test.exs) compare
+  successive builds with fresh scans through partial coverage, recovery,
+  rename and deletion. They check selection, skips, positions, redaction
+  and release of snapshots when the editor process stops. A two-child
+  umbrella runs the Mix task with separate files, thresholds and snapshots.
+- [Standalone tests](../../test/e2e/editor_test.exs) apply actual stdio
+  publications to a client view and compare all URIs with fresh scans.
+  They include unopened files, separate workspace folders, UTF-16 columns,
+  multiple evidence paths, worker failure and removal during a scan. A
+  controlled worker holds a scan through three saves and verifies that
+  only the newest state is published. [Protocol tests](../../test/editor_server_test.exs)
+  exercise framing, registration, request errors and shutdown.
+- The [driver](measure.py) launches the production escript and the
+  [official ElixirLS release](https://github.com/elixir-lsp/elixir-ls/releases/tag/v0.31.1).
+  It unpacks the Sobelow Hex archive as a path dependency of a disposable
+  Mix project without preloading modules into the server. Smoke mode checks
+  a normal production build, syntax errors alongside partial coverage,
+  recovery, rename and a burst ending with a new finding in the controller
+  and a clear in the helper.
+
+Run from a Sobelow checkout with dependencies installed. The smoke
+commands need Python 3.9 or later on Linux or macOS. The full ElixirLS
+check downloads the pinned launcher, verifies its checksum and lets it
+install its dependencies in a temporary directory. CI runs this check
+on Elixir 1.20 and OTP 29.
 
 ```sh
-MIX_ENV=prod mix deps.get --only prod
-MIX_ENV=prod mix compile
+MIX_ENV=test mix test test/e2e/editor_test.exs test/e2e/editor_compiler_test.exs test/editor_server_test.exs
+MIX_ENV=prod mix escript.build
+python3 bench/editor/measure.py --smoke
+bash test/elixir_ls_smoke.sh
 ```
-
-Set the client's stdio command to `elixir /absolute/path/to/sobelow/bench/editor/server.exs`.
-Use a local Mix project directory as the workspace folder. The server
-expects a language server client on stdin. It starts a scan on
-`initialized`, then on `textDocument/didSave`. It accepts create, rename,
-delete and watched-file notifications. Clients without file watching pick
-up external changes on the next save.
-
-In Neovim 0.13.0, the following configuration adds a `:SobelowPath`
-command. Use it on a finding to select a step and open its source.
-
-```lua
-vim.lsp.config("sobelow", {
-  cmd = { "elixir", "/absolute/path/to/sobelow/bench/editor/server.exs" },
-  filetypes = { "elixir", "eelixir", "heex" },
-  root_markers = { "mix.exs" },
-})
-vim.lsp.enable("sobelow")
-
-vim.api.nvim_create_user_command("SobelowPath", function()
-  local steps = {}
-  for _, d in ipairs(vim.diagnostic.get(0, { lnum = vim.fn.line(".") - 1 })) do
-    if d.source == "Sobelow" then
-      vim.list_extend(steps, vim.tbl_get(d, "user_data", "lsp", "relatedInformation") or {})
-    end
-  end
-  if #steps == 0 then return vim.notify("No Sobelow path on this line") end
-  vim.ui.select(steps, {
-    prompt = "Follow Sobelow evidence",
-    format_item = function(step)
-      local file = vim.fn.fnamemodify(vim.uri_to_fname(step.location.uri), ":.")
-      return ("%s (%s:%d)"):format(step.message, file, step.location.range.start.line + 1)
-    end,
-  }, function(step)
-    if step then vim.lsp.util.show_document(step.location, "utf-16", { focus = true }) end
-  end)
-end, {})
-```
-
-Try a copy of the [quality fixture](../../test/fixtures/apps/quality).
-Its files are inert parser inputs. Open `lib/page_controller.ex` and look
-for `SBLW019` in `lib/store.ex` at line 5. Change
-`Store.read(params["path"])` in the controller to `Store.read("guide.txt")`
-and save. The helper's finding drops from high to low confidence and its
-path disappears. Undo the edit and save to restore the path. Replacing
-`File.read(path)` with `path` in the helper clears that finding.
-
-## What the client receives
-
-- Each [publication](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics)
-  replaces one file's diagnostics. The server compares **all** files, including
-  unopened ones, and sends an empty array for every previously reported URI
-  that no longer has diagnostics. A change to related locations alone counts.
-- Findings carry a rule ID, name, confidence and zero-based UTF-16 position.
-  All use warning severity. Confidence describes evidence, independently of
-  impact. Clients advertising `publishDiagnostics.relatedInformation` get
-  the ordered steps of every available path. Multiple paths are numbered.
-- A `coverage` warning marks an unparseable or unreadable input, analysis
-  failure or limit. Usable findings remain visible on partial scans. Empty
-  projects and scan errors get a warning on `mix.exs`. Missing structured
-  positions fall back to the beginning of the line or file. Recovery clears
-  obsolete warnings with the same replacement logic as findings.
-
-Each [workspace](workspace.ex) has one worker and at most one pending scan.
-Every accepted change advances the generation. A superseded scan can
-supply content-keyed artifacts to the latest generation, but it cannot
-publish a finding, warning or clear. Only the worker holds the snapshot.
-Closing a buffer leaves the project active. Removing the folder or shutting
-down stops the worker even mid-scan and clears the published URIs. Process
-exit or EOF also drops the in-memory state.
-
-Use separate, non-overlapping local POSIX folders. For a conventional
-umbrella, open its root and set `initializationOptions.workspace` to
-`true`. Each folder uses the same setting. The server uses library defaults
-and `router: :none` to silence the missing-router warning. It reads no
-`.sobelow-conf`, skips or baseline, executes no application code and writes
-no scan data. Use trusted projects. Parsing interns atoms for the life of
-the VM. Paths, names and evidence labels go to the editor. Source text,
-raw exceptions and snapshots stay out of protocol messages.
-
-The [end-to-end tests](../../test/e2e/editor_test.exs) apply the actual
-stdio publications to a client view and compare it with a fresh scan after
-each change. A separate test holds a scan before publication, submits three
-saves and releases the scan. It checks that only the final result appears,
-that unchanged inputs get cache hits and that closing during a later scan
-terminates the snapshot owner.
-
-## Comparison with ElixirLS
-
-[The comparison compiler](compiler.exs) runs before the standard compilers
-in a generated project. It returns [Mix compiler diagnostics](https://hexdocs.pm/mix/Mix.Task.Compiler.html)
-with Sobelow's paths in `details`. It uses one in-memory agent per benchmark
-VM. The benchmark runs a stock ElixirLS v0.31.1 checkout with automatic
-builds enabled, dependency fetching and Dialyzer disabled.
-
-ElixirLS [collects the diagnostics during a build](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/build.ex#L197-L215)
-and [merges them with other providers](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/server.ex#L2175-L2274).
-This reuses an existing editor connection. It also requires project build
-integration. In this run the client received the helper's rule, position
-and changed confidence, with an empty related-information list.
-[The renderer](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/diagnostics.ex#L324-L403)
-recognizes specific compiler details. Forwarding arbitrary cross-file paths
-would require an ElixirLS change or another client integration. An independent
-server owns its publications and can use the same protocol in other editors.
-Running it alongside ElixirLS costs a second VM.
 
 ## Measurements
 
-On 1,002 generated source files, the standalone server delivered the
-changed helper diagnostic in about 195 ms at the median. At 5,002 files
-that grew to about a second. Scan on save looks useful on smaller projects.
-A full scan on each keystroke would quickly fall behind.
-
-Each cell is the median across [three runs](../results/editor.csv) on an
-Apple M5 Max, macOS, Elixir 1.20.5 and OTP 29. Each run started a fresh
-VM per integration and size. For the save columns we first took the
-median and nearest-rank 95th percentile of 20 saves within each run.
-Both integrations returned the expected confidence on all 240 saves each. Only the standalone server returned a related caller location
-on every high-confidence result.
+Both integrations produced the expected helper confidence and evidence
+on all 240 saves per integration. For 1,002 files the median save took
+495 ms with ElixirLS and 286 ms with the standalone server. At 5,002
+files both took several seconds. ElixirLS save medians on that largest
+input ranged from 2.1 to 4.3 seconds. Measure on your own project before
+enabling the compiler for a large team.
 
 | .ex files | Server | Initial ms | Save p50 ms | Save p95 ms | Before MiB | Peak MiB | Shutdown MiB |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2 | standalone | 55.5 | 1.4 | 2.4 | 90.5 | 96.6 | 94.6 |
-| 2 | ElixirLS | 243.1 | 62.0 | 72.7 | 99.3 | 131.1 | 127.1 |
-| 102 | standalone | 106.8 | 28.3 | 32.2 | 89.9 | 162.3 | 156.5 |
-| 102 | ElixirLS | 272.1 | 66.2 | 86.8 | 98.5 | 200.2 | 192.2 |
-| 1,002 | standalone | 357.7 | 194.9 | 209.7 | 89.3 | 241.8 | 184.1 |
-| 1,002 | ElixirLS | 1,337.9 | 327.4 | 418.2 | 102.7 | 327.6 | 306.0 |
-| 5,002 | standalone | 1,714.1 | 1,021.6 | 1,259.3 | 89.3 | 580.0 | 370.6 |
-| 5,002 | ElixirLS | 19,171.8 | 1,387.7 | 1,864.2 | 98.6 | 957.2 | 723.1 |
+| 2 | ElixirLS | 2,152.5 | 110.4 | 138.8 | 101.5 | 346.5 | 209.6 |
+| 2 | standalone | 111.2 | 1.8 | 2.1 | 78.8 | 92.4 | 91.1 |
+| 102 | ElixirLS | 1,683.1 | 158.2 | 207.9 | 107.5 | 367.5 | 231.0 |
+| 102 | standalone | 205.2 | 42.6 | 50.5 | 80.7 | 156.1 | 149.0 |
+| 1,002 | ElixirLS | 2,993.7 | 494.6 | 671.0 | 104.3 | 357.4 | 313.0 |
+| 1,002 | standalone | 602.9 | 285.6 | 312.1 | 78.4 | 246.6 | 185.0 |
+| 5,002 | ElixirLS | 48,863.5 | 3,225.2 | 5,657.9 | 106.8 | 987.3 | 738.2 |
+| 5,002 | standalone | 2,972.4 | 2,627.6 | 3,979.5 | 78.6 | 582.9 | 364.5 |
+
+Each cell is the median across [three trials](../results/editor.csv) on
+an Apple M5 Max, macOS, Elixir 1.20.5 and OTP 29. Each trial starts a fresh
+VM per integration and size. For the save columns we take the median and
+nearest-rank 95th percentile of 20 saves within each trial, then the median
+of the three results. Timings depend on hardware and concurrent load.
+The two integrations ran sequentially on a shared machine. A difference
+between medians includes the cost of the host build, scheduling and
+other work in each server.
+
+A generated controller calls a helper. Each additional source file defines
+ten functions that process lists. Each save alternates the argument between
+a literal and a request field. The client never opens the helper. It checks
+the warning's location, rule and confidence and verifies the caller entry
+in ElixirLS or the related information in the standalone server.
 
 Initial time runs from `initialized` to the first matching helper diagnostic.
-It includes the initial build for ElixirLS and excludes VM startup for both
-servers. Each save runs from sending `didSave` after the write to decoding
-the expected publication over stdio. The client waits for that publication
-before the next edit. Editor rendering and overlapping saves are excluded.
+It includes the initial Mix build of the application and dependencies for
+ElixirLS. It excludes server startup, download and dependency fetching.
+ElixirLS runs with automatic builds enabled, Dialyzer disabled and dependencies
+already fetched. Each save runs from sending `didSave` after the write to
+decoding the expected helper publication over stdio. The client waits for
+each update before the next edit. Editor rendering and overlapping saves
+are excluded.
 
-Memory is resident set size for the whole server process. The driver uses
-`ps` after initialization but before the project scan, `wait4` for peak
-RSS and `ps` one second after the shutdown response, before `exit`.
-The standalone client first removes the folder and verifies the empty
-publication. The worker has exited at that point. The ElixirLS probe uses
-a single project per VM and retains its agent until exit. Both VMs can
-retain loaded code, atoms and allocator memory. The remaining RSS includes
-those costs even after the worker has released its snapshot.
+Memory is resident set size for the entire server process. The driver uses
+`ps` after initialization before the project scan, `wait4` for peak RSS and
+`ps` one second after the shutdown response, before `exit`. The standalone
+client removes the folder and verifies the empty publication before
+shutdown. Its worker has exited at the last sample. ElixirLS keeps the
+project alive until exit, so that sample can still include the Mix compiler
+snapshot. Both VMs can retain loaded code, atoms and allocator memory.
 
-## Reproduce the comparison
-
-Run from the Sobelow checkout after the production build above.
-`measure.py` needs Python 3.9 or later on macOS or Linux. Without
-`--elixir-ls` it exercises just the standalone server. The optional
-comparison requires Elixir 1.16 or later and builds only generated projects.
+To reproduce, first build the production escript. Point `--elixir-ls` at
+the unmodified release launcher, or omit it to run only the standalone
+server. The driver creates and removes its own input projects.
 
 ```sh
-mix deps.get --only test
-mix test test/e2e/editor_test.exs
-els=$(mktemp -d)
-git clone --depth 1 --branch v0.31.1 https://github.com/elixir-lsp/elixir-ls.git "$els"
-(cd "$els" && MIX_ENV=prod mix deps.get --only prod && MIX_ENV=prod mix compile)
 for run in 1 2 3; do
-  python3 bench/editor/measure.py --elixir-ls "$els"
+  python3 bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh
 done
 ```
 
-The [driver](measure.py) creates a controller and a helper. Each additional
-source file defines ten list-processing functions. Twenty saves alternate
-the controller argument between a literal and a request field. The client
-never opens the helper. It checks the position, rule, confidence and whether
-related information leads back to the controller.
+## Library fit and unsaved buffers
 
-## Library fit and next steps
+The existing `Sobelow.scan/1`, `report.snapshot` and `Sobelow.Report.visible/1`
+are sufficient for saved files. Both clients use the same
+[diagnostic conversion](../../lib/sobelow/editor/diagnostics.ex).
+The scan report now carries structured parser positions when available.
+Each warm scan still enumerates and hashes files, rebuilds links and runs
+the selected rules. Checking only the saved file would miss the changed
+helper. For large projects, validate any future cancellation or selective
+reanalysis against the same fresh scans.
 
-For a first release limited to saved files, the current scan API is
-sufficient. The worker uses `Sobelow.scan/1`, `report.snapshot` and
-`Sobelow.Report.visible/1`. Reusing file-local work preserves the
-cross-file changes that a scan of just the saved file would miss. The
-[adapter](diagnostics.ex) currently relies on the internal
-`Sobelow.Identity.relative/2` for legacy evidence paths and rereads referenced
-files to translate columns. A public, root-relative location for each
-step and structured parser positions would simplify a packaged integration.
-
-A warm scan still enumerates and hashes inputs, rebuilds links and runs
-rules. Coalescing saves bounds queued work. A save during analysis can
-still wait for the current scan and the following one. For large projects,
-measure cancellation and dependency-aware reanalysis against full scans
-before promising interactive latency.
-
-**Unsaved edits need a consistent source view.** The server requests no
-buffer contents and ignores unsaved changes. Diagnostics therefore describe
-the last saved state and may drift from the current buffer. Supporting
-buffers would require versioned open/change/close tracking and a library
-input that overlays text, additions and deletions on disk discovery.
-Parsing, snapshot digests, template and config reads, and UTF-16 positions
-must all use that same revision. Discard results if any contributing buffer
-changes during analysis, include supported document versions when publishing,
-and revert to disk on close.
+**Unsaved edits need a consistent source view.** This requires versioned
+open, change and close tracking and a library input that overlays text,
+additions and deletions on disk discovery. Parsing, snapshot digests,
+template and config reads, and UTF-16 positions must use that same
+revision. Discard results if any contributing buffer changes during
+analysis, include supported document versions when publishing and return
+to disk on close. A Mix compiler can only see what the host makes available
+at build time.

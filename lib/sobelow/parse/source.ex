@@ -121,7 +121,7 @@ defmodule Sobelow.Parse.Source do
   defp syntax_error(filepath, location, err, token) do
     detail = if Sobelow.Scan.next?(), do: "Could not parse source", else: format_error(err, token)
     message = "#{filepath}:#{format_location(location)} #{detail}"
-    Sobelow.Scan.record(filepath, :unparseable, message)
+    Sobelow.Scan.record(filepath, :unparseable, message, location)
 
     if Sobelow.get_env(:strict) do
       IO.puts(:stderr, message)
