@@ -1,7 +1,7 @@
 defmodule Sobelow.Parse.Flow do
   @moduledoc false
 
-  alias Sobelow.Parse.Flow.{Eval, LiveView}
+  alias Sobelow.Parse.Flow.{Eval, Index, LiveView}
   alias Sobelow.Parse.Metadata
   alias Sobelow.Scan.Packed
   alias Sobelow.Utils
@@ -152,18 +152,9 @@ defmodule Sobelow.Parse.Flow do
   end
 
   def attach(files, templates) do
-    defs = Enum.flat_map(files, & &1.flow_definitions)
-    entries = Enum.filter(defs, & &1.entry)
-    functions = if entries == [], do: %{}, else: index(defs)
-
-    {flows, sockets} =
-      entries
-      |> Enum.sort_by(& &1.entry)
-      |> Enum.reduce({%{}, %{}}, fn fun, acc ->
-        Eval.entry(Packed.read(fun.value), functions, acc)
-      end)
-
-    {inline, templates} = LiveView.templates(renders(defs, sockets), sockets, templates)
+    entries = for file <- files, fun <- file.flow_definitions, fun.entry, do: fun
+    {flows, sockets} = evaluate(files, entries)
+    {inline, templates} = LiveView.templates(renders(files, sockets), sockets, templates)
 
     files =
       Enum.map(files, fn meta ->
@@ -182,16 +173,24 @@ defmodule Sobelow.Parse.Flow do
     {files, templates}
   end
 
-  defp renders(_, sockets) when map_size(sockets) == 0, do: []
+  defp evaluate(_, []), do: {%{}, %{}}
 
-  defp renders(defs, _) do
-    for %{name: :render, arities: %Range{last: 1}, value: fun} <- defs, do: Packed.read(fun)
+  defp evaluate(files, entries) do
+    Index.with_functions(files, fn functions ->
+      entries
+      |> Enum.sort_by(& &1.entry)
+      |> Enum.reduce({%{}, %{}}, fn fun, acc ->
+        Eval.entry(Packed.read(fun.value), functions, acc)
+      end)
+    end)
   end
 
-  defp index(defs) do
-    for fun <- defs, arity <- fun.arities, reduce: %{} do
-      acc -> Map.update(acc, {fun.module, fun.name, arity}, fun.value, fn _ -> :ambiguous end)
-    end
+  defp renders(_, sockets) when map_size(sockets) == 0, do: []
+
+  defp renders(files, _) do
+    for file <- files,
+        %{name: :render, arities: %Range{last: 1}, value: fun} <- file.flow_definitions,
+        do: Packed.read(fun)
   end
 
   defp arities(fun) do

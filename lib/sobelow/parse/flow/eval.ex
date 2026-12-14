@@ -2,7 +2,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   @moduledoc false
 
   alias Sobelow.{Finding, Lexical}
-  alias Sobelow.Parse.Flow.{Branches, Choices, Limits, LiveView, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Branches, Choices, Index, Limits, LiveView, Pattern, Value}
   alias Sobelow.Scan
   alias Sobelow.Scan.Packed
   alias Sobelow.Traversal.FileModule
@@ -211,7 +211,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     indexes = if Scan.next?(), do: :all, else: sink_indexes(name)
     st = record(node, args, values, ctx, st, indexes)
     key = {module, name, length(args)}
-    target = ctx.functions |> Map.get(key) |> Packed.read()
+    target = ctx.functions |> Index.get(key) |> Packed.read()
 
     cond do
       callable?(target, node, key, ctx, st) ->
@@ -244,7 +244,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   defp target({name, _, _} = node, arity, ctx) when is_atom(name) do
     current = ctx.fun.module
 
-    if Map.has_key?(ctx.functions, {current, name, arity}),
+    if Index.member?(ctx.functions, {current, name, arity}),
       do: {current, name},
       else: {Lexical.imported_module(node, {name, arity}), name}
   end
