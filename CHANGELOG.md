@@ -22,9 +22,13 @@
     now owns its calls so its enclosing function does not report them again.
     Quoted `use` and `import` declarations in web helpers no longer assign
     the caller's role to the helper. This can lower confidence on those helpers.
-  * Keep independent scalar field choices separate during flow analysis.
-    A truncated set of branches can no longer establish that an argument
-    is a fixed literal.
+  * Keep independent field choices separate during flow analysis, including
+    nested maps and tuples. Matching a branch keeps its tag and payload
+    together. This can change request paths, confidence and strict exits
+    while preserving finding locations and both historical skip hash inputs.
+    When branches still exceed the flow budget, the diagnostic identifies
+    the operation and number of alternatives. A truncated set of branches
+    cannot establish that an argument is a fixed literal.
   * On `next`, grade checked arguments using bounded request paths independently
     of output. Helper calls can change confidence. `--threshold` filters display
     while `--exit` considers all unsuppressed findings. Strict partial scans

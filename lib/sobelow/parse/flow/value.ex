@@ -4,9 +4,8 @@ defmodule Sobelow.Parse.Flow.Value do
   # An alternative stores a shape tag at [] and individual fields at key paths.
   # Flat paths bound copying on code such as x = {x, x}. Keep branch alternatives
   # separate so a tag from one tuple cannot select the payload of another.
-  alias Sobelow.Parse.Flow.Limits
+  alias Sobelow.Parse.Flow.{Choices, Limits}
   @variants Limits.bound(:variants)
-  @fields Limits.bound(:fields)
   @depth Limits.bound(:field_depth)
   @steps Limits.bound(:steps)
   def unknown, do: tag(:unknown)
@@ -15,84 +14,86 @@ defmodule Sobelow.Parse.Flow.Value do
   def literal(value), do: [%{[] => {:literal, value}}]
   def tag(shape), do: [%{[] => shape}]
 
-  def union(values), do: values |> Enum.concat() |> Enum.uniq() |> bounded()
+  def union(values, operation \\ :union), do: values |> Enum.concat() |> bounded(operation)
 
-  defp bounded(values) when length(values) > @variants do
-    Limits.reached(:variants)
+  defp bounded([], _), do: []
+  defp bounded([%{[] => tag}] = values, _) when not is_struct(tag, Choices), do: values
+
+  defp bounded(values, operation) do
+    rows = values |> Choices.expand() |> Enum.uniq()
+
+    if length(rows) > @variants do
+      case Choices.compact(rows) do
+        compact when length(compact) <= @variants -> compact
+        _ -> truncate(rows, operation)
+      end
+    else
+      rows
+    end
+  end
+
+  defp truncate(values, operation) do
+    Limits.variants(operation, length(values))
     # A dropped branch cannot prove that the remaining values are fixed.
     # Keep an observed input even when it came after the literal branches.
     {inputs, others} = Enum.split_with(values, &match?(%{[] => {:input, _}}, &1))
     Enum.take(inputs ++ others, @variants - 1) ++ unknown()
   end
 
-  defp bounded(values), do: values
-
   def aggregate(tag, entries) do
     Enum.reduce(entries, tag(tag), fn {key, value}, acc -> put(acc, key, value) end)
   end
 
+  def put([], _, _), do: []
+  def put(_, _, []), do: []
+
+  def put([%{[] => tag} = shape], key, replacements) when not is_struct(tag, Choices),
+    do: [replace(shape, key, Choices.field(replacements))]
+
   def put(values, key, replacements) do
-    replacements = choices(values, replacements)
+    replacement = Choices.field(replacements)
 
-    for container <- values, replacement <- replacements do
-      base =
+    values
+    |> Choices.expand()
+    |> Enum.map(&replace(&1, key, replacement))
+    |> bounded(:put)
+  end
+
+  defp replace(container, key, replacement) do
+    base =
+      if Map.has_key?(container, [key]) do
         for {path, entry} <- container, not match?([^key | _], path), into: %{}, do: {path, entry}
-
-      if map_size(base) + map_size(replacement) > @fields do
-        Limits.reached(:fields)
-        %{[] => :unknown}
       else
-        Enum.reduce(replacement, base, fn {path, entry}, fields ->
-          if length(path) < @depth do
-            Map.put(fields, [key | path], entry)
-          else
-            Limits.reached(:field_depth)
-            fields
-          end
-        end)
+        container
       end
-    end
-    |> Enum.uniq()
-    |> bounded()
-  end
 
-  # A product of independent scalar fields can exceed the branch budget
-  # after just four defaults. Store the new field's alternatives together.
-  # Never merge distinct containers from a case, or a tag in one branch
-  # could select the payload of a different branch.
-  defp choices(values, replacements)
-       when length(values) * length(replacements) > @variants and
-              length(replacements) <= @variants do
-    if Enum.all?(replacements, &scalar?/1) do
-      tag({:choices, Enum.map(replacements, &Map.fetch!(&1, []))})
-    else
-      replacements
-    end
-  end
-
-  defp choices(_, replacements), do: replacements
-
-  defp scalar?(%{[] => tag} = shape) when map_size(shape) == 1,
-    do: tag == :unknown or match?({:literal, _}, tag) or match?({:input, _}, tag)
-
-  defp scalar?(_), do: false
-
-  def field(values, key) do
-    Enum.flat_map(values, fn shape ->
-      fields = for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
-
-      case {map_size(fields), Map.get(shape, [])} do
-        {0, {:input, trail}} -> tag({:input, select_param(trail, key)})
-        {0, _} -> unknown()
-        _ -> expand(fields)
+    replacement
+    |> Enum.reduce(base, fn {path, entry}, fields ->
+      if length(path) + Choices.depth(entry) < @depth do
+        Map.put(fields, [key | path], entry)
+      else
+        Limits.reached(:field_depth)
+        fields
       end
     end)
-    |> Enum.uniq()
-    |> bounded()
+    |> Choices.check()
   end
 
-  defp expand(%{[] => {:choices, alternatives}}), do: Enum.map(alternatives, &%{[] => &1})
-  defp expand(fields), do: [fields]
+  def field([%{[] => tag} = shape], key) when not is_struct(tag, Choices),
+    do: bounded([project(shape, key)], :field)
+
+  def field(values, key) do
+    values |> Choices.expand() |> Enum.map(&project(&1, key)) |> bounded(:field)
+  end
+
+  defp project(%{[] => {:input, trail}} = shape, key) when not is_map_key(shape, [key]),
+    do: %{[] => {:input, select_param(trail, key)}}
+
+  defp project(shape, key) when not is_map_key(shape, [key]), do: %{[] => :unknown}
+
+  defp project(shape, key) do
+    for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
+  end
 
   def step(values, location) do
     Enum.map(values, fn shape ->
@@ -100,8 +101,7 @@ defmodule Sobelow.Parse.Flow.Value do
     end)
   end
 
-  defp advance({:choices, alternatives}, location),
-    do: {:choices, Enum.map(alternatives, &advance(&1, location))}
+  defp advance(%Choices{} = choices, location), do: Choices.step(choices, &step(&1, location))
 
   defp advance({:input, trail}, location) when length(trail) < @steps,
     do: {:input, [location | trail]}
@@ -141,34 +141,34 @@ defmodule Sobelow.Parse.Flow.Value do
   defp location(site), do: site
 
   def map_call(:put, [map, [%{[] => {:literal, key}}], value]),
-    do: put(Enum.filter(map, &possible_map?/1), key, value)
+    do: put(Enum.filter(Choices.expand(map), &possible_map?/1), key, value)
 
   def map_call(:get, [map, key]), do: map_call(:get, [map, key, literal(nil)])
 
   def map_call(:get, [map, [%{[] => {:literal, key}}], default]) do
-    for shape <- map, possible_map?(shape) do
+    for shape <- Choices.expand(map), possible_map?(shape) do
       case {Map.has_key?(shape, [key]), Map.get(shape, [])} do
         {true, _} -> field([shape], key)
         {false, :map} -> default
-        _ -> union([field([shape], key), default])
+        _ -> union([field([shape], key), default], :field)
       end
     end
-    |> union()
+    |> union(:field)
   end
 
   # A known missing field in a closed map raises. It has no normal return
   # path. Keep the other alternatives and never mix their sibling fields.
   def map_call(:fetch!, [map, [%{[] => {:literal, key}}]]) do
-    for shape <- map,
+    for shape <- Choices.expand(map),
         possible_map?(shape),
         Map.has_key?(shape, [key]) or Map.get(shape, []) != :map do
       field([shape], key)
     end
-    |> union()
+    |> union(:field)
   end
 
   def map_call(:fetch, [map, [%{[] => {:literal, key}}]]) do
-    for shape <- map, possible_map?(shape) do
+    for shape <- Choices.expand(map), possible_map?(shape) do
       ok = aggregate({:tuple, 2}, [{0, literal(:ok)}, {1, field([shape], key)}])
 
       cond do
@@ -177,7 +177,7 @@ defmodule Sobelow.Parse.Flow.Value do
         true -> union([ok, literal(:error)])
       end
     end
-    |> union()
+    |> union(:field)
   end
 
   def map_call(_, _), do: unknown()
@@ -188,85 +188,136 @@ defmodule Sobelow.Parse.Flow.Value do
   def text(values) do
     case Enum.flat_map(values, &trails/1) do
       [] -> unknown()
-      trails -> bounded(for trail <- Enum.uniq(trails), do: %{[] => {:input, trail}})
+      trails -> bounded(for(trail <- trails, do: %{[] => {:input, trail}}), :text)
     end
   end
 
-  def known?(shape, pattern) when is_atom(pattern) or is_number(pattern) or is_binary(pattern) do
-    case Map.get(shape, []) do
-      {:literal, value} -> if value === pattern, do: :yes, else: :no
-      tag when tag in [nil, :unknown] -> :maybe
-      {:input, _} -> :maybe
-      _ -> :no
-    end
-  end
-
-  def known?(_, {name, _, nil}) when is_atom(name), do: :yes
-
-  def known?(shape, {:=, _, [left, right]}) do
-    case {known?(shape, left), known?(shape, right)} do
-      {:yes, :yes} -> :yes
-      {:no, _} -> :no
-      {_, :no} -> :no
+  @doc false
+  def known?(shape, pattern) do
+    case split([shape], pattern) do
+      {[], _} -> :no
+      {_, []} -> :yes
       _ -> :maybe
     end
   end
 
-  def known?(shape, {a, b}), do: known?(shape, {:{}, [], [a, b]})
+  # Each arm receives only its matching rows. Unknown conditions can leave
+  # a row on both sides, including when a guard might reject the pattern.
+  def split([], _), do: {[], []}
+  def split(values, {:when, _, [_, false]}), do: {[], values}
+  def split(values, {:when, _, [pattern, true]}), do: split(values, pattern)
 
-  def known?(shape, {:{}, _, parts}) when is_list(parts) do
-    match_fields(
-      shape,
-      {:tuple, length(parts)},
-      parts |> Enum.with_index() |> Enum.map(fn {p, i} -> {i, p} end)
-    )
+  def split(values, {:when, _, [pattern | _]}) do
+    {matches, _} = split(values, pattern)
+    {matches, values}
   end
 
-  def known?(shape, {:%{}, _, entries}) do
-    if Enum.all?(entries, &literal_entry?/1), do: match_fields(shape, :map, entries), else: :maybe
+  def split(values, {:=, _, [left, right]}) do
+    {matched, rest} = split(values, left)
+    {accepted, rejected} = split(matched, right)
+    {accepted, union([rest, rejected], :pattern)}
   end
 
-  def known?(_, _), do: :maybe
+  def split(values, {name, _, nil}) when is_atom(name), do: {values, []}
+
+  def split([%{[] => tag} = shape], pattern) when not is_struct(tag, Choices),
+    do: partition(shape, pattern)
+
+  def split(values, pattern) do
+    {matches, rest} =
+      values |> Choices.expand() |> Enum.map(&partition(&1, pattern)) |> Enum.unzip()
+
+    {union(matches, :pattern), union(rest, :pattern)}
+  end
+
+  defp partition(shape, pattern)
+       when is_atom(pattern) or is_number(pattern) or is_binary(pattern) do
+    case Map.get(shape, []) do
+      {:literal, value} when value === pattern -> {[shape], []}
+      tag when tag in [nil, :unknown] -> {[shape], [shape]}
+      {:input, _} -> {[shape], [shape]}
+      _ -> {[], [shape]}
+    end
+  end
+
+  defp partition(shape, {a, b}), do: partition(shape, {:{}, [], [a, b]})
+
+  defp partition(shape, {:{}, _, parts}) when is_list(parts) do
+    entries = parts |> Enum.with_index() |> Enum.map(fn {p, i} -> {i, p} end)
+    match_fields(shape, {:tuple, length(parts)}, entries)
+  end
+
+  defp partition(shape, {:%{}, _, entries}) do
+    if Enum.all?(entries, &literal_entry?/1),
+      do: match_fields(shape, :map, entries),
+      else: {[shape], [shape]}
+  end
+
+  defp partition(shape, _), do: {[shape], [shape]}
 
   def literal_entry?({key, _}), do: is_atom(key) or is_binary(key) or is_number(key)
   def literal_entry?(_), do: false
 
-  defp match_field(shape, key, pattern) do
-    case field([shape], key) |> Enum.map(&known?(&1, pattern)) |> Enum.uniq() do
-      [answer] -> answer
-      _ -> :maybe
-    end
-  end
-
   defp match_fields(shape, tag, entries) do
     case Map.get(shape, []) do
       actual when actual == tag or (actual == :open_map and tag == :map) ->
-        results =
-          Enum.map(entries, fn {key, pattern} ->
-            cond do
-              Map.has_key?(shape, [key]) -> match_field(shape, key, pattern)
-              actual == :open_map -> :maybe
-              true -> :no
-            end
-          end)
-
-        cond do
-          :no in results -> :no
-          :maybe in results -> :maybe
-          true -> :yes
-        end
+        match_entries(shape, entries, actual == :open_map)
 
       {:literal, _} ->
-        :no
+        {[], [shape]}
 
       {:tuple, _} ->
-        :no
+        {[], [shape]}
 
       actual when actual in [:map, :open_map] ->
-        :no
+        {[], [shape]}
 
       _ ->
-        :maybe
+        {[shape], [shape]}
+    end
+  end
+
+  # Refine only the fields tested by the pattern. On failure keep the
+  # matching prefix and the first rejected field together for the next arm.
+  # Untested siblings never need to be expanded into a product.
+  defp match_entries(shape, entries, open?) do
+    Enum.reduce_while(entries, {[shape], []}, fn {key, pattern}, {[row], rest} ->
+      cond do
+        Map.has_key?(row, [key]) ->
+          narrow(shape, row, key, pattern, rest)
+
+        open? ->
+          {:cont, {[row], [shape]}}
+
+        true ->
+          {:halt, {[], [shape]}}
+      end
+    end)
+  end
+
+  defp narrow(_, row, _, {name, _, nil}, rest) when is_atom(name), do: {:cont, {[row], rest}}
+
+  defp narrow(shape, row, key, pattern, rest) do
+    choices = field([row], key)
+
+    case split(choices, pattern) do
+      {[], _} ->
+        {:halt, {[], [shape]}}
+
+      {_, []} ->
+        {:cont, {[row], rest}}
+
+      {accepted, rejected} ->
+        matched = replace(row, key, Choices.field(accepted))
+
+        remaining =
+          if choices == rejected or rest == [shape] do
+            [shape]
+          else
+            union([rest, [replace(row, key, Choices.field(rejected))]], :pattern)
+          end
+
+        {:cont, {[matched], remaining}}
     end
   end
 end

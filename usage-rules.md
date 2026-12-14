@@ -241,7 +241,10 @@ Other useful flags:
 - `--strict` returns 2 for partial coverage, including unreadable inputs,
   missing requested routers, syntax errors, rule failures and analysis limits.
   The default engine still reports available results. SARIF includes
-  diagnostics in invocation notifications.
+  diagnostics in invocation notifications. For a `variants` limit, the
+  `json-v2` diagnostic names the first `operation` that exceeded the budget
+  and the number of distinct alternatives `attempted` before grouping.
+  Its location identifies the entry point, even when the limit arose in a helper.
 - `--summary` — print file counts on stderr without changing JSON findings.
   Counts cover discovered source/template files and selected configuration
   paths. A directory that cannot be enumerated counts once as unreadable.
