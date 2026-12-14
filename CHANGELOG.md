@@ -39,6 +39,14 @@
     LiveView event paths from plain expressions in external templates. This
     can change confidence, review status and CI exits. The refinement keeps
     the reported source locations and both historical skip hash inputs.
+  * Trace fields through `Map.take/2` and `Map.drop/2` with literal key lists
+    on `next`. A retained field can explain a controller or LiveView path.
+    An excluded key can establish a fixed `Map.get/3` default. Runtime lists
+    remain unresolved. These changes can reopen reviews and change CI exits
+    without moving findings or changing either historical skip hash.
+    Inline LiveView event paths now include the checked argument and call.
+    Their v2 IDs can change. Existing reviews still apply when the evidence
+    matches, with old IDs linked to current IDs in `baseline.aliases`.
   * Both engines run the project phase of `Misc.BinToTerm`. On `next`,
     a single decoder finding can show multiple request entry points.
     A new caller reopens a review. An incomplete handoff analysis returns

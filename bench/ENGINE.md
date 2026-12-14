@@ -104,6 +104,12 @@ can be sensitive even if a renderer omits source snippets.
   visible unless another suppression applies. This protects against a newly
   observed request path to a previously reviewed helper. Unmodeled paths
   and additional callers can still require manual review.
+- Inline `raw/1` calls now include their argument and call descriptor with
+  or without an event path. Older event reviews omitted both. When the
+  scanner recognizes one of those IDs, `baseline.aliases` maps the reviewed
+  ID to the current one. Review states use the IDs in the submitted file.
+  A current review takes precedence. The duplicate count, ordinal and
+  evidence checks still apply.
 - `--skip` enables historical and inline skips. A v2 baseline is a separate,
   explicit input. A review requires matching ID, rule, file and evidence.
   File generation requires a complete scan and a new path. Read the proposed
@@ -150,6 +156,14 @@ as the caller keeps it.
   selection without raising confidence on its own.
   Dynamic dispatch, macros, multiple clauses and guards can prevent proof.
   Inspect the confidence and location of each change.
+- On `next`, a resolved `Map.take/2` or `Map.drop/2` can retain a field and
+  its nested values across a helper or socket assign. Use a list of literal
+  atom, string or numeric keys at the call site. A variable, computed list
+  or dynamic element leaves the result unknown. A retained request key
+  might be absent. An excluded key selects the default of `Map.get/3`,
+  returns `:error` from `Map.fetch/2` and prevents a normal return from
+  `Map.fetch!/2`. A later `Map.put/3` can write that key again.
+  See the [field comparison](EVOLUTION.md#filtering-request-maps).
 - The ETF handoff pass makes its own bounded decisions using the shared
   project scope and default argument resolver. It tracks up to five levels
   of calls, 12 clauses per target, 256 evaluations and 256 branch choices
@@ -163,6 +177,9 @@ as the caller keeps it.
   fields that each select one of two tuples stores twelve pairs of choices.
   Matching a tuple tag selects the payload from the same branch and leaves
   the other tuple available to later clauses.
+  A filter can track 127 distinct keys alongside the root. Nested values
+  and fields retained across filters also count against the shape budget.
+  A depth limit leaves the truncated part unknown.
 - At a wide join, consecutive atom tags or records with a common constructor
   can share one alternative. Each table holds up to 8 rows and 128 fields
   in source order. Further joins expand and deduplicate these rows before
