@@ -230,9 +230,10 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   # Only a resolved Map call without a project definition reaches here.
   # Preserve the original engine's paths while evaluating this refinement.
-  defp map_result(:take, [_, keys], [map, _], fun, node) when is_list(keys) do
+  defp map_result(op, [_, keys], [map, _], fun, node)
+       when op in [:take, :drop] and is_list(keys) do
     if Scan.next?() do
-      Value.take(map, keys, site(fun, node, "Map.take/2 keeps field"))
+      Value.filter_fields(map, op, keys, site(fun, node, "Map.#{op}/2 keeps field"))
     else
       Value.unknown()
     end

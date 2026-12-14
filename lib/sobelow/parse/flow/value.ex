@@ -87,14 +87,16 @@ defmodule Sobelow.Parse.Flow.Value do
     values |> Choices.expand() |> Enum.map(&project(&1, key)) |> bounded(:field)
   end
 
-  defp project(%{[] => {:input, trail}} = shape, key) when not is_map_key(shape, [key]),
-    do: %{[] => {:input, select_param(trail, key)}}
+  defp project(%{[] => {kind, trail}} = shape, key)
+       when kind in [:input, :open_map] and not is_map_key(shape, [key]),
+       do: %{[] => {:input, select_param(trail, key)}}
 
   defp project(shape, key) when not is_map_key(shape, [key]), do: %{[] => :unknown}
 
   defp project(shape, key) do
     case Map.fetch!(shape, [key]) do
       {:optional, tag} -> %{[] => tag}
+      :absent -> %{[] => :unknown}
       _ -> for {[^key | rest], v} <- shape, into: %{}, do: {rest, v}
     end
   end
@@ -108,12 +110,13 @@ defmodule Sobelow.Parse.Flow.Value do
   defp advance(%Choices{} = choices, location), do: Choices.step(choices, &step(&1, location))
   defp advance({:optional, tag}, location), do: {:optional, advance(tag, location)}
 
-  defp advance({:input, trail}, location) when length(trail) < @steps,
-    do: {:input, [location | trail]}
+  defp advance({kind, trail}, location)
+       when kind in [:input, :open_map] and length(trail) < @steps,
+       do: {kind, [location | trail]}
 
-  defp advance({:input, _}, _) do
+  defp advance({kind, _}, _) when kind in [:input, :open_map] do
     Limits.reached(:steps)
-    :unknown
+    if kind == :open_map, do: :open_map, else: :unknown
   end
 
   defp advance(tag, _), do: tag
@@ -123,6 +126,9 @@ defmodule Sobelow.Parse.Flow.Value do
   # a synthetic location or changing the finding's AST.
   defp select_param(trail, key) do
     Enum.map(trail, fn
+      {:kept, site} ->
+        {:kept, site, key}
+
       {:input_site, site, path} when length(path) < @depth ->
         {:input_site, site, [key | path]}
 
@@ -143,71 +149,98 @@ defmodule Sobelow.Parse.Flow.Value do
     {file, line, column, text <> path}
   end
 
+  defp location({:kept, {file, line, column, text}, key}),
+    do: {file, line, column, text <> " " <> inspect(key, printable_limit: 64)}
+
   defp location(site), do: site
 
-  # A literal key list closes the result, even for a request with unknown
-  # keys. A selected key on that request can still be absent. Store that
-  # uncertainty per field, without enumerating all subsets of the keys.
-  def take(maps, keys, site) do
-    case key_sites(keys, site, %{}) do
+  def filter_fields(maps, operation, keys, site) do
+    case key_set(keys, %{}) do
       :unknown ->
         unknown()
 
-      sites ->
+      selected ->
         for shape <- Choices.expand(maps), possible_map?(shape) do
-          take_fields(shape, sites)
+          filter_shape(shape, operation, selected, site)
         end
-        |> bounded(:take)
+        |> bounded(operation)
     end
   end
 
-  defp key_sites([], _, sites), do: sites
+  defp key_set([], set), do: set
 
-  defp key_sites([key | keys], {file, line, column, text} = site, sites)
+  defp key_set([key | keys], set)
        when is_atom(key) or is_binary(key) or is_number(key) do
-    cond do
-      Map.has_key?(sites, key) ->
-        key_sites(keys, site, sites)
+    set = Map.put(set, key, true)
 
-      map_size(sites) + 1 >= @fields ->
-        Limits.reached(:fields)
-        :unknown
-
-      true ->
-        step = {file, line, column, text <> " " <> inspect(key, printable_limit: 64)}
-        key_sites(keys, site, Map.put(sites, key, step))
+    if map_size(set) >= @fields do
+      Limits.reached(:fields)
+      :unknown
+    else
+      key_set(keys, set)
     end
   end
 
-  defp key_sites(_, _, _), do: :unknown
+  defp key_set(_, _), do: :unknown
 
-  defp take_fields(shape, sites) do
+  # Copy whole subtrees within each alternative. An overwritten field has
+  # its own value, even when the original map came from the request.
+  defp filter_shape(shape, operation, keys, site) do
     fields =
       for {[key | _] = path, tag} <- shape,
-          {:ok, step} <- [Map.fetch(sites, key)],
+          Map.has_key?(keys, key) == (operation == :take),
           into: %{[] => :map},
-          do: {path, advance(tag, step)}
+          do: {path, advance(tag, {:kept, site, key})}
 
-    if shape[[]] == :map do
-      fields
-    else
-      Enum.reduce(sites, fields, fn {key, step}, acc ->
-        Map.put_new_lazy(acc, [key], fn ->
-          %{[] => tag} = project(shape, key)
-          {:optional, advance(tag, step)}
-        end)
-      end)
-      |> Choices.check()
+    case {Map.get(shape, []), operation} do
+      {:map, _} -> fields
+      {_, :take} -> take_fields(shape, keys, fields, site)
+      {tag, :drop} -> drop_fields(tag, keys, fields, site)
     end
+  end
+
+  # take closes the map but cannot establish that a selected request key
+  # exists. Keep one optional field per key instead of all possible subsets.
+  defp take_fields(shape, keys, fields, site) do
+    Enum.reduce(keys, fields, fn {key, _}, acc ->
+      Map.put_new_lazy(acc, [key], fn ->
+        %{[] => tag} = project(shape, key)
+        {:optional, advance(tag, {:kept, site, key})}
+      end)
+    end)
+    |> Choices.check()
+  end
+
+  # drop leaves the rest of the request open. Only a later lookup can
+  # name the retained field. Mask excluded keys until an explicit write.
+  defp drop_fields(tag, keys, fields, site) do
+    root =
+      case tag do
+        {kind, trail} when kind in [:input, :open_map] ->
+          advance({:open_map, trail}, {:kept, site})
+
+        _ ->
+          :open_map
+      end
+
+    Enum.reduce(keys, Map.put(fields, [], root), fn {key, _}, acc ->
+      Map.put(acc, [key], :absent)
+    end)
+    |> Choices.check()
   end
 
   defp presence(shape, key) do
     case Map.fetch(shape, [key]) do
+      {:ok, :absent} -> :absent
       {:ok, {:optional, _}} -> :maybe
       {:ok, _} -> :present
-      :error -> if shape[[]] == :map, do: :absent, else: :maybe
+      :error -> missing(Map.get(shape, []))
     end
   end
+
+  defp missing(:map), do: :absent
+  defp missing({:tuple, _}), do: :absent
+  defp missing(_), do: :maybe
 
   def map_call(:put, [map, [%{[] => {:literal, key}}], value]),
     do: put(Enum.filter(Choices.expand(map), &possible_map?/1), key, value)
@@ -251,7 +284,7 @@ defmodule Sobelow.Parse.Flow.Value do
 
   def map_call(_, _), do: unknown()
 
-  defp possible_map?(%{[] => {:input, _}}), do: true
+  defp possible_map?(%{[] => {kind, _}}) when kind in [:input, :open_map], do: true
   defp possible_map?(shape), do: Map.get(shape, []) in [:map, :open_map, :socket, :unknown]
 
   def text(values) do
@@ -329,44 +362,46 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp match_fields(shape, tag, entries) do
     case Map.get(shape, []) do
-      actual when actual == tag or (actual == :open_map and tag == :map) ->
-        match_entries(shape, entries, actual == :open_map)
-
-      {:literal, _} ->
-        {[], [shape]}
-
-      {:tuple, _} ->
-        {[], [shape]}
-
-      actual when actual in [:map, :open_map] ->
-        {[], [shape]}
-
-      _ ->
-        {[shape], [shape]}
+      ^tag -> match_entries(shape, entries)
+      :open_map when tag == :map -> match_entries(shape, entries)
+      {:open_map, _} when tag == :map -> match_entries(shape, entries)
+      {:input, _} -> {[shape], [shape]}
+      value when value in [:unknown, :socket, nil] -> {[shape], [shape]}
+      _ -> {[], [shape]}
     end
   end
 
   # Refine only the fields tested by the pattern. On failure keep the
   # matching prefix and the first rejected field together for the next arm.
   # Untested siblings never need to be expanded into a product.
-  defp match_entries(shape, entries, open?) do
+  defp match_entries(shape, entries) do
     Enum.reduce_while(entries, {[shape], []}, fn {key, pattern}, {[row], rest} ->
-      case Map.fetch(row, [key]) do
-        {:ok, {:optional, tag}} ->
-          absent = Map.delete(row, [key])
-          rest = union([rest, [absent]], :pattern)
-          narrow(shape, Map.put(row, [key], tag), key, pattern, rest)
+      case presence(row, key) do
+        :absent ->
+          {:halt, {[], [shape]}}
 
-        {:ok, _} ->
+        :present ->
           narrow(shape, row, key, pattern, rest)
 
-        :error when open? ->
-          {:cont, {[row], [shape]}}
-
-        :error ->
-          {:halt, {[], [shape]}}
+        :maybe ->
+          optional(shape, row, key, pattern, rest)
       end
     end)
+  end
+
+  # A successful pattern proves membership. The next clause must also
+  # consider the row where the key was absent, even for a wildcard match.
+  defp optional(shape, %{[] => :open_map} = row, _, _, _), do: {:cont, {[row], [shape]}}
+
+  defp optional(shape, row, key, pattern, rest) do
+    present = replace(row, key, project(row, key))
+
+    absent =
+      if Map.get(row, []) == :map,
+        do: Map.delete(row, [key]),
+        else: replace(row, key, %{[] => :absent})
+
+    narrow(shape, present, key, pattern, union([rest, [absent]], :pattern))
   end
 
   defp narrow(_, row, _, {name, _, nil}, rest) when is_atom(name), do: {:cont, {[row], rest}}
