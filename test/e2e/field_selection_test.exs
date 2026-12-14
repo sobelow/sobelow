@@ -263,8 +263,14 @@ defmodule Sobelow.FieldSelectionTest do
     assert Enum.count(path, &(elem(&1, 3) =~ ~s|keeps field "body"|)) == 2
   end
 
-  @tag :tmp_dir
-  test "wide filters respect the field budget, including after a snapshot hit", %{tmp_dir: root} do
+  for {op, retained} <- [take: "path", drop: "other"] do
+    @tag :tmp_dir
+    test "Map.#{op}/2 respects the field budget, including after a snapshot hit", %{tmp_dir: root} do
+      check_limit(root, unquote(op), unquote(retained))
+    end
+  end
+
+  defp check_limit(root, op, key) do
     File.cp_r!(fixture_path(@app), root)
     file = Path.join(root, @helper)
     source = File.read!(file)
@@ -274,7 +280,11 @@ defmodule Sobelow.FieldSelectionTest do
     write = fn extra ->
       File.write!(
         file,
-        String.replace(source, ~s|["title", "path"]|, ~s|[#{keys}, "path", "path"#{extra}]|)
+        String.replace(
+          source,
+          ~s|Map.take(["title", "path"])|,
+          ~s|Map.#{op}([#{keys}, "#{key}", "#{key}"#{extra}])|
+        )
       )
     end
 
@@ -290,8 +300,14 @@ defmodule Sobelow.FieldSelectionTest do
     assert length(partial.findings) == length(@sites)
     refute Enum.any?(partial.findings, &(&1.evidence in [:literal_argument, :request_path]))
 
-    assert Enum.sort(Enum.map(partial.diagnostics, &{&1.line, &1.limit, &1.value})) ==
-             [{5, :fields, limit}, {5, :fields, limit}, {12, :fields, limit}]
+    assert Enum.sort(
+             Enum.map(partial.diagnostics, &{Path.basename(&1.file), &1.line, &1.limit, &1.value})
+           ) ==
+             [
+               {"download_controller.ex", 5, :fields, limit},
+               {"preview_live.ex", 5, :fields, limit},
+               {"preview_live.ex", 12, :fields, limit}
+             ]
 
     opts = Keyword.merge(@opts, root: root, snapshot: partial.snapshot, strict: false)
     assert {:ok, replay} = Sobelow.scan(opts)

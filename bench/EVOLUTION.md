@@ -110,6 +110,78 @@ runs the earlier scanner and checks both historical fingerprints by file.
 These are variations of six examples. They measure consistency under small
 edits and cannot establish accuracy across projects.
 
+## Filtering request maps
+
+The [fixture](../test/fixtures/apps/field_selection/lib) sends controller
+parameters, event payloads and URL parameters through the same `Fields.path/1`
+helper. It reads `"path"` with a fixed default. The LiveView also assigns the
+result to the socket and renders a separate title from the same event.
+The [labels](../test/e2e/field_selection_test.exs) specify each call, argument,
+origin, trace and grade. The variants change only the filter in the helper.
+
+The scanner at `187f7ce` could trace the title. It left the other four sites
+unresolved. Both filters now give the following results against the
+[five original reviews](../test/fixtures/compatibility/187f7ce_field_reviews.json).
+
+| Helper case | Controller download | Event read | URL read | Rendered path | Reviews reopened |
+| --- | --- | --- | --- | --- | ---: |
+| Keep the path | High, traced | High, traced | Low, traced | Low, event trace | 4 |
+| Exclude the path | Low, fixed | Low, fixed | Low, fixed | Low, no trace | 3 |
+| Runtime keys | Medium, unresolved | Low, unresolved | Low, unresolved | Low, no trace | 0 |
+
+Only the first case changed the exit under `--exit high`, from 0 to 1.
+All five locations and both skip hashes stayed the same. The title retained
+its trace and review. Its old inline event ID lacked the checked argument
+and call descriptor. The [review alias](ENGINE.md#review-identity-and-isolation)
+links that ID to the new one. The other four IDs stayed the same.
+
+The [generated comparison](field_matrix.exs) uses four rules, three key
+types, four spellings of `Map`, direct and piped calls and 14 scenarios per
+operation. These include duplicate keys, explicit overwrites, empty lists,
+unmodeled maps and lists with a dynamic element. The earlier build graded
+all 2,688 sites medium with unresolved evidence. Each site kept its location,
+both skip hashes and v2 ID. Neither build reported analysis limits on this grid.
+
+| Operation | High with path | Low with literal | Medium unresolved |
+| --- | ---: | ---: | ---: |
+| `Map.take/2` | 384 | 672 | 288 |
+| `Map.drop/2` | 480 | 576 | 288 |
+
+An empty key list accounts for the 96-site difference. Taking no keys
+selects the default and dropping no keys preserves the input. Separately,
+the shared helper with 127 distinct keys plus a duplicate fit the field
+budget. At 128 distinct keys the new build reported one field limit per
+entry point, kept all five findings and exited 2 under `--strict`. The old
+build did no field filtering and reported no limit.
+
+Elapsed times in milliseconds for 11 repetitions of the command below
+on Elixir 1.20.5 and OTP 29 with four schedulers. Each cell shows the median
+and range for 1,344 files. The candidate ran first in each pair.
+
+| Filter | `187f7ce` | With field tracking |
+| --- | ---: | ---: |
+| `Map.take/2` | 847 (799–1,648) | 970 (805–1,448) |
+| `Map.drop/2` | 859 (797–1,357) | 939 (847–1,687) |
+
+The timer includes VM startup, scanning and writing JSON with the extra
+paths. Fixture generation and decoding are outside the timer. Both medians
+increased and the ranges overlap. These synthetic runs cannot isolate
+analysis cost or predict performance on an application.
+
+Run the comparison from a trusted checkout with locked dependencies.
+
+```sh
+mix deps.get
+mix test test/e2e/field_selection_test.exs test/flow_analysis_test.exs
+MIX_ENV=prod mix escript.build
+base=$(mktemp -d)
+git archive 187f7ced9bf310f45aefd7156dc0176e8596de6a | tar -x -C "$base"
+(cd "$base" && MIX_DEPS_PATH="$OLDPWD/deps" MIX_ENV=prod mix escript.build)
+ERL_FLAGS="+S 4:4" elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs \
+  --filters ./sobelow "$base/sobelow"
+rm -rf "$base"
+```
+
 ## Use the result outside the scanner
 
 The [saved review file](../test/fixtures/compatibility/65303a5_reviews.json)
