@@ -120,6 +120,30 @@ defmodule Sobelow.FieldSelectionTest do
     assert length(reviewed.suppressed) == length(reviewed.baseline.matched)
   end
 
+  @tag :tmp_dir
+  test "an older inline event review follows the same call but cannot suppress a changed path or a duplicate",
+       %{tmp_dir: root} do
+    File.cp_r!(fixture_path(@app), root)
+    file = Path.join(root, @live)
+    source = File.read!(file)
+    opts = [root: root, baseline: @reviews, only: ["XSS.Raw"]] ++ @opts
+    assert {:ok, original} = Sobelow.scan(opts)
+    assert [%{finding: %{semantic_id: current, vuln_variable: "@title"}}] = original.suppressed
+    assert [old] = original.baseline.matched
+    assert original.baseline.aliases == %{old => current}
+
+    File.write!(file, "\n" <> String.replace(source, ~s|payload["title"]|, ~s|"fixed"|))
+    assert {:ok, changed} = Sobelow.scan(opts)
+    assert old in changed.baseline.changed
+    assert changed.baseline.aliases == %{old => current}
+    assert [%{semantic_id: ^current, code_flows: []}, _] = changed.findings
+
+    File.write!(file, String.replace(source, "{raw(@title)}", "{raw(@title)} {raw(@title)}"))
+    assert {:ok, duplicate} = Sobelow.scan(opts)
+    assert duplicate.baseline.stale == [old]
+    assert duplicate.suppressed == []
+  end
+
   test "fallback skip hashes and source locations survive new SARIF and text paths" do
     {report, _, stdout, ""} = scan_pair(@app, format: "sarif", router: :none)
     old = for {_, entries} <- FindingLog.log(), {_, item, _} <- entries, do: item
