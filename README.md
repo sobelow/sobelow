@@ -45,6 +45,7 @@ features or security checks, please open an issue!
 ## Table of Contents
 - [Installation](#installation)
   - [To Use](#to-use)
+- [Editor diagnostics](#editor-diagnostics)
 - [Scan engines and migration](#scan-engines-and-migration)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
@@ -83,6 +84,18 @@ After installation, the simplest way to scan a Phoenix project is to run the
 following from the project root:
 
     $ mix sobelow
+
+## Editor diagnostics
+
+Already using ElixirLS? Enable the optional `:sobelow` Mix compiler for
+editor builds. Saving a controller updates warnings in unopened helpers
+and adds selectable locations at calls that explain the finding.
+Everyone using the project's ElixirLS configuration gets the same checks.
+
+The escript also provides `sobelow --lsp` for clients that want native
+links between files or a scan without building the project. Use one
+integration per project. See the [editor setup guide](EDITOR.md) for
+installation, settings and an example you can verify on save.
 
 ## Scan engines and migration
 
@@ -131,10 +144,6 @@ sarif = Sobelow.Report.render(report, "sarif")
 Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
 optional `Sobelow.Snapshot` values private. They may contain source code.
 For review files and workspace rules, see [Usage Rules](usage-rules.md).
-
-To try local diagnostics on save alongside ElixirLS, see
-`bench/editor/README.md` in the source checkout. The prototype scans saved
-files and links findings to available evidence in other files.
 
 ## Options
 

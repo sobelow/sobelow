@@ -3,6 +3,37 @@ defmodule Sobelow.Editor.Diagnostics do
 
   alias Sobelow.{Identity, Report}
 
+  @options ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts workspace baseline router)a
+
+  @keys Map.new(@options, &{Atom.to_string(&1), &1})
+  @levels %{"high" => :high, "medium" => :medium, "low" => :low}
+
+  # Only accept the documented keys. Never intern strings from the wire.
+  def options(nil), do: []
+
+  def options(values) when is_map(values) do
+    Enum.map(values, fn
+      {"threshold", level} -> {:threshold, @levels[level]}
+      {key, value} -> {Map.get(@keys, key, :invalid), value}
+    end)
+  end
+
+  def options(_), do: [invalid: true]
+
+  def scan(root, options, snapshot, scan \\ &Sobelow.scan/1) do
+    with true <- Keyword.keyword?(options) and Keyword.keys(options) -- @options == [],
+         opts = Keyword.put_new(options, :router, :none),
+         {:ok, report} <- scan.([root: root, snapshot: snapshot] ++ opts) do
+      {entries(report), report.snapshot}
+    else
+      _ -> {failure(root), true}
+    end
+  rescue
+    # An editor build must survive unexpected analysis failures. Exceptions
+    # can include source or configuration data, so never forward them.
+    _ -> {failure(root), true}
+  end
+
   # Both adapters consume exactly the same occurrences and coverage failures.
   def entries(report) do
     findings =
@@ -13,7 +44,7 @@ defmodule Sobelow.Editor.Diagnostics do
           column: item.vuln_col_no,
           code: item.rule.id(),
           message: "#{item.type} (#{item.confidence} confidence)",
-          paths: item.code_flows
+          steps: steps(item.code_flows, report.root)
         }
       end
 
@@ -21,7 +52,14 @@ defmodule Sobelow.Editor.Diagnostics do
   end
 
   def failure(root) do
-    [warning(root, nil, nil, "Scan failed. Check the project root and mix.exs, then save again.")]
+    [
+      warning(
+        root,
+        nil,
+        nil,
+        "Scan failed. Check the project root, mix.exs and Sobelow options, then save again."
+      )
+    ]
   end
 
   defp coverage(%{status: :complete}), do: []
@@ -36,7 +74,13 @@ defmodule Sobelow.Editor.Diagnostics do
 
     warnings =
       for d <- report.diagnostics, message = messages[d.status] do
-        warning(report.root, d.file, d[:line], "Coverage is #{report.status}. #{message}")
+        warning(
+          report.root,
+          d.file,
+          d[:line],
+          "Coverage is #{report.status}. #{message}",
+          d[:column]
+        )
       end
 
     if warnings == [] do
@@ -46,34 +90,62 @@ defmodule Sobelow.Editor.Diagnostics do
     end
   end
 
-  defp warning(root, file, line, message) do
+  defp warning(root, file, line, message, column \\ nil) do
     %{
       file: absolute(file || "mix.exs", root),
       line: line,
-      column: nil,
+      column: column,
       code: "coverage",
       message: message,
-      paths: []
+      steps: []
     }
   end
 
   # Some evidence paths have the same slash-stripped prefix as legacy filenames.
   defp absolute(path, root), do: Path.expand(Identity.relative(path, root), root)
 
+  defp steps(paths, root) do
+    multiple? = match?([_, _ | _], paths)
+
+    for {path, index} <- Enum.with_index(paths, 1), {file, line, col, label} <- path do
+      prefix = if multiple?, do: "Path #{index} · ", else: ""
+
+      %{
+        file: absolute(file, root),
+        line: line,
+        column: col,
+        message: prefix <> label,
+        path: index
+      }
+    end
+  end
+
+  # Editors without relatedInformation can still show the full ordered path.
+  def describe(entry, root) do
+    trace =
+      Enum.map_join(entry.steps, "", fn step ->
+        "\n  #{location(step, root)} #{step.message}"
+      end)
+
+    entry.message <> trace
+  end
+
+  def location(site, root) do
+    {line, column} = position(site)
+    "#{Path.relative_to(site.file, root)}:#{line}:#{column}"
+  end
+
+  def position(site), do: {positive(site.line), positive(site.column)}
+
+  defp positive(value) when is_integer(value) and value > 0, do: value
+  defp positive(_), do: 1
+
   def by_uri(entries, root, related?) do
     entries =
-      for entry <- entries do
-        multiple? = match?([_, _ | _], entry.paths)
-
-        steps =
-          for {path, index} <- Enum.with_index(entry.paths, 1),
-              related?,
-              {file, line, col, label} <- path do
-            prefix = if multiple?, do: "Path #{index} · ", else: ""
-            %{file: absolute(file, root), line: line, column: col, message: prefix <> label}
-          end
-
-        Map.put(entry, :steps, steps)
+      if related? do
+        entries
+      else
+        Enum.map(entries, &%{&1 | message: describe(&1, root), steps: []})
       end
 
     # Read each referenced file at most once for UTF-16 translation. Drop
@@ -115,8 +187,8 @@ defmodule Sobelow.Editor.Diagnostics do
   end
 
   defp range(site, lines) do
-    line = zero_based(site.line)
-    column = zero_based(site.column)
+    line = positive(site.line) - 1
+    column = positive(site.column) - 1
     text = Map.get(lines, site.file, {})
 
     character =
@@ -134,7 +206,4 @@ defmodule Sobelow.Editor.Diagnostics do
     position = %{line: line, character: character}
     %{start: position, end: position}
   end
-
-  defp zero_based(value) when is_integer(value) and value > 0, do: value - 1
-  defp zero_based(_), do: 0
 end

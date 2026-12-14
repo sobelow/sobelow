@@ -16,6 +16,19 @@ Add it as a dev/test dependency so `mix sobelow` is available:
 {:sobelow, "~> 0.14", only: [:dev, :test], runtime: false, warn_if_outdated: true}
 ```
 
+## Editor diagnostics
+
+For existing ElixirLS users, opt into the `:sobelow` Mix compiler for
+editor builds. Keep it first in the compiler list and include Sobelow in
+the dependency environments that ElixirLS builds. The separate
+`sobelow --lsp` escript supports native cross-file evidence links.
+Use one integration per project. See [Editor diagnostics](EDITOR.md)
+for the Mix guard, supported options and client configuration.
+
+Both integrations scan saved files. They use explicit settings and do
+not read `.sobelow-conf`. Treat a partial coverage warning as a reason
+to check the affected file. Keep the command-line CI scan in place.
+
 ## Selecting an engine
 
 On this branch, `mix sobelow` and the escript select the offline `next`

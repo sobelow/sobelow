@@ -1,6 +1,8 @@
 defmodule Mix.Tasks.Sobelow do
   use Mix.Task
 
+  alias Sobelow.Editor.Server
+
   @moduledoc """
   Sobelow is a static analysis tool for discovering
   vulnerabilities in Phoenix applications.
@@ -9,6 +11,10 @@ defmodule Mix.Tasks.Sobelow do
   with the following command:
 
       mix sobelow
+
+  For ElixirLS diagnostics on save, see `Mix.Tasks.Compile.Sobelow`.
+  A standalone language server is available through the escript as
+  `sobelow --lsp`.
 
   ## Command line options
 
@@ -138,7 +144,16 @@ defmodule Mix.Tasks.Sobelow do
                         :mark_skip_all
                       ]
 
-  # For escript entry
+  # Only an escript owns its stdio and VM. Keep this mode separate from
+  # option parsing, project configuration and the ordinary scan lifecycle.
+  def main(["--lsp"]) do
+    :code.del_path(~c".")
+    :ok = :io.setopts(:user, binary: true, encoding: :latin1)
+    Process.group_leader(self(), Process.whereis(:standard_error))
+    :logger.remove_handler(:default)
+    System.halt(Server.run(:user, :user))
+  end
+
   def main(argv) do
     run(argv)
   end
