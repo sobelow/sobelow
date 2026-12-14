@@ -21,8 +21,8 @@ defmodule Sobelow.Lexical do
 
   # A source's scope table serves both per-definition and file-wide rules.
   # The latter include TLS calls outside definitions, e.g. in a config file.
-  def index(path, ast) do
-    Sobelow.Scan.fetch({:lexical, Path.expand(path)}, fn ->
+  def index(path, ast, storage \\ :direct) do
+    Sobelow.Scan.fetch({:lexical, Path.expand(path)}, storage, fn ->
       Sobelow.Snapshot.derive(:lexical, path, ast, fn ->
         Sobelow.Scan.increment(:lexical_indexes)
         analysis = analyze(ast, project_modules: Sobelow.Scan.next?())

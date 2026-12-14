@@ -1,5 +1,8 @@
 defmodule Sobelow.Scan do
   @moduledoc false
+
+  alias Sobelow.Scan.Packed
+
   @key {__MODULE__, :table}
   @options_key {__MODULE__, :options}
   @lock_key {__MODULE__, :exclusive}
@@ -213,27 +216,38 @@ defmodule Sobelow.Scan do
     end)
   end
 
-  def fetch(key, fun) do
+  def fetch(key, storage \\ :direct, fun) do
     if table = current() do
       case :ets.lookup(table, {:cache, key}) do
-        [{_, value}] ->
+        [row] ->
           count(table, :cache_hits)
-          value
+          cached(row)
 
         [] ->
           count_miss(table, key)
           value = fun.()
 
-          if :ets.insert_new(table, {{:cache, key}, value}) do
+          if :ets.insert_new(table, cache_row(key, value, storage)) do
             value
           else
-            :ets.lookup_element(table, {:cache, key}, 2)
+            [row] = :ets.lookup(table, {:cache, key})
+            cached(row)
           end
       end
     else
       fun.()
     end
   end
+
+  # Only pack the source inputs retained after parallel discovery. Config
+  # checks repeatedly read the same terms and benefit from direct access.
+  defp cache_row(key, value, :compact) do
+    if next?(), do: {{:cache, key}, :packed, Packed.new(value)}, else: {{:cache, key}, value}
+  end
+
+  defp cache_row(key, value, :direct), do: {{:cache, key}, value}
+  defp cached({_, :packed, value}), do: Packed.read(value)
+  defp cached({_, value}), do: value
 
   def source(path), do: fetch({:source, Path.expand(path)}, fn -> Sobelow.IO.read_file(path) end)
 

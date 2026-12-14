@@ -50,6 +50,9 @@
     V2 signature fields have a fixed order across supported OTP versions.
     Reviews from an earlier draft with a different order may appear stale.
     `--include-scripts` also covers top-level script expressions on `next`.
+  * Reduce peak memory in the default engine by keeping source syntax,
+    lexical scopes and snapshot artifacts compact between analysis phases.
+    Older snapshots are rebuilt on first use.
   * Support optional caller-owned snapshots for repeated library scans.
     Each scan rechecks bytes, rebuilds links, runs checks and applies the
     current policy. Snapshots can retain sensitive project data.

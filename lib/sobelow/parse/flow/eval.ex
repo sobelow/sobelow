@@ -4,6 +4,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   alias Sobelow.{Finding, Lexical}
   alias Sobelow.Parse.Flow.{Branches, Limits, LiveView, Pattern, Value}
   alias Sobelow.Scan
+  alias Sobelow.Scan.Packed
   alias Sobelow.Traversal.FileModule
 
   def entry(%{visibility: :def, body: {:ok, body}} = fun, functions, {flows, sockets}) do
@@ -210,7 +211,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     indexes = if Scan.next?(), do: :all, else: sink_indexes(name)
     st = record(node, args, values, ctx, st, indexes)
     key = {module, name, length(args)}
-    target = Map.get(ctx.functions, key)
+    target = ctx.functions |> Map.get(key) |> Packed.read()
 
     cond do
       callable?(target, node, key, ctx, st) ->

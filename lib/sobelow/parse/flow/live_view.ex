@@ -48,15 +48,14 @@ defmodule Sobelow.Parse.Flow.LiveView do
   defp socket_position(:reply, {:tuple, 3}), do: 2
   defp socket_position(_, _), do: nil
 
-  def templates(defs, sockets, templates) do
-    views = Enum.group_by(defs, &{&1.file, &1.module})
+  def templates(renders, sockets, templates) do
+    views = Enum.group_by(renders, &{&1.file, &1.module})
 
     Enum.reduce(sockets, {%{}, templates}, fn {{file, module} = key, assigns},
                                               {inline, external} ->
-      renders = Enum.filter(views[key], &(&1.name == :render and &1.arity == 1))
       template = Path.rootname(file) <> ".html.heex"
 
-      case renders do
+      case Map.get(views, key, []) do
         [%{visibility: :def, guarded?: false, body: {:ok, {:sigil_H, _, _}}, definition_key: id}] ->
           {Map.update(inline, file, %{id => assigns}, &Map.put(&1, id, assigns)), external}
 

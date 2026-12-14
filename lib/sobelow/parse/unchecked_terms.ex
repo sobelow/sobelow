@@ -4,7 +4,9 @@ defmodule Sobelow.Parse.UncheckedTerms do
   alias Sobelow.Parse
   alias Sobelow.Parse.Metadata
   alias Sobelow.Parse.Propagation
+  alias Sobelow.Parse.Source
   alias Sobelow.Scan
+  alias Sobelow.Scan.Packed
 
   @decoder [{[:Plug, :Crypto], :non_executable_binary_to_term, [2]}]
   @body_read [{[:Plug, :Conn], :read_body, [1, 2]}]
@@ -79,6 +81,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
     end)
   end
 
+  defp decoder_file?(%{decoder?: false}), do: false
+
   defp decoder_file?(file) do
     Enum.any?(file.scan_contexts, fn context ->
       Enum.any?(context.functions, fn {definition, scope} ->
@@ -92,32 +96,37 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   # Check syntax before invoking scoped call resolution. This also covers
   # imports, escaped identifiers, aliases and pipes without matching comments.
-  defp possible_decoder?({:non_executable_binary_to_term, _, _}), do: true
-  defp possible_decoder?({{:., _, [_, :non_executable_binary_to_term]}, _, _}), do: true
-  defp possible_decoder?({name, _, args}), do: possible_decoder?(name) or possible_decoder?(args)
+  def candidate?({:non_executable_binary_to_term, _, _}), do: true
+  def candidate?({{:., _, [_, :non_executable_binary_to_term]}, _, _}), do: true
+  def candidate?(_), do: false
+
+  defp possible_decoder?({name, _, args} = node),
+    do: candidate?(node) or possible_decoder?(name) or possible_decoder?(args)
+
   defp possible_decoder?({left, right}), do: possible_decoder?(left) or possible_decoder?(right)
   defp possible_decoder?(args) when is_list(args), do: Enum.any?(args, &possible_decoder?/1)
   defp possible_decoder?(_), do: false
 
   defp definitions(file) do
+    next? = Scan.next?()
+
+    # Reuse discovery's full module scopes on the next engine. Only open a
+    # scope when evaluating its definition or default arguments.
     contexts =
-      for context <- file.scan_contexts, {definition, _} <- context.functions, into: %{} do
+      for context <- file.scan_contexts, {definition, scope} <- context.functions, into: %{} do
         {fun, skips} = unwrap(definition)
         key = Metadata.definition_key(fun)
-        {key, %{controller?: context.controller?, skips: skips, signature: file.signatures[key]}}
+        info = %{controller?: context.controller?, skips: skips, signature: file.signatures[key]}
+        {key, if(next?, do: Map.put(info, :scope, Packed.new(scope || %{})), else: info)}
       end
 
-    ast = Parse.ast(file.file_path)
+    ast = Source.ast(file.file_path, :compact)
 
-    # The isolated scan already indexed full module paths, even on a
-    # snapshot hit. The fallback's lexical index uses local scopes.
+    # The fallback uses local scopes and needs a full-module lexical pass.
     entries =
-      if Scan.next?() do
-        scopes = Sobelow.Lexical.index(file.file_path, ast).scopes
-        Propagation.entries(ast, file.filename, scopes)
-      else
-        Propagation.entries(ast, file.filename)
-      end
+      if next?,
+        do: Propagation.entries(ast, file.filename, %{}),
+        else: Propagation.entries(ast, file.filename)
 
     Enum.flat_map(entries, fn entry ->
       case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do
@@ -185,6 +194,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp evaluate_body(entry, values, project, stack, depth, returning?) do
     signature = {entry.module, entry.name, entry.arity}
     Process.put(@budget_key, Process.get(@budget_key) - 1)
+    entry = %{entry | scope: Packed.read(entry.scope)}
     fun = entry.fun
     {:ok, body} = entry.body
 
@@ -365,7 +375,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
       {results, uses} =
         Enum.map_reduce(clauses, [], fn {entry, defaults, declaration}, uses ->
           defaults =
-            Sobelow.Lexical.with_context(declaration.scope, fn ->
+            Sobelow.Lexical.with_context(Packed.read(declaration.scope), fn ->
               Enum.map(defaults, &default_value/1)
             end)
 

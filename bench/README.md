@@ -170,6 +170,25 @@ The candidate still runs and its policy and coverage remain in the report.
 Read [the engine design](ENGINE.md) and the [measured comparison](COMPARISON.md)
 before deciding what to run on a broader corpus.
 
+## Compare peak process memory
+
+[The source memory benchmark](source_memory.py) runs two trusted production
+escripts against the same temporary, generated files. Build each revision
+with `MIX_ENV=prod mix escript.build`. Use Python 3.9 or newer on Linux or
+macOS and pass the reference build first.
+
+```sh
+python3 bench/source_memory.py /path/to/reference/sobelow ./sobelow --runs 3
+```
+
+Each workload has 1,000 modules with 25 functions apiece plus a controller
+and a helper. The workloads cover pipelines, controller actions and pipelines
+with a project-wide check. Each scan starts a fresh VM. The driver requires
+complete coverage, one high-confidence finding and equal decoded JSON v2
+reports. It prints median peak resident memory and elapsed time for each
+build, including VM startup. Allow several GiB of free memory for the
+reference build. Runtime, allocator and scheduler count affect the results.
+
 ## Measure generated workloads
 
 ```sh
