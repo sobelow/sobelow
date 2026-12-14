@@ -221,7 +221,7 @@ defmodule Sobelow.Parse.Flow.Eval do
         {LiveView.assign(values, node, ctx.fun), st}
 
       module == [:Map] and target == nil ->
-        {map_result(name, values, ctx.fun, node), st}
+        {map_result(name, args, values, ctx.fun, node), st}
 
       true ->
         {Value.unknown(), st}
@@ -230,7 +230,15 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   # Only a resolved Map call without a project definition reaches here.
   # Preserve the original engine's paths while evaluating this refinement.
-  defp map_result(:fetch!, values, fun, node) do
+  defp map_result(:take, [_, keys], [map, _], fun, node) when is_list(keys) do
+    if Scan.next?() do
+      Value.take(map, keys, site(fun, node, "Map.take/2 keeps field"))
+    else
+      Value.unknown()
+    end
+  end
+
+  defp map_result(:fetch!, _, values, fun, node) do
     if Scan.next?() do
       Value.map_call(:fetch!, values)
       |> Value.step(site(fun, node, "Map.fetch!/2 selects the requested field"))
@@ -239,7 +247,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     end
   end
 
-  defp map_result(name, values, _, _), do: Value.map_call(name, values)
+  defp map_result(name, _, values, _, _), do: Value.map_call(name, values)
 
   defp target({name, _, _} = node, arity, ctx) when is_atom(name) do
     current = ctx.fun.module
