@@ -16,6 +16,26 @@ expect_status() {
   fi
 }
 
+expect_status 0 --no-config --details SBLW019
+cp "$scan_tmp/stdout" "$scan_tmp/details"
+expect_status 0 --no-config --details Traversal.FileModule
+cmp "$scan_tmp/details" "$scan_tmp/stdout"
+expect_status 1 --no-config --details SBLW999999
+grep -q 'valid module was not selected' "$scan_tmp/stderr"
+
+for engine in next legacy; do
+  expect_status 1 --private --no-config --engine "$engine" --format json-v2 --details PRIVATE
+  test ! -s "$scan_tmp/stderr"
+  python3 -c 'import json,sys; assert json.load(sys.stdin) == {"ok":False,"error":"unknown_rule","schema_version":1}' < "$scan_tmp/stdout"
+  if mix sobelow --private --no-config --engine "$engine" --format json --details PRIVATE >"$scan_tmp/mix-details"; then
+    echo "Mix accepted an unknown rule" >&2
+    exit 1
+  else
+    test "$?" = 1
+  fi
+  cmp "$scan_tmp/stdout" "$scan_tmp/mix-details"
+done
+
 expect_status 0 --private --root test/fixtures/apps/basic --format sarif
 elixir -pa _build/prod/lib/jason/ebin -e '
   report = System.argv() |> hd() |> File.read!() |> Jason.decode!()

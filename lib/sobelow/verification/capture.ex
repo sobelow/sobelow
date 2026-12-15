@@ -6,7 +6,17 @@ defmodule Sobelow.Verification.Capture do
   alias Sobelow.Verification.Result
 
   @derive {Inspect, only: [:status]}
-  defstruct [:data, :manifest, :skips, :build, :modules, :day, :status, :diagnostics]
+  defstruct [
+    :data,
+    :manifest,
+    :skips,
+    :build,
+    :modules,
+    :day,
+    :status,
+    :diagnostics,
+    :custom_rules
+  ]
 
   def scan(request) do
     day = request.as_of || Date.utc_today()
@@ -48,6 +58,7 @@ defmodule Sobelow.Verification.Capture do
       build: build(modules),
       day: day,
       status: report.status,
+      custom_rules: report.custom_rule_descriptors,
       diagnostics: diagnostics
     }
 

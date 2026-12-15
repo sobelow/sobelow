@@ -31,7 +31,8 @@ defmodule Mix.Tasks.Sobelow do
   * `--ignore-files` - Ignore files
   * `--include-mix-tasks` - Scan files under `lib/mix/tasks`
   * `--include-scripts` - Scan `.exs` files and the `scripts/` and `priv/` directories
-  * `--details -d` - Get module details
+  * `--details -d` - Get details by check name, category or SBLW rule ID.
+    Use `--format json` or `--format json-v2` for a machine-readable result.
   * `--all-details` - Get all module details
   * `--private` - Disable update checks on legacy. The default engine runs offline.
   * `--summary` - Print file scan counts on stderr
@@ -155,10 +156,22 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   def main(argv) do
-    run(argv)
+    case dispatch(argv) do
+      :unknown_rule -> System.halt(1)
+      result -> result
+    end
   end
 
   def run(argv) do
+    # Mix ignores a task's return value. Request a nonzero exit without
+    # adding a Mix exception or an ANSI prefix to a JSON response.
+    case dispatch(argv) do
+      :unknown_rule -> exit({:shutdown, 1})
+      result -> result
+    end
+  end
+
+  defp dispatch(argv) do
     {opts, args, invalid} = OptionParser.parse(argv, aliases: @aliases, strict: @switches)
 
     # A bare `--exit` has always meant `--exit low`. OptionParser reports a
@@ -200,7 +213,7 @@ defmodule Mix.Tasks.Sobelow do
     if engine == "next" do
       Sobelow.CLI.run(settings, opts, conf_file, snapshot, explicit_out)
     else
-      if settings.format == "json-v2" or Keyword.take(opts, @next_options) != [] do
+      if legacy_v2_scan?(settings, opts) or Keyword.take(opts, @next_options) != [] do
         fail("Use --engine next for workspaces, v2 reporting and baselines.")
       end
 
@@ -209,6 +222,12 @@ defmodule Mix.Tasks.Sobelow do
   rescue
     error in Sobelow.ScanError -> fail(Exception.message(error))
   end
+
+  # Rule documentation has its own schema and does not start a scan.
+  defp legacy_v2_scan?(%{format: "json-v2", details: name}, opts),
+    do: is_nil(name) or Enum.any?([:save_config, :diff, :all_details], &opts[&1])
+
+  defp legacy_v2_scan?(_, _), do: false
 
   defp legacy(settings, opts, argv, conf_file, snapshot) do
     Enum.each(settings, fn {key, value} -> set_env(key, value) end)
@@ -234,7 +253,7 @@ defmodule Mix.Tasks.Sobelow do
         Sobelow.all_details()
 
       !is_nil(settings.details) ->
-        Sobelow.details()
+        Sobelow.CLI.details(settings)
 
       settings.version ->
         Sobelow.version()

@@ -55,10 +55,11 @@ defmodule Sobelow do
 
   @doc false
   def details(name) do
-    mod = get_mod(name)
+    mod = Sobelow.Registry.details(name)
 
     if is_nil(mod) do
       MixIO.error("A valid module was not selected.")
+      :unknown_rule
     else
       apply(mod, :details, []) |> IO.puts()
     end

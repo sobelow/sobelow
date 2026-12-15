@@ -7,6 +7,14 @@
     for the new paths under `tools/`, `examples/` and `test/integration/`.
     The scanner benchmark now starts at `bench/scanner/scan.exs`.
 
+  * Add five read-only operations in `Sobelow.Agent`, with scoped references,
+    bounded evidence and remediation guidance for every built-in rule.
+    Changes from task start include the advisory decision for the complete
+    comparison. Changes and explanations include the exact arguments
+    for inspecting and rechecking the affected occurrence.
+    `--details` accepts a stable rule ID or name and supports
+    JSON output. Both the Mix task and escript exit 1 on an unknown rule.
+
   * Add `Sobelow.Report.compare/2` and [offline task verification](AGENT_INTEGRATION.md).
     Compare observed paths, confidence and review state for active and
     suppressed findings. Keep the task decision separate from the CI exit.
