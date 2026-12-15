@@ -120,6 +120,20 @@ opts = [root: ".", max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
   These options are for the library and [editor integrations](EDITOR.md).
   One-shot CLI scans keep no cache between invocations.
 
+To see what changed on a save, inspect `report.stats`. Work counters
+are sparse. Use `Map.get(report.stats, :checks_reused, 0)` for a count
+that can be absent.
+
+| Counters | What they measure |
+| --- | --- |
+| `source_reads`, `ast_parses` | Current input reads and source parses. Reusing a file still requires reading its bytes. |
+| `flow_files_evaluated`, `flow_files_reused` | Files with entry points evaluated again or replayed after validating their lookups. |
+| `files_checked`, `files_reused` | Files scheduled or reused in the built-in function pass. |
+| `dependencies_changed` | Files rechecked because linked evidence or a template changed while the source and rule selection stayed the same. |
+| `checks_run`, `checks_reused` | Executed and reused checks. Both count toward coverage. |
+| `fallbacks` | Projects where unreliable inputs prevented reuse in the function pass. |
+| `cache_bytes`, `evictions` | Size of the returned incremental cache and entries dropped to fit the budget. |
+
 ### Review individual findings
 
 `json-v2` preserves the historical hashes and adds an ID per occurrence and

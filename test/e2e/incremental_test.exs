@@ -144,6 +144,37 @@ defmodule Sobelow.IncrementalTest do
     assert partial.findings == []
   end
 
+  test "production settings are interpreted for the current application on every scan", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    opts = Keyword.put(opts, :only, ["Traversal.FileModule", "Config.HTTPS"])
+    File.mkdir!(Path.join(root, "config"))
+    write(root, "lib/caller.ex", constant())
+    write(root, "config/prod.exs", "config :sample, https: true")
+    {first, state} = compare(opts)
+    assert first.exit_status == 0
+
+    write(root, "mix.exs", "defmodule Project do\n def project, do: [app: :renamed]\nend")
+    {renamed, state} = compare(opts, state)
+    assert renamed.exit_status == 1
+    assert Enum.any?(renamed.findings, &(&1.rule == Sobelow.Config.HTTPS))
+    assert renamed.stats.files_checked == 3
+    assert renamed.stats.flow_files_reused == 1
+
+    write(root, "config/prod.exs", "config :renamed, https: true")
+    {fixed, state} = compare(opts, state)
+    assert fixed.exit_status == 0
+    assert fixed.findings == first.findings
+    assert fixed.stats.files_reused == 3
+
+    write(root, "config/prod.exs", "config [")
+    {partial, {_, nil}} = compare([strict: true] ++ opts, state)
+    assert partial.status == :partial
+    assert partial.exit_status == 2
+    assert partial.counts.unparseable == 1
+  end
+
   test "deleted, restored, shadowed and transitively changed definitions invalidate links", %{
     tmp_dir: root,
     opts: opts
