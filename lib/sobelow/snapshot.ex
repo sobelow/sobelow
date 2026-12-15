@@ -106,7 +106,8 @@ defmodule Sobelow.Snapshot do
     end
   end
 
-  defp digest(path) do
+  @doc false
+  def digest(path) do
     Scan.fetch({:digest, Path.expand(path)}, fn ->
       with {:ok, content} <- Scan.source(path), do: :crypto.hash(:sha256, content)
     end)

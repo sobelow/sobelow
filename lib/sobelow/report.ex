@@ -164,7 +164,7 @@ defmodule Sobelow.Report do
         &(&1.status in [:unparseable, :unreadable, :analysis_error, :analysis_limit])
       )
 
-    checks = Map.get(stats, :checks_run, 0)
+    checks = Map.get(stats, :checks_run, 0) + Map.get(stats, :checks_reused, 0)
     rule_failed = Enum.any?(coverage.diagnostics, &Map.has_key?(&1, :rule_id))
 
     cond do

@@ -7,14 +7,18 @@ defmodule Sobelow.Engine do
   alias Sobelow.Program.Script
   alias Sobelow.{RuleRunner, ScanError, SkipFile, Workspace}
 
-  def scan(input) do
+  # The incremental experiment can schedule per-file checks separately.
+  # Discovery, project checks and report policy always use the same inputs.
+  def scan(input, map_files \\ &map_files/2) do
     {request, rules} = Request.prepare!(input)
     {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
     projects =
       for {options, kind, path} <- Workspace.projects(request) do
         Scan.with_scan(fn ->
-          Sobelow.Snapshot.with_previous(options, fn -> analyze(options, kind, path, rules) end)
+          Sobelow.Snapshot.with_previous(options, fn ->
+            analyze(options, kind, path, rules, map_files)
+          end)
         end)
       end
 
@@ -23,7 +27,7 @@ defmodule Sobelow.Engine do
     error in ScanError -> {:error, error}
   end
 
-  defp analyze(request, kind, path, rules) do
+  defp analyze(request, kind, path, rules, map_files) do
     program = Program.prepare(request, kind)
     {external, by_input} = RuleRunner.plan(rules, program, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
@@ -31,7 +35,7 @@ defmodule Sobelow.Engine do
     results =
       settings(program) ++
         dependencies(program) ++
-        functions(program, Map.get(by_input, :function, [])) ++
+        functions(program, Map.get(by_input, :function, []), map_files) ++
         project_findings(program) ++
         templates(program, Map.get(by_input, :template, [])) ++
         RuleRunner.pipelines(Map.get(by_input, :pipeline, []), program.routers, program.root)
@@ -72,11 +76,13 @@ defmodule Sobelow.Engine do
     Enum.flat_map(checks, &invoke(&1, [root], root))
   end
 
-  defp functions(%{functions: []}, []), do: []
+  defp map_files(program, run), do: Scan.map(program.files, run)
 
-  defp functions(%{files: files, functions: checks, root: root}, external) do
-    files
-    |> Scan.map(fn file ->
+  defp functions(%{functions: []}, [], _), do: []
+
+  defp functions(%{functions: checks, root: root} = program, external, map_files) do
+    program
+    |> map_files.(fn file ->
       Enum.flat_map(file.scan_contexts, fn context ->
         meta =
           file
