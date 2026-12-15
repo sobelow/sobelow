@@ -7,6 +7,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   alias Sobelow.Parse.Source
   alias Sobelow.Scan
   alias Sobelow.Scan.Packed
+  alias Sobelow.Snapshot
 
   @decoder [{[:Plug, :Crypto], :non_executable_binary_to_term, [2]}]
   @body_read [{[:Plug, :Conn], :read_body, [1, 2]}]
@@ -108,7 +109,39 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp possible_decoder?(_), do: false
 
   defp definitions(file) do
-    next? = Scan.next?()
+    if Scan.incremental?() do
+      # Only source-local declarations and scopes survive an edit. Rebuild
+      # the project index and walk every eligible caller on every request.
+      {:ok, entries} =
+        Snapshot.fetch(:handoffs, file.file_path, fn ->
+          {:ok, local_entries(file, :incremental)}
+        end)
+
+      entries
+    else
+      local_entries(file, if(Scan.next?(), do: :next, else: :legacy))
+    end
+  end
+
+  # The project index needs headers and defaults. Open a body and its
+  # lexical scope only when the analysis reaches that implementation.
+  defp pack_entry(%{body: {:ok, _}} = entry, :incremental) do
+    body = Packed.new({entry.fun, entry.body, entry.scope})
+    %{entry | fun: nil, body: body, scope: nil}
+  end
+
+  defp pack_entry(entry, :legacy), do: entry
+  defp pack_entry(entry, _), do: %{entry | scope: Packed.new(entry.scope)}
+
+  defp unpack_entry(%{body: %Packed{} = packed} = entry) do
+    {fun, body, scope} = Packed.read(packed)
+    %{entry | fun: fun, body: body, scope: scope}
+  end
+
+  defp unpack_entry(entry), do: %{entry | scope: Packed.read(entry.scope)}
+
+  defp local_entries(file, mode) do
+    next? = mode != :legacy
 
     # Reuse discovery's full module scopes on the next engine. Only open a
     # scope when evaluating its definition or default arguments.
@@ -117,7 +150,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
         {fun, skips} = unwrap(definition)
         key = Metadata.definition_key(fun)
         info = %{controller?: context.controller?, skips: skips, signature: file.signatures[key]}
-        {key, if(next?, do: Map.put(info, :scope, Packed.new(scope || %{})), else: info)}
+        {key, if(next?, do: Map.put(info, :scope, scope || %{}), else: info)}
       end
 
     ast = Source.ast(file.file_path, :compact)
@@ -130,7 +163,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
     Enum.flat_map(entries, fn entry ->
       case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do
-        {:ok, context} -> [Map.merge(entry, context)]
+        {:ok, context} -> [pack_entry(Map.merge(entry, context), mode)]
         :error -> []
       end
     end)
@@ -192,9 +225,9 @@ defmodule Sobelow.Parse.UncheckedTerms do
   end
 
   defp evaluate_body(entry, values, project, stack, depth, returning?) do
+    entry = unpack_entry(entry)
     signature = {entry.module, entry.name, entry.arity}
     Process.put(@budget_key, Process.get(@budget_key) - 1)
-    entry = %{entry | scope: Packed.read(entry.scope)}
     fun = entry.fun
     {:ok, body} = entry.body
 
@@ -375,7 +408,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
       {results, uses} =
         Enum.map_reduce(clauses, [], fn {entry, defaults, declaration}, uses ->
           defaults =
-            Sobelow.Lexical.with_context(Packed.read(declaration.scope), fn ->
+            Sobelow.Lexical.with_context(unpack_entry(declaration).scope, fn ->
               Enum.map(defaults, &default_value/1)
             end)
 

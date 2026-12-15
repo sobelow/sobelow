@@ -207,12 +207,43 @@ defmodule Sobelow.EditorCompilerTest do
     assert warning.position == {parse[:line] || 1, parse[:column] || 1}
   end
 
+  test "the editor compiler owns the incremental cache and safely switches modes", ctx do
+    owner = start_supervised!({Agent, fn -> :running end})
+    opts = [incremental: true, max_cache_bytes: 1_000_000, timeout_ms: 5000]
+    build = fn options -> Compiler.diagnostics(ctx.root, options, owner) end
+    assert [_, _] = initial = build.(opts)
+    pid = Process.whereis(Compiler)
+    ref = Process.monitor(pid)
+    cache = fn -> :sys.get_state(pid) |> elem(1) |> Map.fetch!(ctx.root) end
+    assert %Sobelow.Incremental{} = cache.()
+    assert :erlang.external_size(cache.()) <= 1_000_000
+    assert build.(opts) == initial
+    File.write!(ctx.caller, String.replace(@caller, ~s|params["path"]|, "0"))
+    assert [warning] = build.(opts)
+    assert warning.message =~ "low confidence"
+    assert [^warning] = build.([])
+    assert %Sobelow.Snapshot{} = cache.()
+    assert [^warning] = build.(Keyword.put(opts, :max_cache_bytes, 0))
+    assert cache.() == true
+    assert [timeout] = build.(Keyword.put(opts, :timeout_ms, 0))
+    assert timeout.message =~ "timed out"
+    assert cache.() == true
+    File.write!(ctx.caller, @caller)
+    assert build.(opts) == initial
+    Agent.stop(owner)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 5000
+  end
+
   test "invalid options, missing inputs and exceptions produce safe warnings", ctx do
     for options <- [
           nil,
           [threshold: :invalid],
           [root: "/"],
           [snapshot: false],
+          [incremental: %Sobelow.Incremental{}],
+          [incremental: true, incremental: false],
+          [max_cache_bytes: 0],
+          [timeout_ms: -1],
           [only: ["Unknown"]],
           [baseline: "CANARY_PRIVATE"]
         ] do

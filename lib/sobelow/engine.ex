@@ -1,23 +1,63 @@
 defmodule Sobelow.Engine do
   @moduledoc false
 
-  alias Sobelow.{Baseline, Evidence}
+  alias Sobelow.{Baseline, Evidence, Incremental}
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
   alias Sobelow.{RuleRunner, ScanError, SkipFile, Workspace}
+  alias Sobelow.Scan.Cache
 
-  # The incremental experiment can schedule per-file checks separately.
-  # Discovery, project checks and report policy always use the same inputs.
-  def scan(input, map_files \\ &map_files/2) do
-    {request, rules} = Request.prepare!(input)
+  def scan(input) do
+    request = Request.validate!(input)
+    run(request, request.timeout_ms)
+  rescue
+    error in ScanError -> {:error, error}
+  end
+
+  defp run(request, :infinity), do: execute(request)
+  defp run(_, 0), do: timeout(0)
+
+  defp run(request, ms) do
+    owner = self()
+
+    task =
+      Task.async(fn ->
+        result = execute(request)
+        # Keep the link while there is work to cancel. Once all workers
+        # have finished, a trapping caller needs only the monitored reply.
+        Process.unlink(owner)
+        result
+      end)
+
+    case Task.yield(task, ms) do
+      {:ok, result} ->
+        result
+
+      nil ->
+        Task.shutdown(task, :brutal_kill)
+        timeout(ms)
+    end
+  end
+
+  defp timeout(ms),
+    do: {:error, %ScanError{message: "Scan timed out", reason: :timeout_ms, value: ms}}
+
+  def cancel(%Task{} = task) do
+    Task.shutdown(task, :brutal_kill)
+    {:error, %ScanError{message: "Scan cancelled", reason: :cancelled}}
+  end
+
+  defp execute(request) do
+    rules = Request.select!(request)
+    request = Incremental.prepare(request)
     {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
     projects =
       for {options, kind, path} <- Workspace.projects(request) do
         Scan.with_scan(fn ->
-          Sobelow.Snapshot.with_previous(options, fn ->
-            analyze(options, kind, path, rules, map_files)
+          Cache.with_previous(options, fn ->
+            analyze(options, kind, path, rules)
           end)
         end)
       end
@@ -27,7 +67,7 @@ defmodule Sobelow.Engine do
     error in ScanError -> {:error, error}
   end
 
-  defp analyze(request, kind, path, rules, map_files) do
+  defp analyze(request, kind, path, rules) do
     program = Program.prepare(request, kind)
     {external, by_input} = RuleRunner.plan(rules, program, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
@@ -35,7 +75,7 @@ defmodule Sobelow.Engine do
     results =
       settings(program) ++
         dependencies(program) ++
-        functions(program, Map.get(by_input, :function, []), map_files) ++
+        functions(program, Map.get(by_input, :function, [])) ++
         project_findings(program) ++
         templates(program, Map.get(by_input, :template, [])) ++
         RuleRunner.pipelines(Map.get(by_input, :pipeline, []), program.routers, program.root)
@@ -76,19 +116,17 @@ defmodule Sobelow.Engine do
     Enum.flat_map(checks, &invoke(&1, [root], root))
   end
 
-  defp map_files(program, run), do: Scan.map(program.files, run)
+  defp functions(%{functions: []}, []), do: []
 
-  defp functions(%{functions: []}, [], _), do: []
-
-  defp functions(%{functions: checks, root: root} = program, external, map_files) do
+  defp functions(%{functions: checks, root: root} = program, external) do
     program
-    |> map_files.(fn file ->
+    |> Incremental.functions(fn file, templates ->
       Enum.flat_map(file.scan_contexts, fn context ->
         meta =
           file
           |> Map.take([:filename, :file_path, :live_renders, :signatures])
           |> Map.merge(Map.delete(context, :functions))
-          |> Map.put(:templates, &Scan.templates/1)
+          |> Map.put(:templates, templates)
 
         Enum.map(context.functions, fn {definition, lexical} ->
           definition

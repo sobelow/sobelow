@@ -7,11 +7,25 @@ defmodule Sobelow.IO do
   # keeping pipes and devices out of the synchronous read path.
   @doc false
   def read_file(path) do
-    case File.stat(path) do
+    case stat(path) do
       {:ok, %{type: :regular}} -> File.read(path)
       {:ok, %{type: :directory}} -> {:error, :eisdir}
       {:ok, _} -> {:error, :einval}
       error -> error
+    end
+  end
+
+  # Incremental scans read a local project on each edit. Query file types
+  # directly so parallel workers do not queue behind one file server.
+  # Recheck the type at read time even after discovery.
+  @doc false
+  def stat(path) do
+    if Sobelow.Scan.incremental?() do
+      with {:ok, info} <- :file.read_file_info(path, [:raw, time: :posix]) do
+        {:ok, File.Stat.from_record(info)}
+      end
+    else
+      File.stat(path)
     end
   end
 

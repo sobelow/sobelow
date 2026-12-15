@@ -17,6 +17,9 @@ defmodule Mix.Tasks.Compile.Sobelow do
   Put Sobelow first so a syntax error in a source file still allows a
   partial scan. Keep any other compilers in the list. Set the optional
   `:sobelow` project key to scan options such as `[skip: true, threshold: :medium]`.
+  For repeated ElixirLS builds, `[incremental: true, max_cache_bytes: 67_108_864]`
+  enables dependency-aware reuse with a 64 MiB cache per root. Set
+  `timeout_ms` to limit each scan, including the first.
   The task reads saved files and returns warnings and evidence locations.
   It generates no files. Use `mix sobelow` for command-line reports.
   """

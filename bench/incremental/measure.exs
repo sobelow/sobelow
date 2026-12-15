@@ -1,12 +1,13 @@
 # Run only from bench/incremental.py on its disposable generated project.
-Code.require_file("scan.exs", __DIR__)
 
 defmodule Sobelow.Benchmark.Edits do
   @moduledoc false
 
-  alias Sobelow.Benchmark.Incremental
+  @linker {Sobelow.Parse.Flow, :attach, 2}
 
   def run([root, mode, edits, clients]) do
+    {:module, _} = Code.ensure_loaded(Sobelow.Parse.Flow)
+    1 = :erlang.trace_pattern(@linker, true, [:call_time])
     workspace = File.dir?(Path.join(root, "apps"))
     opts = [root: root, workspace: workspace, router: :none, strict: true, exit: :high]
     project = if workspace, do: Path.join(root, "apps/a"), else: root
@@ -61,16 +62,21 @@ defmodule Sobelow.Benchmark.Edits do
   end
 
   defp request(mode, opts, previous) do
+    :erlang.trace(self(), true, [:call])
+    before = link_time()
     {us, {report, next}} = :timer.tc(fn -> scan(mode, opts, previous) end)
+    linked = link_time() - before
     :complete = report.status
     [] = report.diagnostics
 
     # Compare the whole report across VMs, including suppressed occurrences
     # and private evidence. Send the digest and aggregate measurements.
-    bytes = :erlang.term_to_binary(Map.drop(report, [:snapshot, :stats]), [:deterministic])
+    bytes =
+      :erlang.term_to_binary(Map.drop(report, [:snapshot, :incremental, :stats]), [:deterministic])
 
     {%{
        ms: us / 1000,
+       link_ms: linked / 1000,
        digest: Base.encode16(:crypto.hash(:sha256, bytes)),
        scanned: report.counts.scanned,
        grades: Enum.map(report.findings, & &1.confidence),
@@ -79,13 +85,23 @@ defmodule Sobelow.Benchmark.Edits do
        parses: Map.get(report.stats, :ast_parses, 0),
        checks: Map.get(report.stats, :checks_run, 0),
        reused: Map.get(report.stats, :checks_reused, 0),
+       flow_evaluated: Map.get(report.stats, :flow_files_evaluated, 0),
+       flow_reused: Map.get(report.stats, :flow_files_reused, 0),
        changed: Map.get(report.stats, :dependencies_changed, 0)
      }, next}
   end
 
+  # Collect per-coordinator BEAM call time, including each umbrella child.
+  # This instrumentation belongs only to the disposable benchmark VM.
+  defp link_time do
+    {:call_time, totals} = :erlang.trace_info(@linker, :call_time)
+    {_, _, seconds, micros} = List.keyfind(totals, self(), 0, {nil, 0, 0, 0})
+    seconds * 1_000_000 + micros
+  end
+
   defp scan("incremental", opts, cache) do
-    {:ok, report, next} = Incremental.scan(opts, cache)
-    {report, next}
+    {:ok, report} = Sobelow.scan([incremental: cache || true] ++ opts)
+    {report, report.incremental}
   end
 
   defp scan(mode, opts, cache) do

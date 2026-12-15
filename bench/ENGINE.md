@@ -14,6 +14,7 @@ can be developed independently.
 | `--engine legacy` | Verify existing callers and isolate shared fixes | Registry, rules, many parser helpers and renderer code |
 | `--engine next` | Evaluate the new execution and policy model | Same engine as `Sobelow.scan/1` |
 | `Sobelow.scan(snapshot: previous)` | Check that reusing inputs preserves fresh results | All analysis and reporting after file preparation |
+| `Sobelow.scan(incremental: previous)` | Reuse evidence and function results after edits | Discovery, definition index, dependency validation, project passes and policy |
 
 Use the frozen build when asking whether a change in a shared helper
 altered behavior. Both branch paths can make the same mistake. The seven
@@ -147,15 +148,18 @@ file metadata and literal lockfile artifacts can be reused. Failures are
 retried. The returned snapshot drops unused inputs. Nothing is written to
 a shared or on-disk cache.
 
-Every scan recomputes cross-file links, selections, rule results, legacy
+Every snapshot scan recomputes cross-file links, selections, rule results, legacy
 skips, baseline decisions and exits. This trades potential speed for
 simpler invalidation. It can cost more to hash and retain data than to
 parse a small project. A snapshot holds source-derived terms for as long
 as the caller keeps it.
 
-The [incremental experiment](incremental/README.md) measures how much
-work remains if a second cache reuses function checks after linking.
-It runs from a checkout and leaves the public snapshot contract unchanged.
+For a long-lived caller, [incremental analysis](incremental/README.md) is
+a separate opt-in mode. Pass `incremental: true` on the first call and
+`incremental: first.incremental || true` on the next. Each project rebuilds
+its definition index and validates earlier lookups before replaying caller
+evidence. Only built-in function checks with identical inputs can be reused.
+See [limits and cancellation](../usage-rules.md#repeated-library-scans).
 
 ## Analysis limits
 

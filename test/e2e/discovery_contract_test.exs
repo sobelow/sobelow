@@ -90,12 +90,18 @@ defmodule Sobelow.DiscoveryContractTest do
     File.ln_s!("missing", Path.join(dir, "lib/missing.ex"))
     File.ln_s!("missing", Path.join(dir, "lib/missing.txt"))
     File.write!(Path.join(dir, "lib/.hidden.ex"), "def invalid(")
+    for i <- 1..20, do: File.write!(Path.join(dir, "lib/note_#{i}.txt"), "")
     assert {:ok, report} = Sobelow.scan(root: dir, strict: true, router: :none)
     assert report.status == :partial
     assert report.counts.unreadable == 2
     assert report.counts.unparseable == 0
     assert [%{path: "lib/linked/code.ex"}] = report.findings
     assert Enum.map(report.diagnostics, &Path.basename(&1.file)) == ["cycle", "missing.ex"]
+
+    assert {:ok, current} =
+             Sobelow.scan(root: dir, strict: true, router: :none, incremental: true)
+
+    assert Map.delete(current, :stats) == Map.delete(report, :stats)
   end
 
   test "the compatibility listing helpers share source and template selection", %{tmp_dir: dir} do
@@ -129,6 +135,17 @@ defmodule Sobelow.DiscoveryContractTest do
                :unreadable,
                :unreadable
              ]
+
+      assert {:ok, current} =
+               Sobelow.scan(
+                 root: dir,
+                 strict: true,
+                 skip: true,
+                 incremental: true,
+                 timeout_ms: 5000
+               )
+
+      assert Map.delete(current, :stats) == Map.delete(report, :stats)
     end
   end
 

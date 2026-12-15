@@ -13,5 +13,6 @@ trap 'rm -rf "$scratch"' EXIT
   unzip -q elixir-ls.zip
 )
 
-XDG_CONFIG_HOME="$scratch/config" MIX_INSTALL_DIR="$scratch/installs" SHELL=/bin/bash \
-  python3 bench/editor/measure.py --smoke --elixir-ls "$scratch/language_server.sh"
+export XDG_CONFIG_HOME="$scratch/config" MIX_INSTALL_DIR="$scratch/installs" SHELL=/bin/bash
+python3 bench/editor/measure.py --smoke --elixir-ls "$scratch/language_server.sh"
+python3 bench/editor/measure.py --smoke --incremental --elixir-ls "$scratch/language_server.sh"

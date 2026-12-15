@@ -58,6 +58,7 @@ on Elixir 1.20 and OTP 29.
 MIX_ENV=test mix test test/e2e/editor_test.exs test/e2e/editor_compiler_test.exs test/editor_server_test.exs
 MIX_ENV=prod mix escript.build
 python3 bench/editor/measure.py --smoke
+python3 bench/editor/measure.py --smoke --incremental
 bash test/elixir_ls_smoke.sh
 ```
 
@@ -123,16 +124,21 @@ for run in 1 2 3; do
 done
 ```
 
-## Library fit and unsaved buffers
+## Incremental scans and unsaved buffers
 
-The existing `Sobelow.scan/1`, `report.snapshot` and `Sobelow.Report.visible/1`
-are sufficient for saved files. Both clients use the same
+The measurements above use the default snapshot mode. Add `--incremental`
+to the same command to set a 64 MiB cache budget and 30-second scan
+deadline in both clients. The standalone server receives these settings
+via `initializationOptions`. The ElixirLS test sets the Mix project's
+`:sobelow` options in the generated application.
+
+Both clients use the same
 [diagnostic conversion](../../lib/sobelow/editor/diagnostics.ex).
-The scan report now carries structured parser positions when available.
-Each warm scan still enumerates and hashes files, rebuilds links and runs
-the selected rules. Checking only the saved file would miss the changed
-helper. For large projects, validate any future cancellation or selective
-reanalysis against the same fresh scans.
+Each warm scan reads the current project. In incremental mode the owner
+passes the last accepted cache to `Sobelow.scan/1`. The scanner validates
+the [dependencies](../incremental/README.md) of unchanged files before
+deciding which checks to run. An incomplete report or timeout resets the
+cache. The standalone worker still discards superseded publications.
 
 **Unsaved edits need a consistent source view.** This requires versioned
 open, change and close tracking and a library input that overlays text,

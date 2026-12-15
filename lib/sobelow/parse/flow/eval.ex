@@ -366,19 +366,53 @@ defmodule Sobelow.Parse.Flow.Eval do
             path =
               trail ++ [site(ctx.fun, node, "#{label(arg)} is used as argument #{i + 1} here")]
 
-            record_path(acc, ctx, i, node, path)
+            record_path(acc, ctx.fun.file, ctx.url?, i, node, path)
         end
       end)
 
     %{st | flows: flows}
   end
 
+  # With an incremental scan each entry file contributes its own observations.
+  # Replay them in source order, using exactly the same first-path and
+  # all-visits rules as a fresh evaluation. A deleted caller contributes none.
+  def observations(group, index) do
+    initial = {{:observations, MapSet.new(), []}, %{}}
+
+    {{:observations, _, events}, sockets} =
+      Enum.reduce(group, initial, fn fun, acc ->
+        entry(Packed.read(fun.value), index, acc)
+      end)
+
+    {Enum.reverse(events), sockets}
+  end
+
+  def replay(events, flows) do
+    Enum.reduce(events, flows, fn
+      {:path, file, url?, index, node, path}, acc ->
+        record_path(acc, file, url?, index, node, path)
+
+      {:fixed, file, index, node, value}, acc ->
+        fixed(acc, file, index, node, value)
+    end)
+  end
+
+  # A frequently called helper can be visited many times from one file.
+  # Keep only the first path of each kind and each distinct literal observation.
+  defp remember({:observations, seen, events} = acc, key, event) do
+    if MapSet.member?(seen, key),
+      do: acc,
+      else: {:observations, MapSet.put(seen, key), [event | events]}
+  end
+
+  defp record_path({:observations, _, _} = acc, file, url?, index, node, path) do
+    remember(acc, {:path, file, url?, index, node}, {:path, file, url?, index, node, path})
+  end
+
   # URL evidence explains an existing finding without promoting it. If a
   # second caller can establish a grade, retain that proof as well as the
   # original trace. Bound this to the first path of each kind.
-  defp record_path(acc, ctx, index, node, path) do
-    file = ctx.fun.file
-    url? = Map.get(ctx, :url?, false)
+  defp record_path(acc, file, url?, index, node, path) do
     previous = get_in(acc, [file, index, node])
     path_key = [Access.key(file, %{}), Access.key(index, %{}), Access.key(node)]
 
@@ -413,17 +447,26 @@ defmodule Sobelow.Parse.Flow.Eval do
       literal? =
         values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
-      update_in(
-        acc,
-        [Access.key(file, %{}), Access.key(:fixed, %{}), Access.key({index, node}, true)],
-        &(&1 and literal?)
-      )
+      fixed(acc, file, index, node, literal?)
     else
       acc
     end
   end
 
   defp observe(acc, _, _, _, _), do: acc
+
+  defp fixed({:observations, _, _} = acc, file, index, node, literal?) do
+    event = {:fixed, file, index, node, literal?}
+    remember(acc, event, event)
+  end
+
+  defp fixed(acc, file, index, node, literal?) do
+    update_in(
+      acc,
+      [Access.key(file, %{}), Access.key(:fixed, %{}), Access.key({index, node}, true)],
+      &(&1 and literal?)
+    )
+  end
 
   defp from_source([{file, line, _, _} | _] = trail, {file, line, _, _}), do: trail
   defp from_source(trail, source), do: [source | trail]

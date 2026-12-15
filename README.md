@@ -146,8 +146,19 @@ sarif = Sobelow.Report.render(report, "sarif")
 {report.status, report.exit_status, length(visible)}
 ```
 
-Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
-optional `Sobelow.Snapshot` values private. They may contain source code.
+For repeated scans in one VM, opt into [incremental analysis](usage-rules.md#repeated-library-scans).
+Sobelow reads current files and reuses work whose dependencies still match.
+Changing a caller can change the evidence reported in an untouched helper.
+
+```elixir
+opts = [root: ".", max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+{:ok, first} = Sobelow.scan([incremental: true] ++ opts)
+{:ok, second} = Sobelow.scan([incremental: first.incremental || true] ++ opts)
+Map.take(second.stats, [:checks_reused, :files_checked, :cache_bytes, :evictions])
+```
+
+Invalid requests, timeouts and cancellations return `{:error, %Sobelow.ScanError{}}`.
+Keep raw reports, snapshots and incremental caches private. They may contain source code.
 For review files and workspace rules, see [Usage Rules](usage-rules.md).
 Trusted callers can supply precompiled [custom rule packs](RULE_PACKS.md).
 

@@ -45,8 +45,8 @@ defmodule Sobelow.Editor.Workspace do
 
     {root, options} = Keyword.pop!(options, :root)
 
-    run = fn snapshot ->
-      {entries, next} = Diagnostics.scan(root, options, snapshot, scan)
+    run = fn cache ->
+      {entries, next} = Diagnostics.scan(root, options, cache, scan)
       {Diagnostics.by_uri(entries, root, related?), next}
     end
 
@@ -64,12 +64,12 @@ defmodule Sobelow.Editor.Workspace do
     %{state | running: state.generation}
   end
 
-  # Only the worker ever sees source, reports and snapshots. A stale
+  # Only the worker ever sees source, reports and caches. A stale
   # result can still provide content-keyed inputs for the next scan.
-  defp loop(owner, run, snapshot, timeout \\ :infinity) do
+  defp loop(owner, run, cache, timeout \\ :infinity) do
     receive do
       {:scan, generation} ->
-        {diagnostics, next} = run.(snapshot)
+        {diagnostics, next} = run.(cache)
         send(owner, {:result, generation, diagnostics})
         loop(owner, run, next, 1000)
 
@@ -79,7 +79,7 @@ defmodule Sobelow.Editor.Workspace do
       timeout ->
         # Release dead report data while idle, outside the save path.
         :erlang.garbage_collect()
-        loop(owner, run, snapshot)
+        loop(owner, run, cache)
     end
   end
 

@@ -1,187 +1,157 @@
-# Reusing function checks after a small edit
+# Incremental scans after a small edit
 
-[Issue #98](https://github.com/sobelow/sobelow/issues/98) asks how much
-work can be skipped without losing changes to evidence in other files.
-The [prototype](scan.exs) runs from a checkout. The CLI, editor and
-`Sobelow.scan/1` continue to use the existing analysis path.
+[Issue #98](https://github.com/sobelow/sobelow/issues/98) asks whether a
+persistent scanner can skip work and still catch changes in other files.
+A controller can replace a request field with a constant while the helper
+it calls stays byte-for-byte identical. The helper loses a request path.
+Its confidence can drop and a review can reopen even though both historical
+fingerprints stay the same.
 
-**Keep using ordinary snapshots for repeated scans.** The prototype
-reduced the median time for an edit in all five workloads. Among the
-1,002-file projects the largest gain over snapshots came with the
-project-wide decoder check (30%). The controller workload improved only
-4% at the median and had a slower 95th percentile. Measure linking
-separately before considering a persistent dependency graph or enabling
-this cache in an editor.
+Use [`Sobelow.scan/1`](../../lib/sobelow.ex) for all three modes. A fresh
+scan is the default. A [snapshot](../ENGINE.md#repeated-scans) reuses
+successful file-local preparation. Incremental mode also checks which
+earlier observations and function results are still valid.
 
-## Measurements
-
-All 160 edited requests per mode agreed with the fresh scan. Times are
-median / 95th percentile milliseconds per request, excluding the initial
-scan. The final column counts rule invocations per edit with an ordinary
-snapshot and with the prototype.
-
-| Workload | Fresh | Snapshot | Prototype | Checks executed |
-| --- | ---: | ---: | ---: | ---: |
-| 1,002 files with pipelines | 1,173 / 1,351 | 940 / 1,120 | 837 / 979 | 775,071 → 71 |
-| 1,002 files with controllers | 2,355 / 2,645 | 2,319 / 2,568 | 2,228 / 4,156 | 775,071 → 71 |
-| 1,002 files with project check | 3,186 / 3,648 | 3,371 / 4,113 | 2,367 / 2,578 | 775,102 → 102 |
-| 24 files across two apps | 41 / 46 | 32 / 37 | 21 / 25 | 15,650 → 88 |
-| 102 files, four concurrent readers | 443 / 534 | 306 / 375 | 206 / 305 | 77,571 → 71 |
-
-For each large project the prototype still read 1,003 files including
-`mix.exs`, parsed one edited source and rechecked the caller and the
-unchanged store. It reused 775,000 function checks. Those counts exclude
-the work of rebuilding links and walking the project for a single rule.
-The [CSV](../results/incremental.csv) records initial latency, reads,
-parses, checks and the number of unchanged files whose linked inputs
-changed (`changed`).
-
-Memory figures are peak / final resident set size in MiB. The final
-column gives the size of the retained generation for each cache in MiB.
-
-| Workload | Fresh | Snapshot | Prototype | Snapshot → prototype cache |
-| --- | ---: | ---: | ---: | ---: |
-| Pipelines | 347 / 240 | 420 / 362 | 385 / 305 | 18.05 → 18.22 |
-| Controllers | 433 / 295 | 539 / 318 | 494 / 263 | 12.13 → 12.30 |
-| Project check | 1,013 / 751 | 1,095 / 762 | 994 / 687 | 20.97 → 21.14 |
-| Two apps | 184 / 181 | 156 / 152 | 133 / 129 | 0.34 → 0.34 |
-| Four readers | 284 / 186 | 265 / 208 | 232 / 222 | 1.65 → 1.67 |
-
-One run per mode and workload on a shared Apple M5 Max, macOS, Elixir
-1.20.5 and OTP 29. Each run made 20 edits. The concurrent run made 80
-timed requests. Timings cover the scan call inside each reader, excluding
-file writes, task startup and comparison. The 95th percentile uses nearest
-rank. The driver measures peak RSS with `wait4` and samples final RSS with
-`ps` after collecting the coordinator's heap while retaining the last cache.
-These workloads produce few findings. The cache can grow more when many
-files have findings with large source terms. Timing and RSS vary with
-concurrent load and garbage collection.
-
-## How the prototype finds affected files
-
-A controller passes a request field to `Store.read/1`. Replacing that field
-with a constant leaves the helper's source and both historical fingerprints
-unchanged. Its request path disappears, its reported confidence drops
-from high to low and an existing review can reopen. A cache keyed only
-by the helper's bytes would miss all three changes.
-
-1. Rediscover and read every selected input. Use the ordinary
-   [snapshot](../ENGINE.md#repeated-scans) to reuse successful preparation
-   work. Rebuild the definition index, argument flows and LiveView links.
-2. For each file compare its source SHA-256 and a digest of the **current
-   inputs from other definitions** with the previous generation. These
-   inputs include the full argument maps, literal and URL-only observations,
-   locations, paths and inline render assignments. A change can reach an
-   untouched file through a helper that has no finding of its own. Losing
-   a path matters as much as gaining one.
-3. Run the built-in function checks for misses. Merge hits in discovery
-   order, including files with zero findings. Keep results before skip-file
-   matching, duplicate numbering, baseline reviews and exit policy. The
-   current request still runs configuration, dependency, template, pipeline
-   and project-wide checks. The project phase sees **all** selected files.
-4. Return one replacement generation only for a complete report. Omit
-   deleted files and projects. Discard the entire generation when the
-   snapshot schema changes. A cache can contain source and literal values.
-   Keep it in memory with a trusted caller using the same scanner build.
-
-This tracks dependencies by their effect on the inputs to each file's
-checks. It still pays for linking each time. It requires no second call
-resolver or persistent graph of potential callees. A new definition can
-resolve a previously missing call or make an existing call ambiguous.
-The normal linker handles both cases before the cache lookup.
-
-The project key covers the root as supplied and expanded, application,
-skip mode and selected function rules. For render-aware rules it also
-covers the entire linked template index. Adding a higher-priority template
-can invalidate a former miss. A changed index therefore costs a full
-function pass in that project with the default rules. A preparation error
-or analysis limit also runs the full pass. Rule packs can read arbitrary
-external state, so requests with packs only use ordinary snapshots.
-
-## Running the experiment
-
-Use a trusted Sobelow checkout on macOS or Linux with Python 3.9+.
-
-```sh
-mix deps.get
-MIX_ENV=test mix test test/e2e/incremental_test.exs test/e2e/snapshot_test.exs
-MIX_ENV=prod mix compile
-python3 -B bench/incremental.py --files 4 --edits 3
-python3 -B bench/incremental.py
+```elixir
+opts = [root: ".", router: :none, max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+{:ok, first} = Sobelow.scan([incremental: true] ++ opts)
+{:ok, next} = Sobelow.scan([incremental: first.incremental || true] ++ opts)
+Map.take(next.stats, [:flow_files_reused, :checks_reused, :files_checked, :cache_bytes])
 ```
 
-The [driver](../incremental.py) uses the three
-[source memory workloads](../source_memory.py). Each large project has
-1,000 generated modules with 25 functions each, a controller and a store.
-The project workload adds a decoder that activates the project-wide pass.
-The umbrella has two children with identical module names. Only the first
-child's caller changes. In the concurrent workload four readers fork from
-one immutable generation with alternating display thresholds. The first
-reader supplies the next generation. Each batch finishes before the next
-write.
+Keep one cache per root with the trusted library caller. Both
+[editor integrations](../../EDITOR.md#configure-the-scan) offer the same
+opt-in settings. One-shot CLI commands continue to start fresh.
 
-The initial request uses a request field. Each edit alternates a literal
-and that field. Each mode starts a separate production VM at the same
-temporary path. The [runner](measure.exs) requires complete coverage. The
-driver checks the grades and exit decision against the edit and compares a
-deterministic digest of every report field except statistics and snapshot
-with the corresponding fresh request. The number of source reads and
-the sum of executed and reused checks must also match.
+## What happens on an edit
 
-The [regression tests](../../test/e2e/incremental_test.exs) compare the
-reports directly and as JSON v2 after each edit. They also cover same-size
-edits with preserved mtime, a helper returning a different value, ambiguous
-default arities, exclusions, deletion and restoration, LiveView and template
-changes, rules, inline and historical skips, baseline expiry, strictness,
-failed scans, eviction and cancellation.
+1. Rediscover and hash current inputs, even when size and modification time
+   match. Select each application's files independently. Reuse local artifacts
+   only for matching root, path, skip mode and content. The cache version
+   includes the schema, Sobelow, Elixir and OTP versions and a digest of
+   the scanner implementation. Changing the version forces a cold scan.
+   Incremental discovery uses [local file metadata reads](https://www.erlang.org/docs/24/man/file.html#read_file_info-2)
+   in parallel for large directories. It checks the file type again before
+   reading the contents.
+2. Rebuild the [definition index](../../lib/sobelow/parse/flow/index.ex)
+   from selected definitions, including default arities. Each entry file
+   records all signatures the evaluator looked up, including those reached
+   through other helpers. A missing definition, an ambiguous definition
+   and a particular resolved body with its scope are distinct results.
+   Check every recorded lookup against the current index. A new local
+   definition can shadow an import or resolve a previous miss.
+3. Reevaluate changed entry files and those whose lookups changed. Replay
+   each current file's [contribution](../../lib/sobelow/incremental/flows.ex)
+   in fresh-scan order. Removing a caller removes its observations. A
+   surviving second path can become the first path. URL-only paths, private
+   arguments observed as literals, and LiveView assignments participate.
+4. Compare the [function inputs](../../lib/sobelow/incremental.ex) for each
+   file, including source digest, app name, selected checks, argument
+   evidence and inline render assignments. For render checks, compare the
+   current templates at **all** paths requested last time, including absent
+   candidates. A higher-priority template can appear without invalidating
+   unrelated controllers.
+5. Check misses in parallel and restore discovery order. Reuse results
+   before skip-file matching, occurrence numbering and reviews. Run
+   external template, configuration, dependency, pipeline and project checks
+   on current inputs. The project decoder pass can reuse local declarations
+   and packed bodies. It always rebuilds its index and traverses callers.
+   [Rule packs](../../RULE_PACKS.md) can consult external state, so a request
+   with packs uses only file-local preparation.
+6. Apply current suppressions, review expiry, thresholds and exit policy.
+   Keep only this generation's used entries. Deleted files and applications
+   leave the cache. Unreliable discovery or flow analysis falls back to
+   running function checks. Partial, failed and empty scans return no
+   incremental cache.
 
 ## Limits and publication
 
-Load `bench/incremental/scan.exs` from a checkout in `iex -S mix`.
+The [library guide](../../usage-rules.md#repeated-library-scans) covers
+request options, examples and error handling. Both limits default to
+`:infinity` and must be supplied on each call that needs them.
 
-```elixir
-Code.require_file("bench/incremental/scan.exs")
-alias Sobelow.Benchmark.Incremental
-opts = [root: "test/fixtures/apps/basic", router: :none, strict: true]
-limits = [max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
-{:ok, first, cache} = Incremental.scan(opts, nil, limits)
-{:ok, second, _next} = Incremental.scan(opts, cache, limits)
-true = first.findings == second.findings
-Map.take(second.stats, [:checks_run, :checks_reused, :cache_bytes, :evictions])
+| Situation | Observable outcome |
+| --- | --- |
+| Cache exceeds `max_cache_bytes` | Evict entries in [stable priority order](../../lib/sobelow/incremental/budget.ex). Recompute missing work on demand. Coverage is unaffected. |
+| No entry fits | `report.incremental == nil`, `report.stats.cache_bytes == 0` |
+| Incomplete input or analysis limit | Current diagnostics and coverage, no incremental cache. Strict partial coverage has exit status 2. |
+| Deadline expires | `{:error, %Sobelow.ScanError{reason: :timeout_ms, value: ms, exit_status: 2}}` |
+| Owner calls `Sobelow.cancel(task)` | `{:error, %Sobelow.ScanError{reason: :cancelled, exit_status: 2}}`, including a raced completion |
+
+The byte budget uses `:erlang.external_size/1` for **the entire returned
+cache**. It excludes concurrent calls, older generations held by the caller,
+working memory, atoms, worker heaps, ETS and VM allocator overhead. Keep
+caches in memory. They can contain source and literals. A finite timeout
+runs analysis in a linked task. Transferring data and stopping workers
+can add latency. Use an isolated VM with host-enforced resource limits
+for a hard process memory ceiling.
+
+A completed report describes the files read during that request. The
+filesystem can change during a scan. Hosts must track the latest revision
+and discard superseded results. The [standalone worker](../../lib/sobelow/editor/workspace.ex)
+does this for saved files. On failure, publish the coverage warning and
+retry. An older good cache is a valid input to the retry. Never substitute
+its prior report for current diagnostics.
+
+## Running the checks
+
+From a trusted checkout with dependencies installed, run the following
+commands. The drivers create disposable projects and do not accept an
+existing source tree for editing.
+
+```sh
+MIX_ENV=test mix test test/e2e/incremental_test.exs test/e2e/snapshot_test.exs
+MIX_ENV=prod mix compile
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 98 2500
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 104 2500
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/retention.exs 3000
+python3 -B bench/incremental.py --runs 3
 ```
 
-Both limits default to `:infinity`. The prototype manages the snapshot
-itself. Pass ordinary scan options without `:snapshot`.
+- [ExUnit](../../test/e2e/incremental_test.exs) compares fresh, snapshot
+  and incremental reports. Cases include caller-only edits, evidence order,
+  imports, duplicate definitions, declaration defaults, templates, review
+  expiry, cancellation, rule failures, workspace boundaries and concurrent
+  readers. CI also runs a short differential replay on every supported runtime.
+- [Seeded edits](edits.exs) take a seed and a count **per project shape**.
+  Each step compares all report fields except caches and statistics,
+  rendered JSON v2 and the sum of executed and reused checks. It also
+  verifies cache bytes and failure behavior. Seeds 98 and 104 matched on
+  all 10,000 edits across a single project and a two-child umbrella,
+  including 724 partial reports. With randomized budgets the two runs
+  reused 469,840 function checks and evicted 116,129 entries.
+- [Retention](retention.exs) renames a caller on every edit and alternates
+  request and literal inputs. It keeps 18 files and a fixed vocabulary
+  of Elixir identifiers. Every 100 edits it collects the owner's heap and
+  samples the live cache, owner, VM binary memory, RSS and atom count.
+  The [3,000-edit run](../results/incremental-retention.csv) held the
+  same 78,500-byte cache and 143,168-byte owner process at all 30 warm
+  samples. RSS varies. New Elixir identifiers can still intern new atoms
+  for the VM's lifetime.
+- The [latency driver](../incremental.py) needs Python 3.9 or newer on
+  Linux or macOS. Use `--files 4 --edits 3` for a quick comparison.
+  It runs [separate VMs](measure.exs) for fresh, snapshot and incremental
+  scans. Each edit must match the fresh report digest, coverage, grades,
+  read count, total check count and exit decision.
 
-| Condition | Caller observes |
-| --- | --- |
-| Complete within budget | `{:ok, report, next}` with an opaque replacement generation |
-| Replacement exceeds `max_cache_bytes` | `{:ok, report, nil}`, `stats.evictions == 1`. The next request starts cold. |
-| Partial, empty or failed coverage | `{:ok, report, nil}`. Inspect `status`, `diagnostics` and `exit_status` even when non-strict policy allows a pass. |
-| Invalid request or baseline | `{:error, %Sobelow.ScanError{}}` |
-| Wait exceeds `timeout_ms` | `{:error, %{status: :failed, exit_status: 2, reason: :timeout_ms, value: ms}}` |
-| Caller discards a task | The same failure with `reason: :cancelled` and `value: nil` |
+## Measurements
 
-A finite timeout runs the scan in a task and bounds the wait for its
-result. Starting the task, copying inputs and stopping it can add time.
-For explicit cancellation start `Task.async(fn -> Incremental.scan(opts, cache) end)`
-and call `Incremental.cancel(task)` from its owner. Cancellation discards
-even a result that won the race to the mailbox. Neither interruption
-returns a report or replacement state.
+The [generated projects](../source_memory.py) start with a controller and
+a helper. Each additional module defines 25 functions. The project check
+adds a decoder to the helper. Each edit changes one argument in the
+controller between a request field and a constant. In the umbrella it
+changes only the first application. In the concurrent run four callers
+share the same input cache and alternate display thresholds. The driver
+waits for all four replies and keeps one successor.
 
-The caller owns publication. Use a stable input tree for each request, or
-advance a revision on every change and discard superseded tasks before
-publishing. A directory read across many files cannot guarantee an atomic
-view of concurrent writes. On any error mark the current revision unavailable.
-Never substitute an earlier report. The last successful cache can still be
-used as input because the next scan validates the contents again.
-
-The cache budget uses `:erlang.external_size/1` for the combined snapshot
-and function results. It limits what the caller retains from this request.
-Both generations can coexist during a scan. Code, atoms, worker heaps, ETS,
-allocator memory and concurrent callers also contribute to RSS. Bound
-requests in the host and use a disposable VM with an external memory limit
-when a hard ceiling is needed.
+Each trial rotates the order of three separate VMs. Timing covers
+`Sobelow.scan/1` inside each caller, excluding file writes, startup and
+report comparisons. The driver measures linking separately with BEAM
+call-time tracing on `Sobelow.Parse.Flow.attach/2`. This includes building
+the current definition index, evaluating or replaying paths and updating
+LiveView assignments. The benchmark uses the default unlimited cache
+and deadline. For the bounded editor configuration, see the
+[editor measurements](../editor/README.md#incremental-scans-and-unsaved-buffers).
 
 ## Application boundaries
 
@@ -190,13 +160,12 @@ The workspace scans the shared root and each child separately. With identical
 only A's evidence. Removing A's helper must never redirect its caller to B
 merely because that name is now unique.
 
-A cross-application experiment would need a trusted manifest for a specific
+Cross-application resolution would need a trusted manifest for a specific
 build environment and target. It would identify each application's source
-roots and revision, directed dependency edges (including optional and path
-dependencies active in that build), and ownership of visible modules.
-A change to a provider or to those edges would invalidate its consumers
-transitively. Changed callers can also affect evidence in providers. Test
-both directions against a fresh scan of the same declared graph. Missing,
-conflicting or stale ownership should keep the applications isolated and
-report the gap if cross-application coverage was requested. The scanner
-does not execute Mix files to infer that graph.
+roots and revision, directed dependency edges (including active optional and
+path dependencies), and ownership of visible modules. A provider or edge
+change would invalidate consumers transitively. Changed callers can also
+affect evidence in providers. Test both directions against a fresh scan of
+the same declared graph. Missing, conflicting or stale ownership should
+keep the applications isolated and report the gap if cross-application
+coverage was requested. Sobelow does not execute Mix files to infer that graph.

@@ -68,9 +68,15 @@ available request paths while preventing promotion through those paths.
 Ambiguous ownership can lower confidence.
 
 Keep callbacks independent of process state. Sobelow can run checks for
-different files concurrently and reuses parsing artifacts between snapshot
-scans. It runs the configured pack again on every scan. Keep display labels
-and descriptions free of source text and other sensitive values.
+different files concurrently. Keep display labels and descriptions free
+of source text and other sensitive values.
+
+The scanner cannot infer the external state a pack might consult. When
+`rule_packs` is nonempty, an incremental request can reuse successful
+file-local preparation only. It rebuilds links and runs all selected
+checks again. A failed callback prevents publication of an incremental
+cache. A finite `timeout_ms` also covers pack registration. Cancellation
+cannot undo side effects performed by a callback.
 
 ## Scan behavior
 
