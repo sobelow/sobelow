@@ -129,7 +129,8 @@ defmodule Sobelow.Config do
     end
   end
 
-  defp get_pipelines_with_skips(filepath) do
+  @doc false
+  def get_pipelines_with_skips(filepath) do
     Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
       filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()
     end)

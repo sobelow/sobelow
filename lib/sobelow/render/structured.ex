@@ -17,7 +17,7 @@ defmodule Sobelow.Render.Structured do
         inputs: report.inputs,
         coverage: report.counts,
         projects: report.projects,
-        rules: Enum.map(report.rules, & &1.id()),
+        rules: report.rule_ids,
         diagnostics: Enum.map(report.diagnostics, &diagnostic(&1, prefixes)),
         policy: %{
           threshold: report.threshold,
@@ -47,7 +47,7 @@ defmodule Sobelow.Render.Structured do
   defp finding(item, root) do
     %{
       id: item.semantic_id,
-      rule_id: item.rule.id(),
+      rule_id: Sobelow.Finding.rule_id(item),
       type: item.type,
       confidence: item.confidence,
       location: location(item),
@@ -68,7 +68,7 @@ defmodule Sobelow.Render.Structured do
   defp suppression(%{finding: item, reason: reason, review: review}) do
     %{
       id: item.semantic_id,
-      rule_id: item.rule.id(),
+      rule_id: Sobelow.Finding.rule_id(item),
       location: location(item),
       reason: reason,
       review: review

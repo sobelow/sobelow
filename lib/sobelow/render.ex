@@ -36,7 +36,8 @@ defmodule Sobelow.Render do
           @version,
           root,
           report.diagnostics,
-          report.status == :complete
+          report.status == :complete,
+          report.custom_rule_descriptors
         )
 
       "github" ->

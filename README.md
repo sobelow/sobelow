@@ -149,6 +149,7 @@ sarif = Sobelow.Report.render(report, "sarif")
 Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
 optional `Sobelow.Snapshot` values private. They may contain source code.
 For review files and workspace rules, see [Usage Rules](usage-rules.md).
+Trusted callers can supply precompiled [custom rule packs](RULE_PACKS.md).
 
 ## Options
 

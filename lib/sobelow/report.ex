@@ -24,6 +24,8 @@ defmodule Sobelow.Report do
     :rules,
     :baseline,
     :inputs,
+    rule_ids: [],
+    custom_rule_descriptors: [],
     projects: [],
     findings: [],
     suppressed: [],
@@ -45,7 +47,7 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  def segment(app, path, results, rules, keys) do
+  def segment(app, path, results, rules, keys, external \\ []) do
     Scan.finish_discovery()
     coverage = Scan.report()
     stats = Scan.stats()
@@ -56,6 +58,7 @@ defmodule Sobelow.Report do
       results: Enum.map(results, &mark_skip(&1, keys)),
       diagnostics: coverage.diagnostics,
       rules: rules,
+      external: external,
       stats: stats
     }
   end
@@ -80,12 +83,14 @@ defmodule Sobelow.Report do
   def build(request, segments, entries, baseline_sha256 \\ nil) do
     projects = Enum.map(segments, & &1.project)
     rules = segments |> Enum.flat_map(& &1.rules) |> Enum.uniq()
+    external = segments |> Enum.flat_map(& &1.external) |> Enum.uniq()
+    rule_ids = Enum.map(rules, & &1.id()) ++ Enum.map(external, & &1.id)
     stats = sum(segments, :stats)
     diagnostics = Enum.flat_map(segments, & &1.diagnostics)
     counts = sum(projects, :counts)
     status = status(%{counts: counts, diagnostics: diagnostics}, stats)
     results = segments |> Enum.flat_map(& &1.results) |> Identity.assign(request.root)
-    {matched, baseline} = Baseline.match(entries, results, request, rules, status)
+    {matched, baseline} = Baseline.match(entries, results, request, rule_ids, status)
     {findings, suppressed} = partition(results, matched)
 
     %__MODULE__{
@@ -101,7 +106,9 @@ defmodule Sobelow.Report do
         router: router_input(request.router, request.root)
       },
       snapshot: Sobelow.Snapshot.collect(request, segments),
-      rules: rules,
+      rules: rules ++ Enum.map(external, & &1.module),
+      rule_ids: rule_ids,
+      custom_rule_descriptors: Enum.map(external, &Sobelow.RulePack.Registry.descriptor/1),
       threshold: request.threshold,
       strict: request.strict,
       exit: request.exit,
@@ -156,10 +163,13 @@ defmodule Sobelow.Report do
         &(&1.status in [:unparseable, :unreadable, :analysis_error, :analysis_limit])
       )
 
+    checks = Map.get(stats, :checks_run, 0)
+    rule_failed = Enum.any?(coverage.diagnostics, &Map.has_key?(&1, :rule_id))
+
     cond do
-      incomplete and coverage.counts.scanned == 0 -> :failed
+      incomplete and (coverage.counts.scanned == 0 or (checks == 0 and rule_failed)) -> :failed
       incomplete -> :partial
-      Map.get(stats, :checks_run, 0) == 0 or coverage.counts.scanned == 0 -> :empty
+      checks == 0 or coverage.counts.scanned == 0 -> :empty
       true -> :complete
     end
   end

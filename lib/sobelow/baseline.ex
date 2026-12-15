@@ -28,7 +28,7 @@ defmodule Sobelow.Baseline do
             "id" => finding.semantic_id,
             "evidence" => Identity.review_context(finding, report.root),
             "file" => finding.path,
-            "rule_id" => finding.rule.id()
+            "rule_id" => Sobelow.Finding.rule_id(finding)
           })
         end)
 
@@ -84,7 +84,7 @@ defmodule Sobelow.Baseline do
   def match(entries, findings, request, rules, status) do
     by_id = Map.new(findings, &{&1.semantic_id, &1})
     aliases = event_aliases(entries, by_id, request.root)
-    checked = MapSet.new(rules, & &1.id())
+    checked = MapSet.new(rules)
     today = request.as_of || Date.utc_today()
 
     results =
@@ -97,7 +97,8 @@ defmodule Sobelow.Baseline do
             expired?(entry["expires"], today) ->
               :expired
 
-            finding && finding.path == entry["file"] && finding.rule.id() == entry["rule_id"] ->
+            finding && finding.path == entry["file"] &&
+                Sobelow.Finding.rule_id(finding) == entry["rule_id"] ->
               review_state(entry, finding, request.root)
 
             status != :complete or not MapSet.member?(checked, entry["rule_id"]) ->

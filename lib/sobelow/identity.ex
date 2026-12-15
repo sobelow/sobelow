@@ -85,7 +85,7 @@ defmodule Sobelow.Identity do
     # No line, column, confidence, display text or trace. In particular,
     # Config.Secrets retains only the key and the redacted source marker.
     fields = [
-      value(finding.rule.id()),
+      value(Sobelow.Finding.rule_id(finding)),
       value(finding.path),
       signature(finding.scope, @scope),
       value(strip(finding.fun_name)),

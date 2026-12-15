@@ -14,16 +14,18 @@ defmodule Sobelow.Evidence do
 
   # A render assignment is a useful link, but is not itself proof that the
   # value originated at a request. Keep that separate from request paths.
-  def grade(%{attributes: %{template: _}} = finding, _, _),
+  def grade(finding, fun, meta, policy \\ nil)
+
+  def grade(%{attributes: %{template: _}} = finding, _, _, _),
     do: %{finding | evidence: :template_assignment}
 
-  def grade(finding, fun, meta) do
+  def grade(finding, fun, meta, policy) do
     index = finding.argument || Registry.argument(finding.rule)
     node = finding.vuln_source
     paths = Flow.for_argument(meta, index) |> Map.get(node, finding.code_flows)
     finding = %{finding | argument: index, code_flows: paths, call: Calls.describe(fun, node)}
     fixed = get_in(meta, [:argument_flows, :fixed, {index, node}])
-    policy = finding.rule.confidence_policy(finding)
+    policy = policy || finding.rule.confidence_policy(finding)
 
     cond do
       finding.evidence == :event_path and paths != [] ->

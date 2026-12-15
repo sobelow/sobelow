@@ -42,7 +42,7 @@ defmodule Sobelow.Editor.Diagnostics do
           file: Path.expand(item.path, report.root),
           line: item.vuln_line_no,
           column: item.vuln_col_no,
-          code: item.rule.id(),
+          code: Sobelow.Finding.rule_id(item),
           message: "#{item.type} (#{item.confidence} confidence)",
           steps: steps(item.code_flows, report.root)
         }
