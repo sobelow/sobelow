@@ -100,7 +100,12 @@ def read(server):
     length = server.stdout.readline()
     if not length.startswith(b"Content-Length: ") or server.stdout.readline() != b"\r\n":
         raise RuntimeError(f"bad frame or unexpected EOF: {length!r}")
-    return json.loads(server.stdout.read(int(length.split()[1])))
+    packet = json.loads(server.stdout.read(int(length.split()[1])))
+    # A server may close stdio immediately after its error notification.
+    # Preserve that error alongside a failed trial, outside the timing data.
+    if packet.get("method") == "window/logMessage" and packet["params"]["type"] == 1:
+        print(packet["params"]["message"], file=sys.stderr, flush=True)
+    return packet
 
 
 def response(server, request):
@@ -110,6 +115,20 @@ def response(server, request):
             if "error" in packet:
                 raise RuntimeError(packet["error"])
             return packet["result"]
+
+
+def wait_for_initial_index(server):
+    # ElixirLS publishes compiler diagnostics before its workspace index is
+    # ready. Recompiling the controller at that instant can unload it while
+    # the indexer is reading module_info/1. Wait outside both timing windows.
+    request = 3
+    while True:
+        send(server, "workspace/symbol", {"query": "EntryController"}, id=request)
+        symbols = response(server, request)
+        if any(s["name"] == "Demo.EntryController" for s in symbols or []):
+            return
+        request += 1
+        sleep(0.05)
 
 
 def publication(server):
@@ -285,6 +304,8 @@ def exercise(server, root, saves, elixir_ls, position, smoke, incremental):
     folder = {"name": "demo", "uri": root.as_uri()}
     before, start = initialize(server, folder, doc, elixir_ls, incremental)
     cold = (helper(server, root, True, position, elixir_ls) - start) * 1000
+    if elixir_ls:
+        wait_for_initial_index(server)
     times = []
     for version in range(2, saves + 2):
         high = version % 2 == 1

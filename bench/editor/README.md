@@ -30,15 +30,17 @@ two scans. Running a separate server alongside ElixirLS costs another VM.
 
 - [Mix compiler tests](../../test/e2e/editor_compiler_test.exs) compare
   successive builds with fresh scans through partial coverage, recovery,
-  rename and deletion. They check selection, skips, positions, redaction
-  and release of snapshots when the editor process stops. A two-child
-  umbrella runs the Mix task with separate files, thresholds and snapshots.
+  rename and deletion. They check selection, skips, positions, redaction,
+  mode changes, timeouts and release of the cache when the editor process
+  stops. A two-child umbrella runs the Mix task with separate files,
+  thresholds and snapshots.
 - [Standalone tests](../../test/e2e/editor_test.exs) apply actual stdio
   publications to a client view and compare all URIs with fresh scans.
   They include unopened files, separate workspace folders, UTF-16 columns,
   multiple evidence paths, worker failure and removal during a scan. A
   controlled worker holds a scan through three saves and verifies that
-  only the newest state is published. [Protocol tests](../../test/editor_server_test.exs)
+  only the newest state is published. Another test deletes a caller during
+  an incremental scan. [Protocol tests](../../test/editor_server_test.exs)
   exercise framing, registration, request errors and shutdown.
 - The [driver](measure.py) launches the production escript and the
   [official ElixirLS release](https://github.com/elixir-lsp/elixir-ls/releases/tag/v0.31.1).
@@ -126,16 +128,41 @@ done
 
 ## Incremental scans and unsaved buffers
 
-The measurements above use the default snapshot mode. Add `--incremental`
-to the same command to set a 64 MiB cache budget and 30-second scan
-deadline in both clients. The standalone server receives these settings
-via `initializationOptions`. The ElixirLS test sets the Mix project's
-`:sobelow` options in the generated application.
+The measurements above use the default snapshot mode. To compare it with
+incremental analysis, run the following pair three times, reversing the
+order for the second trial.
+
+```sh
+python3 -B bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh
+python3 -B bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh --incremental
+```
+
+`--incremental` sets a 64 MiB cache budget and a 30-second scan deadline
+in both clients. The standalone server receives these settings via
+`initializationOptions`. The ElixirLS test sets the Mix project's
+`:sobelow` options in the generated application. The deadline covers
+Sobelow's scan. The host can spend additional time compiling and
+publishing diagnostics.
+
+**First-save timing matters in ElixirLS v0.31.1.** An early trial ended
+when the server exited after the first edit. We reproduced the exit in
+two of five sessions with 1,002 files. The server had published the
+initial diagnostic and started [indexing workspace symbols](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/providers/workspace_symbols.ex#L355-L411).
+Mix recompiled the edited module while the indexer was reading its
+exports. The server logged `UndefinedFunctionError` for `module_info/1`.
+
+The driver now queries `workspace/symbol` until the controller appears
+before writing the first edit. This wait happens after the initial
+diagnostic and before the first timed save. Later edits still follow
+each diagnostic without a delay. Five new sessions on the stock server
+completed 250 saves with this change. To repeat the check, add
+`--files 1002 --saves 50` to the incremental command above and run
+it five times.
 
 Both clients use the same
 [diagnostic conversion](../../lib/sobelow/editor/diagnostics.ex).
 Each warm scan reads the current project. In incremental mode the owner
-passes the last accepted cache to `Sobelow.scan/1`. The scanner validates
+passes the last complete cache to `Sobelow.scan/1`. The scanner validates
 the [dependencies](../incremental/README.md) of unchanged files before
 deciding which checks to run. An incomplete report or timeout resets the
 cache. The standalone worker still discards superseded publications.
