@@ -66,7 +66,7 @@ The integration requires a trusted project because ElixirLS runs Mix.
 
 For an umbrella, add the compiler and dependency to each participating
 child project. Mix runs the task with each child's settings and keeps
-separate snapshots. To include shared configuration and dependencies
+separate caches. To include shared configuration and dependencies
 alongside all conventional children, use the standalone server at the
 umbrella root with `workspace` enabled.
 
@@ -119,6 +119,12 @@ Both limits are unlimited when omitted. Eviction makes a later save
 repeat work. It leaves coverage intact. A deadline applies to the scan
 itself, including the initial cold scan. Choose it with enough time for
 that first run. After a timeout the next save starts cold.
+
+Start with the default snapshot on small projects. Validating dependencies
+and passing a cache to a timed task can cost more than checking a few files
+again. If repeated saves are slow, compare save latency and memory with
+incremental analysis enabled. In a source checkout, `bench/editor/README.md`
+shows how to measure both integrations.
 
 Paths are relative to the project root. Restart the client after changing
 settings. A filtered or suppressed finding loses its evidence entries too.
@@ -187,6 +193,11 @@ end, {})
 ```
 
 ## Verify a save
+
+When testing rapid saves in ElixirLS v0.31.1, let the initial workspace
+index finish first. In a generated project we saw the
+[symbol indexer](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/providers/workspace_symbols.ex#L355-L411)
+exit when Mix recompiled the same module during indexing.
 
 In a disposable Phoenix project, add a helper in `lib/store.ex`.
 
