@@ -128,9 +128,38 @@ done
 
 ## Incremental scans and unsaved buffers
 
-The measurements above use the default snapshot mode. To compare it with
-incremental analysis, run the following pair three times, reversing the
-order for the second trial.
+### Paired save measurements
+
+Both servers produced the expected diagnostics on all 960 saves in
+[three completed pairs](../results/incremental-editor.csv). Each cell
+shows **median / 95th percentile in milliseconds**. We used the same
+machine, inputs and timing method as above, with 20 saves per server,
+size and mode in each trial. These are new measurements for both modes.
+The CSV includes the initial build and memory samples for each run.
+
+| .ex files | Server | Snapshot p50 / p95 | Incremental p50 / p95 |
+| ---: | --- | ---: | ---: |
+| 2 | standalone | 1.9 / 2.8 | 1.9 / 2.6 |
+| 2 | ElixirLS | 126.9 / 143.2 | 111.0 / 119.3 |
+| 102 | standalone | 35.2 / 40.0 | 15.4 / 16.5 |
+| 102 | ElixirLS | 145.7 / 183.1 | 131.7 / 143.7 |
+| 1,002 | standalone | 356.0 / 404.2 | 178.0 / 209.9 |
+| 1,002 | ElixirLS | 629.8 / 983.3 | 422.8 / 502.3 |
+| 5,002 | standalone | 1,941.7 / 2,495.2 | 816.8 / 924.2 |
+| 5,002 | ElixirLS | 3,088.6 / 3,682.2 | 1,229.3 / 1,562.8 |
+
+At 5,002 files, both integrations had faster median saves in all three
+incremental trials. Median peak RSS rose from 584 to 660 MiB standalone
+and from 891 to 940 MiB in ElixirLS. Results varied with host load. On
+1,002 files the second ElixirLS trial went from 460 to 578 ms per save
+at the median. On 102 files ElixirLS was slower with incremental analysis
+in two trials. On two files the standalone medians were equal. Measure
+both latency and memory on your project before changing the default.
+
+### Reproducing the comparison
+
+Run the following pair three times, reversing the order for the second
+trial.
 
 ```sh
 python3 -B bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh
@@ -145,19 +174,25 @@ Sobelow's scan. The host can spend additional time compiling and
 publishing diagnostics.
 
 **First-save timing matters in ElixirLS v0.31.1.** An early trial ended
-when the server exited after the first edit. We reproduced the exit in
+when the server exited during the save loop. We reproduced the exit in
 two of five sessions with 1,002 files. The server had published the
 initial diagnostic and started [indexing workspace symbols](https://github.com/elixir-lsp/elixir-ls/blob/v0.31.1/apps/language_server/lib/language_server/providers/workspace_symbols.ex#L355-L411).
 Mix recompiled the edited module while the indexer was reading its
 exports. The server logged `UndefinedFunctionError` for `module_info/1`.
 
-The driver now queries `workspace/symbol` until the controller appears
-before writing the first edit. This wait happens after the initial
-diagnostic and before the first timed save. Later edits still follow
-each diagnostic without a delay. Five new sessions on the stock server
-completed 250 saves with this change. To repeat the check, add
+Before the first edit, the driver queries `workspace/symbol` until the
+controller appears. Initial module discovery on 5,002 files can exceed
+the indexer's five-second query timeout. The client retries that specific
+query timeout within the existing trial deadline. Other
+errors still fail the run. This wait happens after the initial diagnostic
+and before the first timed save. Later edits still follow each diagnostic
+without a delay. Five new sessions on the stock server completed 250 saves
+after waiting for the initial index. The table uses only complete trials
+with the startup check. To repeat the five-session check, add
 `--files 1002 --saves 50` to the incremental command above and run
 it five times.
+
+### Saved files and future buffer support
 
 Both clients use the same
 [diagnostic conversion](../../lib/sobelow/editor/diagnostics.ex).
