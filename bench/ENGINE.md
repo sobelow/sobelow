@@ -153,6 +153,10 @@ simpler invalidation. It can cost more to hash and retain data than to
 parse a small project. A snapshot holds source-derived terms for as long
 as the caller keeps it.
 
+The [incremental experiment](incremental/README.md) measures how much
+work remains if a second cache reuses function checks after linking.
+It runs from a checkout and leaves the public snapshot contract unchanged.
+
 ## Analysis limits
 
 - The flow pass starts at public two-argument controller functions and
