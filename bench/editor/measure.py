@@ -108,12 +108,24 @@ def read(server):
     return packet
 
 
-def response(server, request):
+def response(server, request, *, index_query=False):
     while True:
         packet = read(server)
         if packet.get("id") == request:
             if "error" in packet:
-                raise RuntimeError(packet["error"])
+                error = packet["error"]
+                message = error.get("message", "")
+                # On large projects initial module discovery can occupy
+                # WorkspaceSymbols beyond its five-second call timeout.
+                if (
+                    index_query
+                    and error.get("code") == -32603
+                    and "WorkspaceSymbols" in message
+                    and message.endswith("(EXIT) time out")
+                ):
+                    print("Waiting for ElixirLS workspace indexing", file=sys.stderr)
+                    return []
+                raise RuntimeError(error)
             return packet["result"]
 
 
@@ -124,7 +136,7 @@ def wait_for_initial_index(server):
     request = 3
     while True:
         send(server, "workspace/symbol", {"query": "EntryController"}, id=request)
-        symbols = response(server, request)
+        symbols = response(server, request, index_query=True)
         if any(s["name"] == "Demo.EntryController" for s in symbols or []):
             return
         request += 1
