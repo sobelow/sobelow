@@ -3,6 +3,7 @@ defmodule Sobelow.Report do
   One completed scan. `findings` contains all unsuppressed results, including
   results hidden by the display threshold. `suppressed` preserves the findings
   and their suppression reason for audit. Neither collection depends on a renderer.
+  `rules` lists the selected rule modules and `rule_ids` lists their stable IDs.
 
   `status` describes input coverage (`:complete`, `:partial`, `:empty` or `:failed`).
   `exit_status` is a decision, never a call to halt the VM. 0 means pass, 1 means

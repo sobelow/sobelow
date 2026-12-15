@@ -29,9 +29,9 @@ with a fixed set of custom rules.
 
 ## Authoring a pack
 
-Implement `Sobelow.RulePack.manifest/0` to declare a namespace, a Sobelow
-version requirement and the rule modules. Implement `Sobelow.Rule.definition/0`
-and `Sobelow.Rule.check/1` in each rule. See the
+Implement the `Sobelow.RulePack` behaviour's `manifest/0` callback to declare
+a namespace, a Sobelow version requirement and the rule modules. Each rule
+implements `definition/0` and `check/1` from `Sobelow.Rule`. See the
 [example Mix package](https://github.com/sobelow/sobelow/tree/main/bench/example_rule_pack)
 for complete function, template and router pipeline rules.
 
@@ -107,7 +107,7 @@ coverage and CI decisions. The packaged rules own their names and IDs.
 
 The proposed compatibility surface is the two behaviours, the input and match
 structs, and the documented helper. Bundled-rule internals such as
-`Sobelow.Finding`, the lexical index and the dispatch registry can evolve
+the finding struct, the lexical index and the dispatch registry can evolve
 independently. This is an experimental API. Track Sobelow's release notes and
 declare a narrow compatibility range until the contract stabilizes.
 
