@@ -54,8 +54,9 @@ overwrite a check's decision. Those problems led to [input-based dispatch](../li
 router selection by registered input and [per-finding confidence policies](../lib/sobelow/evidence.ex).
 All seven run in the escript smoke suite. The optional base comparison adds
 an eighth test. A new input kind, language or category can still require
-changes to discovery, planning and legacy dispatch. This is a source-level
-extension test. Sobelow does not load third-party checks from scanned projects.
+changes to discovery, planning and legacy dispatch. The same smoke test also
+builds the separate example package against an unmodified scanner and compares
+its results. See the [rule pack guide](../RULE_PACKS.md) for that API.
 
 ## Improve a shared analysis
 

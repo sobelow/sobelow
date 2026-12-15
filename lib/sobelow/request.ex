@@ -17,6 +17,7 @@ defmodule Sobelow.Request do
   with `ignore_files`. Supply a reviewed `baseline` path independently from
   `skip`. The optional `as_of` date overrides the UTC date for review expiry.
   Use `snapshot: true` or a previous `Sobelow.Snapshot` for repeated scans.
+  Pass trusted, precompiled `Sobelow.RulePack` modules in `rule_packs`.
 
       request = %Sobelow.Request{root: ".", only: ["Traversal"], exit: :high}
       {:ok, report} = Sobelow.scan(request)
@@ -33,6 +34,7 @@ defmodule Sobelow.Request do
             only: [],
             ignore: [],
             ignore_files: [],
+            rule_packs: [],
             include_mix_tasks: false,
             include_scripts: false,
             router: nil,
@@ -45,13 +47,19 @@ defmodule Sobelow.Request do
   @levels [:low, :medium, :high]
 
   @doc false
-  def new!(%__MODULE__{} = request) do
+  def new!(input), do: elem(prepare!(input), 0)
+
+  @doc false
+  def prepare!(%__MODULE__{} = request) do
     for {key, value} <- Map.from_struct(request) do
       unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
     end
 
     unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
 
+    external = Sobelow.RulePack.Registry.register!(request.rule_packs)
+    validate_names!(request, external)
+    selected_external = Sobelow.RulePack.Registry.select(external, request.only, request.ignore)
     ignored = Registry.ignored(request.only, request.ignore)
 
     selected =
@@ -59,12 +67,13 @@ defmodule Sobelow.Request do
           check <- Registry.checks(category) -- ignored,
           do: check
 
-    if selected == [], do: raise(ScanError, "Scan options select no active checks")
+    if selected == [] and selected_external == [],
+      do: raise(ScanError, "Scan options select no active checks")
 
-    request
+    {request, selected_external}
   end
 
-  def new!(opts) when is_list(opts) do
+  def prepare!(opts) when is_list(opts) do
     unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
       raise ScanError, "Expected a keyword list with unique options"
     end
@@ -75,10 +84,10 @@ defmodule Sobelow.Request do
       raise ScanError, "Unknown scan option #{key}"
     end
 
-    new!(struct!(defaults, opts))
+    prepare!(struct!(defaults, opts))
   end
 
-  def new!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+  def prepare!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
   defp valid?(:snapshot, value),
     do: is_boolean(value) or match?(%Sobelow.Snapshot{projects: p} when is_map(p), value)
@@ -90,9 +99,23 @@ defmodule Sobelow.Request do
   defp valid?(:threshold, value), do: value in @levels
   defp valid?(:exit, value), do: value in [false | @levels]
   defp valid?(:ignore_files, value), do: is_list(value) and Enum.all?(value, &path?/1)
-  defp valid?(:only, value), do: is_list(value) and Enum.all?(value, &Registry.active?/1)
-  defp valid?(:ignore, value), do: is_list(value) and Enum.all?(value, &Registry.lookup/1)
+
+  defp valid?(key, value) when key in [:only, :ignore],
+    do: is_list(value) and Enum.all?(value, &is_binary/1)
+
+  defp valid?(:rule_packs, value), do: is_list(value) and Enum.all?(value, &is_atom/1)
   defp valid?(_, value), do: is_boolean(value)
+
+  defp validate_names!(request, external) do
+    for {key, names, known?} <- [
+          {:only, request.only, &Registry.active?/1},
+          {:ignore, request.ignore, &Registry.lookup/1}
+        ],
+        name <- names do
+      unless known?.(name) || Sobelow.RulePack.Registry.known?(external, name),
+        do: raise(ScanError, "Invalid scan option #{key}")
+    end
+  end
 
   defp path?(path), do: is_binary(path) and path != "" and not String.contains?(path, <<0>>)
 end

@@ -44,20 +44,7 @@ defmodule Sobelow.ExtensionTest do
 
     File.write!(registry, updated)
 
-    {log, code} =
-      System.cmd("mix", ["escript.build"],
-        cd: scanner,
-        env: [
-          {"MIX_ENV", "prod"},
-          {"MIX_BUILD_PATH", Path.join(scanner, "_build/prod")},
-          {"MIX_DEPS_PATH", Path.join(@checkout, "deps")}
-        ],
-        stderr_to_stdout: true
-      )
-
-    assert code == 0, log
-    refute log =~ "is undefined or private", log
-
+    executable = build(scanner, "sobelow")
     app = Path.join(dir, "project")
     File.mkdir_p!(Path.join(app, "lib"))
 
@@ -89,7 +76,24 @@ defmodule Sobelow.ExtensionTest do
     File.write!(Path.join(app, "lib/a.html.heex"), "<p>{preview(@title)}</p>")
     File.write!(Path.join(app, "lib/b.html.eex"), "<%= preview(@title) %>")
     File.write!(Path.join(app, "lib/empty.html.heex"), "<p>{preview(\"fixed\")}</p>")
-    {:ok, executable: Path.join(scanner, "sobelow"), app: app}
+    {:ok, executable: executable, app: app}
+  end
+
+  defp build(project, name) do
+    {log, code} =
+      System.cmd("mix", ["escript.build"],
+        cd: project,
+        env: [
+          {"MIX_ENV", "prod"},
+          {"MIX_BUILD_PATH", Path.join(project, "_build/prod")},
+          {"MIX_DEPS_PATH", Path.join(@checkout, "deps")}
+        ],
+        stderr_to_stdout: true
+      )
+
+    assert code == 0, log
+    refute log =~ "is undefined or private", log
+    Path.join(project, name)
   end
 
   defp run_scan(ctx, engine, format, extra, code \\ 0) do
@@ -194,6 +198,49 @@ defmodule Sobelow.ExtensionTest do
       ignored = run_scan(ctx, @engine, "json", flags ++ ["--ignore", "XSS,Config.PipelineProbe"])
       assert ignored["total_findings"] == 1
     end
+  end
+
+  test "a separately compiled package produces the same findings without scanner edits", ctx do
+    # Use the unmodified scanner as a path dependency of the operator's package.
+    project = Path.join(Path.dirname(ctx.app), "operator")
+    package = Path.join(project, "bench/example_rule_pack")
+    File.mkdir_p!(Path.dirname(package))
+
+    for file <- ~w(lib mix.exs mix.lock) do
+      File.cp_r!(Path.join(@checkout, file), Path.join(project, file))
+    end
+
+    File.cp_r!(Path.join(__DIR__, "example_rule_pack"), package)
+    File.cp!(Path.join(project, "mix.lock"), Path.join(package, "mix.lock"))
+    executable = build(package, "example_pack")
+
+    names = Enum.map_join(@probes, ",", fn {group, check, _} -> group <> "." <> check end)
+    flags = ["--only", names, "--exit", "high"]
+    registered = run_scan(ctx, "next", "json-v2", flags, 1)
+    {output, 1} = System.cmd(executable, [ctx.app])
+    packaged = Jason.decode!(output)
+    assert packaged["status"] == registered["status"]
+    assert packaged["policy"] == registered["policy"]
+    assert packaged["coverage"] == registered["coverage"]
+
+    comparison = fn report ->
+      report["findings"]
+      |> Enum.map(fn item -> Map.take(item, ~w(location confidence call)) end)
+      |> Enum.sort()
+    end
+
+    assert length(packaged["findings"]) == 5
+    assert comparison.(packaged) == comparison.(registered)
+
+    assert Enum.sort(packaged["rules"]) ==
+             ~w(ExamplePack/dynamic-choice ExamplePack/dynamic-preview ExamplePack/review-pipeline)
+
+    choice = fn report, id ->
+      item = Enum.find(report["findings"], &(&1["rule_id"] == id))
+      item["evidence"]
+    end
+
+    assert choice.(packaged, "ExamplePack/dynamic-choice") == choice.(registered, "SBLW991")
   end
 
   test "a router rule is excluded when no router was discovered", ctx do

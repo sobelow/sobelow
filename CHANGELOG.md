@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+  * Let library callers opt into experimental precompiled [rule packs](RULE_PACKS.md)
+    for function, template and Phoenix pipeline checks. The scanner validates
+    names and version requirements, and records failures in scan coverage.
+
   * Compare base and head reports locally with `bench/review.exs --markdown`
     in the source checkout. JSON v2 includes the baseline checksum, source
     selection and the reviewed path digest for visible findings. The

@@ -66,7 +66,7 @@ defmodule Sobelow.Mixfile do
       # `usage-rules.md` is not in Hex's default file list, but downstream projects
       # pull it into their agents' context, so it has to ship.
       files:
-        ~w(lib mix.exs .formatter.exs README.md EDITOR.md CHANGELOG.md LICENSE usage-rules.md),
+        ~w(lib mix.exs .formatter.exs README.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md),
       links: %{
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
         "GitHub" => @source_url
@@ -79,7 +79,7 @@ defmodule Sobelow.Mixfile do
       main: "readme",
       source_url: @source_url,
       source_ref: "v#{@version}",
-      extras: ["README.md", "EDITOR.md", "usage-rules.md", "CHANGELOG.md"]
+      extras: ["README.md", "EDITOR.md", "RULE_PACKS.md", "usage-rules.md", "CHANGELOG.md"]
     ]
   end
 
