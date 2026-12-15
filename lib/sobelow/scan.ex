@@ -138,7 +138,7 @@ defmodule Sobelow.Scan do
   end
 
   def checked, do: increment(:checks_run)
-  def increment(key), do: if(table = current(), do: count(table, key))
+  def increment(key, amount \\ 1), do: if(table = current(), do: count(table, key, amount))
 
   def index_templates(templates) do
     :ets.insert(current(), Enum.map(templates, fn {path, data} -> {{:template, path}, data} end))
@@ -367,8 +367,8 @@ defmodule Sobelow.Scan do
   defp count_miss(_table, {:ast, _, _}), do: :ok
   defp count_miss(table, _), do: count(table, :cache_misses)
   # Per-worker counters avoid serializing every cache hit on one hot ETS key.
-  defp count(table, key) do
+  defp count(table, key, amount \\ 1) do
     counter = {:stat, key, self()}
-    :ets.update_counter(table, counter, {2, 1}, {counter, 0})
+    :ets.update_counter(table, counter, {2, amount}, {counter, 0})
   end
 end
