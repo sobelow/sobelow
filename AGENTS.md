@@ -18,7 +18,7 @@ Both command-line entry points default to `next`. Keep `--engine legacy` as the 
 
 `Sobelow.scan/1` runs the isolated engine directly. `Sobelow.run/0` retains
 the legacy environment and named collectors. Test unflagged invocations and
-the explicit fallback. See `bench/CUTOVER.md` for the qualification commands.
+the explicit fallback. See `guides/CUTOVER.md` for the qualification commands.
 
 ## Layout
 
@@ -30,6 +30,9 @@ lib/
     scanner.ex              Legacy phases, worker lifecycle, output and exit status
     cli.ex                  Next CLI output, baseline creation and process exit
     request.ex, report.ex   Validated library input, coverage and CI decisions
+    comparison.ex           Versioned evidence and suppression changes
+    verification.ex         Host-owned task start, final check and handoff
+    scan/inputs.ex          Track reads and absent inputs during verification
     engine.ex, program.ex   Isolated orchestration, prepared files and rule inputs
     registry.ex             Canonical categories, aliases, inputs and argument indices
     workspace.ex            Conventional umbrella child discovery
@@ -71,6 +74,12 @@ helper names, default arities and `Macro.prewalk` callbacks. Put new parsing
 logic in the relevant internal module, and expose it through the facade when
 checks need it. Keep original AST nodes and metadata intact during refactors,
 since findings and skip fingerprints depend on them.
+
+See the [contributor guide](guides/README.md) for the directory map.
+Use `bench/` for performance measurements, `tools/` for repository
+utilities and `examples/` for reference integrations. Run standalone
+[test scripts](test/integration/README.md) from the checkout root after
+building the production escript.
 
 ## Build and check
 
@@ -178,9 +187,9 @@ check individually, in the full scan and with skips. If extending TLS option
 matching, update the shared literal prefilter and test nested inputs.
 
 The smoke suite builds a disposable scanner with three example checks from
-`bench/extensions.ex`. It edits only the registry in that copy. Run the
+`test/fixtures/extensions/checks.ex`. It edits only the registry in that copy. Run the
 experiment independently after building the production escript with
-`elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs`. Keep those
+`elixir -pa _build/prod/lib/jason/ebin test/integration/extensions.exs`. Keep those
 checks out of the shipped registry. Existing rule names and IDs are pinned
 independently of the number of new checks.
 
@@ -246,6 +255,12 @@ schema when the cache contract changes. Test an edit and its reversal against
 fresh scans. Keep results before historical skips and review decisions.
 
 ## Fingerprints and skips
+
+Route scanner filesystem lookups through `Sobelow.Scan.Inputs` and source
+reads through `Scan.source/1`. Verification records lookups, including misses,
+to reject stale results. Keep agent responses allowlisted and test that
+neither trace expressions nor private review text escape. A task start
+captures existing findings without approving them.
 
 `Finding.fingerprint/1` is `:erlang.phash2([type, vuln_source, filename, vuln_line_no])`.
 It is what `.sobelow-skips` entries match on.

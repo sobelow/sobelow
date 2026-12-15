@@ -183,7 +183,7 @@ cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
 
 # The comparison driver runs real executables and must report missing
 # reference output separately from a measured difference.
-compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/compare.exs)
+compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin tools/compatibility/compare.exs)
 "${compare[@]}" --fail-on-change test/fixtures/apps/basic > "$scan_tmp/comparison"
 grep -q '"changed": false' "$scan_tmp/comparison"
 comparison_status=0
@@ -212,7 +212,7 @@ review_fixture="$PWD/test/fixtures/compatibility/65303a5_reviews.json"
 cp -R test/fixtures/apps/quality "$scan_tmp/quality"
 reviewed=(--engine next --no-config --no-router --private --root "$scan_tmp/quality" \
   --baseline "$review_fixture" --exit high --format json-v2)
-queue=(elixir -pa _build/prod/lib/jason/ebin bench/review.exs "$review_fixture" "$scan_tmp/stdout")
+queue=(elixir -pa _build/prod/lib/jason/ebin tools/review/review.exs "$review_fixture" "$scan_tmp/stdout")
 expect_status 1 "${reviewed[@]}"
 "${queue[@]}" > "$scan_tmp/queue"
 elixir -pa _build/prod/lib/jason/ebin -e '
@@ -234,7 +234,7 @@ elixir -pa _build/prod/lib/jason/ebin -e '
 # The seven already reopened reviews belong to the base. Only the changed
 # caller adds a new path in this comparison. Keep the head's exit decision.
 cp "$scan_tmp/stdout" "$scan_tmp/base.json"
-markdown=(elixir -pa _build/prod/lib/jason/ebin bench/review.exs --markdown \
+markdown=(elixir -pa _build/prod/lib/jason/ebin tools/review/review.exs --markdown \
   "$review_fixture" "$scan_tmp/base.json" "$scan_tmp/stdout")
 expect_review() {
   local status=0
@@ -274,19 +274,19 @@ expect_incomplete_queue
 expect_review 2
 grep -q 'unparseable at .*lib/broken.ex' "$scan_tmp/review.md"
 
-elixir -pa _build/prod/lib/jason/ebin bench/cutover.exs ./sobelow
+elixir -pa _build/prod/lib/jason/ebin test/integration/cutover.exs ./sobelow
 
 # Build a disposable scanner with three extra checks. Keep its registrations
 # out of the shipped build and run both engines against the same project.
-elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
-elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
-elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs --filters ./sobelow
+elixir -pa _build/prod/lib/jason/ebin test/integration/extensions.exs
+elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs ./sobelow
+elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs --filters ./sobelow
 
 # Compare both project shapes with fresh scans on every supported runtime.
 elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
-  bench/incremental/edits.exs 98 64
+  test/integration/incremental_edits.exs 98 64
 
-python3 bench/editor/measure.py --smoke
-python3 bench/editor/measure.py --smoke --incremental
+python3 -B -m test.integration.editor
+python3 -B -m test.integration.editor --incremental
 
 printf 'Escript smoke checks passed\n'

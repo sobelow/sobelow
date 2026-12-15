@@ -1,7 +1,7 @@
 defmodule Sobelow.Scan do
   @moduledoc false
 
-  alias Sobelow.Scan.Packed
+  alias Sobelow.Scan.{Inputs, Packed}
 
   @key {__MODULE__, :table}
   @options_key {__MODULE__, :options}
@@ -205,12 +205,16 @@ defmodule Sobelow.Scan do
 
   def map(values, fun) do
     table = current()
+    observer = Inputs.observer()
     concurrency = System.schedulers_online()
     chunk_size = max(1, min(16, div(length(values), concurrency)))
 
     values
     |> Enum.chunk_every(chunk_size)
-    |> Task.async_stream(fn chunk -> attach(table, fn -> Enum.map(chunk, fun) end) end,
+    |> Task.async_stream(
+      fn chunk ->
+        Inputs.track(observer, fn -> attach(table, fn -> Enum.map(chunk, fun) end) end)
+      end,
       max_concurrency: concurrency,
       timeout: :infinity
     )
@@ -253,7 +257,7 @@ defmodule Sobelow.Scan do
   defp cached({_, :packed, value}), do: Packed.read(value)
   defp cached({_, value}), do: value
 
-  def source(path), do: fetch({:source, Path.expand(path)}, fn -> Sobelow.IO.read_file(path) end)
+  def source(path), do: fetch({:source, Path.expand(path)}, fn -> Inputs.read_file(path) end)
 
   def ignored_file?(path, ignored_files) do
     Path.expand(path) in ignored_files

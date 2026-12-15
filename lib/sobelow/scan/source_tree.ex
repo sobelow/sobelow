@@ -2,6 +2,7 @@ defmodule Sobelow.Scan.SourceTree do
   @moduledoc false
 
   alias Sobelow.Scan
+  alias Sobelow.Scan.Inputs
 
   # A recursive glob silently drops directories it cannot enumerate. Walk
   # once for both file types and retain the failure alongside readable inputs.
@@ -12,7 +13,7 @@ defmodule Sobelow.Scan.SourceTree do
       tasks: Sobelow.get_env(:include_mix_tasks)
     }
 
-    case File.stat(root) do
+    case Inputs.stat(root) do
       {:ok, %{type: :directory} = stat} ->
         root
         |> directory(stat, MapSet.new(), plan)
@@ -37,7 +38,7 @@ defmodule Sobelow.Scan.SourceTree do
     if stat.inode != 0 and MapSet.member?(ancestors, key) do
       failure(path, {:error, :eloop})
     else
-      case File.ls(path) do
+      case Inputs.ls(path) do
         {:ok, names} ->
           next = MapSet.put(ancestors, key)
           entries(names, path, next, plan)
@@ -64,7 +65,7 @@ defmodule Sobelow.Scan.SourceTree do
 
   defp describe(name, parent) do
     path = Path.join(parent, name)
-    {name, path, Sobelow.IO.stat(path)}
+    {name, path, Inputs.stat(path)}
   end
 
   defp entry({name, path, info}, ancestors, plan) do

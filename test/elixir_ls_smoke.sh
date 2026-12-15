@@ -14,5 +14,5 @@ trap 'rm -rf "$scratch"' EXIT
 )
 
 export XDG_CONFIG_HOME="$scratch/config" MIX_INSTALL_DIR="$scratch/installs" SHELL=/bin/bash
-python3 bench/editor/measure.py --smoke --elixir-ls "$scratch/language_server.sh"
-python3 bench/editor/measure.py --smoke --incremental --elixir-ls "$scratch/language_server.sh"
+python3 -B -m test.integration.editor --elixir-ls "$scratch/language_server.sh"
+python3 -B -m test.integration.editor --incremental --elixir-ls "$scratch/language_server.sh"

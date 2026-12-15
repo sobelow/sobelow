@@ -6,24 +6,24 @@ defmodule Sobelow.Engine do
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
   alias Sobelow.{RuleRunner, ScanError, SkipFile, Workspace}
-  alias Sobelow.Scan.Cache
+  alias Sobelow.Scan.{Cache, Inputs}
 
-  def scan(input) do
+  def scan(input, observer \\ nil) do
     request = Request.validate!(input)
-    run(request, request.timeout_ms)
+    run(request, request.timeout_ms, observer)
   rescue
     error in ScanError -> {:error, error}
   end
 
-  defp run(request, :infinity), do: execute(request)
-  defp run(_, 0), do: timeout(0)
+  defp run(request, :infinity, observer), do: execute(request, observer)
+  defp run(_, 0, _), do: timeout(0)
 
-  defp run(request, ms) do
+  defp run(request, ms, observer) do
     owner = self()
 
     task =
       Task.async(fn ->
-        result = execute(request)
+        result = execute(request, observer)
         # Keep the link while there is work to cancel. Once all workers
         # have finished, a trapping caller needs only the monitored reply.
         Process.unlink(owner)
@@ -48,19 +48,21 @@ defmodule Sobelow.Engine do
     {:error, %ScanError{message: "Scan cancelled", reason: :cancelled}}
   end
 
-  defp execute(request) do
+  defp execute(request, observer) do
     rules = Request.select!(request)
     request = Incremental.prepare(request)
     {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
     projects =
-      for {options, kind, path} <- Workspace.projects(request) do
-        Scan.with_scan(fn ->
-          Cache.with_previous(options, fn ->
-            analyze(options, kind, path, rules)
+      Inputs.track(observer, fn ->
+        for {options, kind, path} <- Workspace.projects(request) do
+          Scan.with_scan(fn ->
+            Cache.with_previous(options, fn ->
+              analyze(options, kind, path, rules)
+            end)
           end)
-        end)
-      end
+        end
+      end)
 
     {:ok, Report.build(request, projects, entries, baseline_sha256)}
   rescue

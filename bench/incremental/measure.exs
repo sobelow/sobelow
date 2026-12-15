@@ -1,4 +1,4 @@
-# Run only from bench/incremental.py on its disposable generated project.
+# Run only from python3 -m bench.incremental.measure on its disposable generated project.
 
 defmodule Sobelow.Benchmark.Edits do
   @moduledoc false

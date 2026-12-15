@@ -1,4 +1,4 @@
-Code.require_file("../../bench/example_rule_pack/lib/example_pack.ex", __DIR__)
+Code.require_file("../../examples/rule_pack/lib/example_pack.ex", __DIR__)
 
 defmodule Sobelow.CustomRulesTest do
   use ExUnit.Case, async: false

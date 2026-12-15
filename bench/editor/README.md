@@ -1,4 +1,4 @@
-# Editor integration checks
+# Editor performance
 
 [Enable diagnostics on save](../../EDITOR.md) in an application. The
 commands below exercise the packaged integrations on generated projects.
@@ -26,43 +26,8 @@ can supply content-keyed inputs to the next generation, but cannot publish
 a finding, warning or clear. A save during analysis can therefore wait for
 two scans. Running a separate server alongside ElixirLS costs another VM.
 
-## Correctness checks
-
-- [Mix compiler tests](../../test/e2e/editor_compiler_test.exs) compare
-  successive builds with fresh scans through partial coverage, recovery,
-  rename and deletion. They check selection, skips, positions, redaction,
-  mode changes, timeouts and release of the cache when the editor process
-  stops. A two-child umbrella runs the Mix task with separate files,
-  thresholds and snapshots.
-- [Standalone tests](../../test/e2e/editor_test.exs) apply actual stdio
-  publications to a client view and compare all URIs with fresh scans.
-  They include unopened files, separate workspace folders, UTF-16 columns,
-  multiple evidence paths, worker failure and removal during a scan. A
-  controlled worker holds a scan through three saves and verifies that
-  only the newest state is published. Another test deletes a caller during
-  an incremental scan. [Protocol tests](../../test/editor_server_test.exs)
-  exercise framing, registration, request errors and shutdown.
-- The [driver](measure.py) launches the production escript and the
-  [official ElixirLS release](https://github.com/elixir-lsp/elixir-ls/releases/tag/v0.31.1).
-  It unpacks the Sobelow Hex archive as a path dependency of a disposable
-  Mix project without preloading modules into the server. Smoke mode checks
-  a normal production build, syntax errors alongside partial coverage,
-  recovery, rename and a burst ending with a new finding in the controller
-  and a clear in the helper.
-
-Run from a Sobelow checkout with dependencies installed. The smoke
-commands need Python 3.9 or later on Linux or macOS. The full ElixirLS
-check downloads the pinned launcher, verifies its checksum and lets it
-install its dependencies in a temporary directory. CI runs this check
-on Elixir 1.20 and OTP 29.
-
-```sh
-MIX_ENV=test mix test test/e2e/editor_test.exs test/e2e/editor_compiler_test.exs test/editor_server_test.exs
-MIX_ENV=prod mix escript.build
-python3 bench/editor/measure.py --smoke
-python3 bench/editor/measure.py --smoke --incremental
-bash test/elixir_ls_smoke.sh
-```
+See [editor integration tests](../../test/integration/README.md#editor-diagnostics)
+to check the packaged compiler, server and ElixirLS before measuring latency.
 
 ## Measurements
 
@@ -122,7 +87,7 @@ server. The driver creates and removes its own input projects.
 
 ```sh
 for run in 1 2 3; do
-  python3 bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh
+  python3 -B -m bench.editor.measure --elixir-ls /absolute/path/to/language_server.sh
 done
 ```
 
@@ -162,8 +127,8 @@ Run the following pair three times, reversing the order for the second
 trial.
 
 ```sh
-python3 -B bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh
-python3 -B bench/editor/measure.py --elixir-ls /absolute/path/to/language_server.sh --incremental
+python3 -B -m bench.editor.measure --elixir-ls /absolute/path/to/language_server.sh
+python3 -B -m bench.editor.measure --elixir-ls /absolute/path/to/language_server.sh --incremental
 ```
 
 `--incremental` sets a 64 MiB cache budget and a 30-second scan deadline

@@ -32,7 +32,7 @@ with a fixed set of custom rules.
 Implement the `Sobelow.RulePack` behaviour's `manifest/0` callback to declare
 a namespace, a Sobelow version requirement and the rule modules. Each rule
 implements `definition/0` and `check/1` from `Sobelow.Rule`. See the
-[example Mix package](https://github.com/sobelow/sobelow/tree/main/bench/example_rule_pack)
+[example Mix package](https://github.com/sobelow/sobelow/tree/main/examples/rule_pack)
 for complete function, template and router pipeline rules.
 
 | Contract | What to supply |
@@ -96,11 +96,11 @@ analysis. The API shares the existing verbose, machine and review outputs.
 
 ## Experiment and compatibility
 
-The separate [example package](https://github.com/sobelow/sobelow/tree/main/bench/example_rule_pack)
+The separate [example package](https://github.com/sobelow/sobelow/tree/main/examples/rule_pack)
 can be built from the source checkout.
 
 ```sh
-cd bench/example_rule_pack
+cd examples/rule_pack
 MIX_ENV=prod mix deps.get
 MIX_ENV=prod mix escript.build
 ./example_pack /path/to/target

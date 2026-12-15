@@ -9,8 +9,7 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Program.Script
   alias Sobelow.Registry
   alias Sobelow.Scan
-  alias Sobelow.Scan.Packed
-  alias Sobelow.Scan.SourceTree
+  alias Sobelow.Scan.{Inputs, Packed, SourceTree}
   alias Sobelow.Utils
 
   def prepare(project_root, categories) do
@@ -20,7 +19,7 @@ defmodule Sobelow.Scan.Discovery do
     # Older Phoenix apps split sources and templates between web/ and lib/.
     web = project_root <> "web"
     lib = project_root <> "lib"
-    roots = if File.dir?(web), do: [web, lib], else: [lib]
+    roots = if Inputs.dir?(web), do: [web, lib], else: [lib]
     allowed = categories -- Sobelow.get_ignored()
     {sources, templates} = roots |> Enum.map(&SourceTree.list/1) |> Enum.unzip()
     source_paths = Enum.concat(sources)
@@ -92,7 +91,7 @@ defmodule Sobelow.Scan.Discovery do
   defp router_path(path, explicit?) do
     file = if explicit?, do: Path.expand(path, Sobelow.get_env(:root)), else: Path.expand(path)
     ignored? = Scan.ignored_file?(file, Sobelow.get_env(:ignored_files) || [])
-    exists? = File.regular?(file)
+    exists? = Inputs.regular?(file)
 
     if exists? or (explicit? and Scan.next?()) do
       Scan.discover([file], fn _ -> ignored? end)

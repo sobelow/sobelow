@@ -25,6 +25,15 @@ erl_crash.dump
 # Scratch directories created by ExUnit's :tmp_dir tag.
 /tmp
 
+# Standalone examples and benchmark helpers.
+/examples/rule_pack/_build/
+/examples/rule_pack/deps/
+/examples/rule_pack/example_pack
+/examples/rule_pack/mix.lock
+/test/fixtures/agent/phoenix/_build/
+/test/fixtures/agent/phoenix/deps/
+__pycache__/
+
 .elixir_ls/
 
 .idea/

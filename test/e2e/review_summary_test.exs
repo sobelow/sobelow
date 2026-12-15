@@ -1,10 +1,10 @@
-Code.require_file("../../bench/review_summary.exs", __DIR__)
+Code.require_file("../../tools/review/review_summary.exs", __DIR__)
 
 defmodule Sobelow.ReviewSummaryTest do
   use Sobelow.ScanCase, async: false
 
   alias Sobelow.{Baseline, Report}
-  alias Sobelow.Benchmark.ReviewSummary
+  alias Sobelow.Tools.ReviewSummary
 
   @moduletag :tmp_dir
   @empty ~s({"version":2,"entries":[]})

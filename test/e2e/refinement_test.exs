@@ -1,9 +1,9 @@
-Code.require_file("../../bench/quality_cases.exs", __DIR__)
+Code.require_file("../../test/support/quality_cases.exs", __DIR__)
 
 defmodule Sobelow.RefinementTest do
   use Sobelow.ScanCase, async: false
 
-  alias Sobelow.Benchmark.QualityCases
+  alias Sobelow.QualityCases
   alias Sobelow.{FindingLog, Report}
 
   @opts [root: QualityCases.root(), router: :none, strict: true, exit: :high]
