@@ -217,6 +217,29 @@ defmodule Sobelow.CustomRulesTest do
     assert length(external1) == 3
   end
 
+  test "a piped dynamic receiver does not abort the rule invocation", %{tmp_dir: root} do
+    write(root, "lib/page_controller.ex", """
+    defmodule Fixture.PageController do
+      use FixtureWeb, :controller
+      def show(_conn, input), do: __MODULE__.Entries.list(input) |> preview()
+    end
+    """)
+
+    assert {:ok, report} =
+             Sobelow.scan(
+               root: root,
+               rule_packs: [ExamplePack],
+               only: ["ExamplePack.Preview"],
+               strict: true
+             )
+
+    assert report.status == :complete
+    assert report.diagnostics == []
+
+    assert [%{call: %{kind: :pipe}, argument: 0, vuln_variable: :dynamic_module}] =
+             Enum.filter(report.findings, &(&1.path == "lib/page_controller.ex"))
+  end
+
   test "a missing router omits the pipeline rule and a clean router is examined", %{tmp_dir: root} do
     opts = [
       root: root,

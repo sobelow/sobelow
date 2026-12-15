@@ -228,7 +228,9 @@ defmodule Sobelow.Parse.Variables do
   end
 
   defp parse_opts({{:., _, [{:__aliases__, _, module}, _func]}, _, _}) do
-    Module.concat(module)
+    # A receiver such as __MODULE__.Nested has an expression among the
+    # alias segments. Keep the value dynamic without expanding that expression.
+    if Enum.all?(module, &is_atom/1), do: Module.concat(module), else: :dynamic_module
   end
 
   # This is what an accessor func looks like, eg conn.params
