@@ -14,7 +14,7 @@ FILES = 1000
 FUNCTIONS = 25
 
 
-def generate(root, profile):
+def generate(root, profile, files=FILES):
     (root / "mix.exs").write_text(
         "defmodule Bench.MixProject do\n  def project, do: [app: :bench]\nend\n"
     )
@@ -29,7 +29,7 @@ def generate(root, profile):
         )
     functions = "\n".join(body.format(i) for i in range(FUNCTIONS))
 
-    for i in range(FILES):
+    for i in range(files):
         (root / "lib" / f"module_{i}.ex").write_text(f"""
         defmodule Bench.Module{i} do
           {header}
