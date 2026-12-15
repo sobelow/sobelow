@@ -4,6 +4,19 @@ set -euo pipefail
 scan_tmp=$(mktemp -d)
 trap 'rm -rf "$scan_tmp"' EXIT
 
+python3 -B -m test.integration.agent.smoke
+python3 -B -m test.integration.agent.assistant_smoke
+MIX_ENV=prod mix hex.build --output "$scan_tmp/package.tar" > "$scan_tmp/hex.log"
+tar -xOf "$scan_tmp/package.tar" contents.tar.gz > "$scan_tmp/contents.tar.gz"
+tar -tzf "$scan_tmp/contents.tar.gz" > "$scan_tmp/contents.txt"
+if grep -Eq '^(\./)?(bench|examples|guides|test|tools)/|\.py$' "$scan_tmp/contents.txt"; then
+  echo "Unexpected contributor files in Hex package" >&2
+  exit 1
+fi
+for asset in usage-rules.md usage-rules/skills/sobelow/SKILL.md AGENT_INTEGRATION.md; do
+  tar -xOzf "$scan_tmp/contents.tar.gz" "$asset" | cmp - "$asset"
+done
+
 expect_status() {
   local expected=$1
   shift

@@ -17,6 +17,7 @@ test matrix, compatibility floor and contribution conventions, see
 | Measure performance on repeatable workloads | [Benchmarks](../bench/README.md) |
 | Configure editor diagnostics | [Editor guide](../EDITOR.md) |
 | Verify a coding task | [Agent integration](../AGENT_INTEGRATION.md) |
+| Launch a CLI assistant with automatic verification | [Connect an assistant](../AGENT_INTEGRATION.md#connect-an-assistant) and [runner source](../examples/agent/runner.py) |
 
 ## Where new files belong
 

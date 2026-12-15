@@ -185,3 +185,175 @@ Use `sobelow --no-config --details SBLW019` for the full local
 documentation. Add `--format json` for a structured result. Both the Mix
 task and the escript exit 1 and report `unknown_rule` for an unknown
 identifier in JSON mode.
+
+## CLI runner
+
+Build the escript once in a trusted checkout. The
+[reference runner](https://github.com/sobelow/sobelow/blob/main/examples/agent/runner.py)
+takes an operator-selected argument vector after `--`. It keeps the scanner's
+pipes private, waits for a complete start, runs the command in the host's
+working directory and closes the input even if the command fails. Choose
+a trusted command and apply the host's usual sandbox for the task.
+
+```sh
+MIX_ENV=prod mix escript.build
+python3 examples/agent/runner.py --root test/fixtures/apps/quality -- true
+```
+
+For a one-shot check or to try the protocol directly, use the same binary.
+
+```sh
+printf '%s\n' '{"name":"sobelow_scan","arguments":{"limit":1}}' |
+  ./sobelow --agent --root test/fixtures/apps/quality --exit high
+```
+
+Each line is a JSON object. The first output event is `start`. Require
+`schema_version: 1`, `ok: true` and `coverage: "complete"` before editing.
+Each input request has a `name` and optional `arguments` object. Read
+one response per request. Keep requests under 64 KiB including the newline.
+
+End of input triggers a fresh scan even after zero calls. Require a
+`finish` event with the same schema version, complete coverage, a `pass`
+decision and runner exit 0. Exit 1 means review and 2 means inconclusive.
+A missing event, failed task, transport error or unexpected process exit
+also blocks completion. Use `ci_exit` for any separate CI policy.
+
+The Python runner adds `task_status`, `task_exit`, `verification_decision`
+and `can_complete`. Require its exit code to be zero and `can_complete`
+to be true. If the command fails or cannot start, the combined `decision`
+is `inconclusive` and the action is `task_failed`. The separate
+`verification_decision` preserves the scanner result even in that case.
+An invalid start skips the task. A missing command exit is encoded as null.
+
+Both escript modes take `--root PATH`. Optional operator settings include
+`--workspace`, `--only` or `--ignore` with comma-separated names,
+`--include-scripts`, `--include-mix-tasks`, `--router` or `--no-router`,
+`--no-skip`, `--baseline` with an absolute path, `--exit`,
+`--new-finding-threshold` and `--timeout-ms`. Place the mode first.
+The Python runner passes the same settings to the host and assistant
+tools. It defaults to a 30,000 ms scan timeout. For a large project,
+set `--timeout-ms` before `--` to allow more time.
+These entry points ignore project configuration and never start Mix.
+
+## Connect an assistant
+
+From a trusted Sobelow checkout with a production escript, choose a
+trusted project and a client. The Python runner starts verification,
+runs the chosen client **in that project**, then checks the result even
+if the client never calls a tool. Pass the client's arguments after
+`--`. These examples start separate tasks.
+
+```sh
+python3 -B examples/agent/runner.py --assistant lmx --root /work/app -- 'Review the saved changes'
+python3 -B examples/agent/runner.py --assistant codex --root /work/app -- 'Check the new controller'
+python3 -B examples/agent/runner.py --assistant claude --root /work/app -- 'Review the changed routes'
+```
+
+The runner uses a temporary MCP file for `lmx run` and
+[`claude -p`](https://code.claude.com/docs/en/cli-reference). It disables
+project MCP discovery in Lemieux and passes `--strict-mcp-config` to
+Claude Code. For `codex exec` it passes a single TOML override with
+`-c`. This flag is deprecated in recent Codex versions. Use the generated
+TOML below with a managed profile if the flag is unavailable. The
+launcher leaves personal settings untouched. No permissions are granted
+automatically. Review client trust, tool permissions and data sharing
+before starting. Client output goes to stderr. Read only the host's
+JSON result from stdout.
+
+Lemieux can [begin its first turn](https://github.com/houllette/lemieux/blob/main/docs/embedding.md)
+while a slow server is still connecting. On systems with named pipes the
+runner starts Sobelow first and requires a successful MCP ping before
+launching Lemieux. A one-use stdio relay connects that session through
+two owner-only pipes in the runner's private temporary directory. The
+mandatory host has separate pipes. A failed startup prevents the task
+from starting. Restart the entire task from its original tree if the
+client loses the session.
+
+For a noninteractive `lmx run`, [tool calls that would prompt for
+permission](https://github.com/houllette/lemieux/blob/main/docs/configuration.md)
+can be refused. If the operator approves all five tools, add these
+names to the trusted Lemieux profile's `permissions.allow` list.
+Preserve the profile's other rules. Keep file edits, tests and shell
+commands under separate permissions.
+
+```json
+[
+  "mcp__sobelow__sobelow_scan",
+  "mcp__sobelow__sobelow_changes",
+  "mcp__sobelow__sobelow_explain",
+  "mcp__sobelow__sobelow_rule",
+  "mcp__sobelow__sobelow_verify"
+]
+```
+
+For an editor or an existing client installation, print the configuration
+and merge the Sobelow server into the desired user or task settings.
+The escript validates the options and root without running a scan.
+It does not install, modify or trust any client configuration.
+
+```sh
+./sobelow --mcp-config codex --root /work/app --timeout-ms 120000
+./sobelow --mcp-config lmx --root /work/app
+./sobelow --mcp-config claude --root /work/app
+./sobelow --mcp-config vscode --root /work/app
+```
+
+| Client | Where the generated server belongs |
+| --- | --- |
+| [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) | The `[mcp_servers.sobelow]` section of `config.toml` |
+| [Lemieux](https://github.com/houllette/lemieux/blob/main/docs/mcp.md) | Pass the JSON file to `lmx run --mcp-config FILE --no-project-mcp` |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | The `mcpServers` map or a file passed with `--mcp-config` |
+| [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) | The `servers` map in the user MCP configuration |
+
+The output includes absolute local paths. Keep it private and outside
+the project. Use a separate configuration for each root. The defaults
+are `--exit high` and `--timeout-ms 30000`. Set client timeouts long
+enough for the first full scan. The generated Lemieux and Codex settings
+allow extra time beyond the scan budget. When using a configuration
+directly or running on a system without named pipes, wait for the tools
+to appear before making edits. A client configuration alone provides
+advisory tools. Pair it with the runner or a native host for mandatory
+verification.
+
+## Optional MCP server
+
+Configure a [stdio server](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
+in the host. Use absolute paths and keep the server configuration
+outside the target. Client configuration keys may vary.
+
+```json
+{
+  "mcpServers": {
+    "sobelow": {
+      "command": "/opt/tools/sobelow",
+      "args": ["--mcp", "--root", "/work/app", "--exit", "high"]
+    }
+  }
+}
+```
+
+Start one server per task before editing. It captures the current tree
+at startup. A late start or a restart changes the comparison point. Keep
+the original host verification task alive independently. A successful
+MCP shutdown only releases the session. It cannot authorize completion.
+
+The server supports [tool listing and calls](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+with per-request protocol metadata (2026-07-28) or the initialize handshake
+(2024-11-05 through 2025-11-25). Each call returns the same JSON as the
+native API in `structuredContent` and as text for older clients. Prefer
+the structured copy. Check `isError` and `ok`. A failed startup prints a
+redacted decision to standard error and exits 2. No network listener,
+client-selected roots, file edits or project-specific server code are involved.
+
+## Install the skill
+
+With [UsageRules prebuilt skills](https://usage-rules.hexdocs.pm/readme.html#pre-built-skills)
+and Sobelow installed, merge this entry into the project's Mix settings.
+
+```elixir
+usage_rules: [skills: [package_skills: [:sobelow]]]
+```
+
+Run `mix usage_rules.sync` in that trusted project and review the generated
+skill. It teaches investigation and escalation. It does not start the
+server or install a completion hook.

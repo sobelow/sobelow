@@ -60,3 +60,12 @@ python3 -B -m test.integration.editor
 python3 -B -m test.integration.editor --incremental
 bash test/elixir_ls_smoke.sh
 ```
+
+## Assistant launchers
+
+Run `python3 -B -m test.integration.agent.smoke` to check the stdio
+adapters on a disposable project.
+
+Run `python3 -B -m test.integration.agent.assistant_smoke` to check
+the client configurations. The test starts a real Sobelow process and
+uses stand-ins for the assistant commands.

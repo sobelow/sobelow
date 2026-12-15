@@ -16,6 +16,14 @@ Add it as a dev/test dependency so `mix sobelow` is available:
 {:sobelow, "~> 0.14", only: [:dev, :test], runtime: false, warn_if_outdated: true}
 ```
 
+## Coding agents
+
+Opt into the [Sobelow skill](usage-rules/skills/sobelow/SKILL.md) with
+`usage_rules: [skills: [package_skills: [:sobelow]]]` in the project and
+run `mix usage_rules.sync` in a trusted development checkout. Follow the
+[integration guide](AGENT_INTEGRATION.md) to bind verification to the task.
+The skill and MCP server are optional. The host always checks completion.
+
 ## Editor diagnostics
 
 For existing ElixirLS users, opt into the `:sobelow` Mix compiler for

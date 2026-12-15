@@ -63,10 +63,9 @@ defmodule Sobelow.Mixfile do
     [
       licenses: ["Apache-2.0"],
       maintainers: ["Griffin Byatt", "Holden Oullette"],
-      # `usage-rules.md` is not in Hex's default file list, but downstream projects
-      # pull it into their agents' context, so it has to ship.
+      # UsageRules syncs the rules and opt-in skill from the installed package.
       files:
-        ~w(lib mix.exs .formatter.exs README.md AGENT_INTEGRATION.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md),
+        ~w(lib mix.exs .formatter.exs README.md AGENT_INTEGRATION.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md usage-rules/skills/sobelow),
       links: %{
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
         "GitHub" => @source_url

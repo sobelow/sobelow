@@ -105,6 +105,13 @@ task, including ones where the agent never runs Sobelow. A fresh comparison
 can detect a new request path to an unchanged helper even when all finding
 IDs and confidence totals stay the same.
 
+Use `Sobelow.Agent` in an Elixir host, `sobelow --agent --root PATH` in a
+CLI runner or `sobelow --mcp --root PATH` for local MCP tools. Each offers
+the same five read-only operations. To [configure an assistant](AGENT_INTEGRATION.md#connect-an-assistant),
+run `sobelow --mcp-config CLIENT --root PATH` with `lmx`, `codex`, `claude`
+or `vscode`. The Hex package also includes a
+[UsageRules skill](AGENT_INTEGRATION.md#install-the-skill).
+
 ## Scan engines and migration
 
 The unreleased code on this branch runs the offline `next` engine by default

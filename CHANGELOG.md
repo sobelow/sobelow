@@ -7,6 +7,13 @@
     for the new paths under `tools/`, `examples/` and `test/integration/`.
     The scanner benchmark now starts at `bench/scanner/scan.exs`.
 
+  * Ship an opt-in Sobelow skill for UsageRules. The escript provides a
+    local task runner protocol (`--agent`) and an optional read-only
+    MCP server (`--mcp`). Both require an operator-selected root.
+    Generate a configuration for Lemieux, Codex, Claude Code or VS Code
+    with `--mcp-config`. The Python reference runner can launch a CLI
+    assistant and reports task failure separately from the scanner result.
+
   * Add five read-only operations in `Sobelow.Agent`, with scoped references,
     bounded evidence and remediation guidance for every built-in rule.
     Changes from task start include the advisory decision for the complete

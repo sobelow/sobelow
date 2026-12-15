@@ -1,6 +1,7 @@
 defmodule Mix.Tasks.Sobelow do
   use Mix.Task
 
+  alias Sobelow.Agent.CLI, as: AgentCLI
   alias Sobelow.Editor.Server
 
   @moduledoc """
@@ -15,6 +16,12 @@ defmodule Mix.Tasks.Sobelow do
   For ElixirLS diagnostics on save, see `Mix.Tasks.Compile.Sobelow`.
   A standalone language server is available through the escript as
   `sobelow --lsp`.
+
+  The escript also supports `sobelow --agent --root PATH` for a task
+  runner and `sobelow --mcp --root PATH` for local read-only tools.
+  Use `sobelow --mcp-config CLIENT --root PATH` to print a client
+  configuration for `claude`, `codex`, `lmx` or `vscode`.
+  See the agent integration guide for the stdio protocols.
 
   ## Command line options
 
@@ -148,11 +155,27 @@ defmodule Mix.Tasks.Sobelow do
   # Only an escript owns its stdio and VM. Keep this mode separate from
   # option parsing, project configuration and the ordinary scan lifecycle.
   def main(["--lsp"]) do
-    :code.del_path(~c".")
-    :ok = :io.setopts(:user, binary: true, encoding: :latin1)
-    Process.group_leader(self(), Process.whereis(:standard_error))
-    :logger.remove_handler(:default)
+    prepare_stdio()
     System.halt(Server.run(:user, :user))
+  end
+
+  def main(["--mcp-config" | argv]) do
+    prepare_stdio()
+    binary = :escript.script_name() |> List.to_string()
+
+    case AgentCLI.config(binary, argv) do
+      {:ok, text} ->
+        IO.binwrite(:user, text)
+
+      :error ->
+        IO.puts(:stderr, ~s({"ok":false,"error":"invalid_mcp_config","schema_version":1}))
+        System.halt(2)
+    end
+  end
+
+  def main([mode | argv]) when mode in ["--agent", "--mcp"] do
+    prepare_stdio()
+    System.halt(AgentCLI.run(mode, argv, :user, :user))
   end
 
   def main(argv) do
@@ -160,6 +183,13 @@ defmodule Mix.Tasks.Sobelow do
       :unknown_rule -> System.halt(1)
       result -> result
     end
+  end
+
+  defp prepare_stdio do
+    :code.del_path(~c".")
+    :ok = :io.setopts(:user, binary: true, encoding: :latin1)
+    Process.group_leader(self(), Process.whereis(:standard_error))
+    :logger.remove_handler(:default)
   end
 
   def run(argv) do
