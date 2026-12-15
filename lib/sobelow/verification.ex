@@ -41,7 +41,8 @@ defmodule Sobelow.Verification do
     end
   end
 
-  defp settings(opts) do
+  @doc false
+  def settings(opts) do
     true = Keyword.keyword?(opts) and length(opts) == length(Enum.uniq(Keyword.keys(opts)))
     {threshold, options} = Keyword.pop(opts, :new_finding_threshold, :low)
 
