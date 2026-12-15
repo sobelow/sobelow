@@ -27,9 +27,9 @@ defmodule Sobelow.RuleRunner do
 
   def functions(rules, fun, meta, root, scope, skips) do
     input = input(:function, fun, meta.filename, root, meta.controller?)
-    {_, {name, line}} = Variables.get_fun_declaration(fun)
 
     invoke(rules, input, meta.filename, skips, fn finding, match ->
+      {_, {name, line}} = Variables.get_fun_declaration(fun)
       finding = %{finding | scope: scope, fun_name: name, fun_line_no: line, fun_source: fun}
 
       finding =
