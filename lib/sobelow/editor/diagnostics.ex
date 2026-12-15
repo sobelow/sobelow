@@ -1,9 +1,10 @@
 defmodule Sobelow.Editor.Diagnostics do
   @moduledoc false
 
-  alias Sobelow.{Identity, Report}
+  alias Sobelow.{Identity, Incremental, Report, ScanError, Snapshot}
 
-  @options ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts workspace baseline router)a
+  @options ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts
+    workspace baseline router incremental max_cache_bytes timeout_ms)a
 
   @keys Map.new(@options, &{Atom.to_string(&1), &1})
   @levels %{"high" => :high, "medium" => :medium, "low" => :low}
@@ -20,19 +21,31 @@ defmodule Sobelow.Editor.Diagnostics do
 
   def options(_), do: [invalid: true]
 
-  def scan(root, options, snapshot, scan \\ &Sobelow.scan/1) do
+  def scan(root, options, previous, scan \\ &Sobelow.scan/1) do
     with true <- Keyword.keyword?(options) and Keyword.keys(options) -- @options == [],
          opts = Keyword.put_new(options, :router, :none),
-         {:ok, report} <- scan.([root: root, snapshot: snapshot] ++ opts) do
-      {entries(report), report.snapshot}
+         {mode, opts} when is_boolean(mode) <- Keyword.pop(opts, :incremental, false),
+         {:ok, report} <- scan.([{:root, root}, cache(mode, previous)] ++ opts) do
+      {entries(report), report.incremental || report.snapshot || true}
     else
-      _ -> {failure(root), true}
+      {:error, %ScanError{reason: :timeout_ms}} ->
+        {[warning(root, nil, nil, "Scan timed out. Increase timeout_ms and save again.")], true}
+
+      _ ->
+        {failure(root), true}
     end
   rescue
     # An editor build must survive unexpected analysis failures. Exceptions
     # can include source or configuration data, so never forward them.
     _ -> {failure(root), true}
   end
+
+  # Only the owning worker supplies cache contents. Project configuration
+  # and LSP messages can select a mode and limits, or switch back to defaults.
+  defp cache(true, %Incremental{} = previous), do: {:incremental, previous}
+  defp cache(true, _), do: {:incremental, true}
+  defp cache(false, %Snapshot{} = previous), do: {:snapshot, previous}
+  defp cache(false, previous), do: {:snapshot, previous != false}
 
   # Both adapters consume exactly the same occurrences and coverage failures.
   def entries(report) do

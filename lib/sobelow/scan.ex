@@ -77,7 +77,8 @@ defmodule Sobelow.Scan do
   def configure_request(request, project \\ %{}) do
     env = %{
       engine: :next,
-      snapshot: request.snapshot != false,
+      snapshot: request.snapshot != false or request.incremental != false,
+      incremental: request.incremental != false and request.rule_packs == [],
       root: request.root,
       app_name: Map.get(project, :app_name),
       shared_root: Map.get(project, :shared_root),
@@ -111,6 +112,9 @@ defmodule Sobelow.Scan do
   end
 
   def next?, do: match?(%{env: %{engine: :next}}, Process.get(@options_key))
+
+  def incremental?,
+    do: match?(%{env: %{engine: :next, incremental: true}}, Process.get(@options_key))
 
   def warn(message, status \\ :warning, file \\ nil) do
     if next?() do

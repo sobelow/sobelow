@@ -16,7 +16,11 @@ defmodule Sobelow.Request do
   or `include_scripts: true` to expand discovery. Exclude individual paths
   with `ignore_files`. Supply a reviewed `baseline` path independently from
   `skip`. The optional `as_of` date overrides the UTC date for review expiry.
-  Use `snapshot: true` or a previous `Sobelow.Snapshot` for repeated scans.
+  Use `snapshot: true` for file-local reuse or `incremental: true` for
+  dependency-aware reuse. Pass the corresponding cache from a previous
+  report in place of `true`. These modes are mutually exclusive.
+  With `incremental`, `max_cache_bytes` limits the returned cache. For
+  any scan, `timeout_ms` limits analysis time. Both default to `:infinity`.
   Pass trusted, precompiled `Sobelow.RulePack` modules in `rule_packs`.
 
       request = %Sobelow.Request{root: ".", only: ["Traversal"], exit: :high}
@@ -30,6 +34,9 @@ defmodule Sobelow.Request do
             baseline: nil,
             workspace: false,
             snapshot: false,
+            incremental: false,
+            max_cache_bytes: :infinity,
+            timeout_ms: :infinity,
             as_of: nil,
             only: [],
             ignore: [],
@@ -50,11 +57,44 @@ defmodule Sobelow.Request do
   def new!(input), do: elem(prepare!(input), 0)
 
   @doc false
-  def prepare!(%__MODULE__{} = request) do
+  def prepare!(input) do
+    request = validate!(input)
+    {request, select!(request)}
+  end
+
+  @doc false
+  def validate!(%__MODULE__{} = request) do
     for {key, value} <- Map.from_struct(request) do
       unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
     end
 
+    if request.snapshot != false and request.incremental != false,
+      do: raise(ScanError, "Choose either snapshot or incremental")
+
+    if request.max_cache_bytes != :infinity and request.incremental == false,
+      do: raise(ScanError, "max_cache_bytes requires incremental")
+
+    request
+  end
+
+  def validate!(opts) when is_list(opts) do
+    unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
+      raise ScanError, "Expected a keyword list with unique options"
+    end
+
+    defaults = %__MODULE__{}
+
+    for {key, _} <- opts, not Map.has_key?(Map.from_struct(defaults), key) do
+      raise ScanError, "Unknown scan option #{key}"
+    end
+
+    validate!(struct!(defaults, opts))
+  end
+
+  def validate!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+
+  @doc false
+  def select!(request) do
     unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
 
     external = Sobelow.RulePack.Registry.register!(request.rule_packs)
@@ -70,27 +110,19 @@ defmodule Sobelow.Request do
     if selected == [] and selected_external == [],
       do: raise(ScanError, "Scan options select no active checks")
 
-    {request, selected_external}
+    selected_external
   end
-
-  def prepare!(opts) when is_list(opts) do
-    unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
-      raise ScanError, "Expected a keyword list with unique options"
-    end
-
-    defaults = %__MODULE__{}
-
-    for {key, _} <- opts, not Map.has_key?(Map.from_struct(defaults), key) do
-      raise ScanError, "Unknown scan option #{key}"
-    end
-
-    prepare!(struct!(defaults, opts))
-  end
-
-  def prepare!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
   defp valid?(:snapshot, value),
     do: is_boolean(value) or match?(%Sobelow.Snapshot{projects: p} when is_map(p), value)
+
+  defp valid?(:incremental, value),
+    do: is_boolean(value) or match?(%Sobelow.Incremental{projects: p} when is_map(p), value)
+
+  defp valid?(:max_cache_bytes, value),
+    do: value == :infinity or (is_integer(value) and value >= 0)
+
+  defp valid?(:timeout_ms, value), do: value == :infinity or value in 0..4_294_967_295
 
   defp valid?(:as_of, value), do: is_nil(value) or match?(%Date{}, value)
   defp valid?(:baseline, value), do: is_nil(value) or path?(value)

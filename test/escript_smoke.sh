@@ -282,6 +282,11 @@ elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
 elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
 elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs --filters ./sobelow
 
+# Compare both project shapes with fresh scans on every supported runtime.
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
+  bench/incremental/edits.exs 98 64
+
 python3 bench/editor/measure.py --smoke
+python3 bench/editor/measure.py --smoke --incremental
 
 printf 'Escript smoke checks passed\n'

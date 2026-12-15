@@ -98,6 +98,27 @@ For the standalone server, pass the equivalent JSON object as
 | `include_mix_tasks`, `include_scripts` | Include Mix tasks or scripts. Both default to false. |
 | `router` | Specify a router path. Automatic discovery runs by default with missing-router warnings silenced. |
 | `workspace` | Scan conventional umbrella children under `apps/*` and the shared root. Defaults to false. |
+| `incremental` | Reuse caller evidence and function results after checking current dependencies. Defaults to false. |
+| `max_cache_bytes` | Limit the returned incremental cache per root. Requires `incremental: true`. Zero retains nothing. |
+| `timeout_ms` | Stop a scan after this many milliseconds and show a coverage warning. Zero expires immediately. |
+
+To try incremental analysis with a 64 MiB cache per root and a ten-second
+deadline, put this entry in the Mix project options.
+
+```elixir
+sobelow: [incremental: true, max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+```
+
+Use this JSON object as the standalone client's `initializationOptions`.
+
+```json
+{"incremental": true, "max_cache_bytes": 67108864, "timeout_ms": 10000}
+```
+
+Both limits are unlimited when omitted. Eviction makes a later save
+repeat work. It leaves coverage intact. A deadline applies to the scan
+itself, including the initial cold scan. Choose it with enough time for
+that first run. After a timeout the next save starts cold.
 
 Paths are relative to the project root. Restart the client after changing
 settings. A filtered or suppressed finding loses its evidence entries too.
@@ -189,13 +210,16 @@ positions. Every scan rechecks the project, including links across files.
 Large projects can take a second or more per save. The standalone server
 combines queued saves and discards results from superseded scans.
 
-Sobelow keeps a content-keyed snapshot in memory. It never writes the
-snapshot to disk. Removing a standalone workspace folder or stopping its
-server discards the snapshot. The Mix compiler releases its cache when the
-ElixirLS server process exits. Closing a single buffer leaves the project
-active.
+By default Sobelow keeps a content-keyed snapshot of file-local inputs.
+The [incremental option](usage-rules.md#repeated-library-scans) also retains
+dependency information and function results. Both caches stay in memory.
+The byte limit covers the returned cache. Working memory, concurrent roots
+and the editor itself can require more. Removing a standalone workspace
+folder or stopping its server discards its cache. The Mix compiler releases
+its cache when the ElixirLS server process exits. Closing a single buffer
+leaves the project active.
 
 Use trusted source trees. Parsing can intern atoms for the lifetime of the
 VM. Diagnostics sent to the editor include paths, names and evidence
 labels. Sobelow omits source snippets, configuration values, exception
-payloads and snapshots from editor messages.
+payloads and cache contents from editor messages.

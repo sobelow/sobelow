@@ -28,7 +28,11 @@ end
 """
 
 
-def generate(root, files):
+def generate(root, files, incremental):
+    options = (
+        "[incremental: true, max_cache_bytes: 67108864, timeout_ms: 30000]"
+        if incremental else "[]"
+    )
     (root / "mix.exs").write_text(
         """defmodule Demo.MixProject do
   use Mix.Project
@@ -37,6 +41,7 @@ def generate(root, files):
       app: :demo,
       version: "0.1.0",
       compilers: compilers(),
+      sobelow: OPTIONS,
       deps: [
         {:sobelow, path: System.fetch_env!("SOBELOW_PATH"), only: [:dev, :test], runtime: false}
       ]
@@ -51,7 +56,7 @@ def generate(root, files):
     end
   end
 end
-"""
+""".replace("OPTIONS", options)
     )
     lib = root / "lib"
     lib.mkdir()
@@ -172,7 +177,7 @@ def rss(server):
     return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(server.pid)])) / 1024
 
 
-def initialize(server, folder, doc, elixir_ls):
+def initialize(server, folder, doc, elixir_ls, incremental):
     capabilities = {"textDocument": {"publishDiagnostics": {"relatedInformation": True}}}
     send(
         server,
@@ -182,6 +187,10 @@ def initialize(server, folder, doc, elixir_ls):
             rootUri=folder["uri"],
             workspaceFolders=[folder],
             capabilities=capabilities,
+            initializationOptions=(
+                {"incremental": True, "max_cache_bytes": 67108864, "timeout_ms": 30000}
+                if incremental and not elixir_ls else {}
+            ),
         ),
         id=1,
     )
@@ -270,11 +279,11 @@ def check_changes(server, root, elixir_ls, position):
             )
 
 
-def exercise(server, root, saves, elixir_ls, position, smoke):
+def exercise(server, root, saves, elixir_ls, position, smoke, incremental):
     file = root / "lib/entry.ex"
     doc = {"uri": file.as_uri()}
     folder = {"name": "demo", "uri": root.as_uri()}
-    before, start = initialize(server, folder, doc, elixir_ls)
+    before, start = initialize(server, folder, doc, elixir_ls, incremental)
     cold = (helper(server, root, True, position, elixir_ls) - start) * 1000
     times = []
     for version in range(2, saves + 2):
@@ -320,10 +329,10 @@ def timeout(*_):
     raise TimeoutError("server did not return expected diagnostics")
 
 
-def measure(files, saves, els, position, source, smoke):
+def measure(files, saves, els, position, source, smoke, incremental):
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
-        generate(root, files)
+        generate(root, files, incremental)
         env = dict(os.environ, MIX_ENV="test")
         command = [REPO / "sobelow", "--lsp"]
         if els:
@@ -351,7 +360,7 @@ def measure(files, saves, els, position, source, smoke):
         ) as server:
             try:
                 signal.alarm(300)
-                return exercise(server, root, saves, els, position, smoke)
+                return exercise(server, root, saves, els, position, smoke, incremental)
             finally:
                 signal.alarm(0)
                 if server.returncode is None:
@@ -367,6 +376,9 @@ def main():
     parser.add_argument("--saves", type=int, default=20)
     parser.add_argument(
         "--smoke", action="store_true", help="check changes and recovery on a two-file app"
+    )
+    parser.add_argument(
+        "--incremental", action="store_true", help="enable dependency-aware reuse in both editors"
     )
     args = parser.parse_args()
     if args.smoke:
@@ -388,7 +400,9 @@ def main():
         for files in args.files:
             for els in servers:
                 name = "ElixirLS" if els else "standalone"
-                metrics = measure(files, args.saves, els, position, source, args.smoke)
+                metrics = measure(
+                    files, args.saves, els, position, source, args.smoke, args.incremental
+                )
                 if args.smoke:
                     print(name, "editor checks passed", flush=True)
                 else:

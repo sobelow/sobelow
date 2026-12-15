@@ -13,9 +13,9 @@ For local diagnostics on save, see the [editor benchmarks](editor/README.md).
 They compare save latency and memory use for the Mix compiler under
 ElixirLS and the standalone language server on generated projects.
 
-For repeated scans, see the [incremental analysis experiment](incremental/README.md).
-It compares fresh scans, snapshots and reuse of per-file checks, including
-the cost of concurrent requests and how to bound retained state.
+The [incremental analysis benchmarks](incremental/README.md) compare fresh
+scans, snapshots and reuse of per-file checks. They measure the cost of
+concurrent requests and show how to bound retained state.
 
 ## Replay the historical fixtures
 

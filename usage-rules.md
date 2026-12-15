@@ -71,6 +71,55 @@ policy.
   the current output to a saved report without running a second Mix task.
   The fallback's developer-only diff launches Mix in the current directory.
 
+### Repeated library scans
+
+`Sobelow.scan/1` starts fresh by default. Two opt-in modes let a trusted
+caller keep one immutable cache per root in memory.
+
+| Option on the first call | Pass on the next call | Work eligible for reuse |
+| --- | --- | --- |
+| `snapshot: true` | `snapshot: report.snapshot` | Successful file-local parsing and metadata |
+| `incremental: true` | `incremental: report.incremental \|\| true` | File-local work, caller evidence and built-in function results with matching dependencies |
+
+Choose one mode per request. Both read current bytes, discover additions
+and deletions, and reapply skip files, baseline reviews, display thresholds
+and exit policy. Incremental scans rebuild the definition index for each
+application. They check the definitions each caller used, including missing
+and ambiguous lookups, then recompute the evidence supplied to each file.
+An unchanged helper can gain or lose a path. A new template can replace
+a lower-priority match. Requests with [rule packs](RULE_PACKS.md) reuse
+only file-local preparation.
+
+```elixir
+opts = [root: ".", max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+{:ok, first} = Sobelow.scan([incremental: true] ++ opts)
+{:ok, second} = Sobelow.scan([incremental: first.incremental || true] ++ opts)
+{second.status, second.exit_status, second.stats.cache_bytes}
+```
+
+- Set `max_cache_bytes` on each incremental request to limit the external
+  term size of the returned cache. Entries that do not fit are evicted.
+  A zero budget retains nothing. Eviction never truncates a scan.
+  `stats.evictions` counts dropped entries. Working memory, other callers
+  and earlier generations still held by the host can increase VM memory use.
+- Any library scan accepts `timeout_ms` from 0 through 4,294,967,295.
+  A finite timeout runs the scan in a linked task and includes rule
+  registration and reporting. Zero expires immediately. Both limits
+  default to `:infinity`.
+- To cancel, start `task = Task.async(fn -> Sobelow.scan(opts) end)` and
+  call `Sobelow.cancel(task)` from the owner before awaiting the result.
+  Cancellation discards even a result that just finished. A timeout or
+  cancellation returns `{:error, %Sobelow.ScanError{exit_status: 2}}`
+  with reason `:timeout_ms` or `:cancelled` and no report.
+- Publish results only for the latest requested revision. Inspect
+  `report.status` even on success. A partial, failed or empty report has
+  `incremental: nil`. Retry with `true` or the last good cache. Sharing
+  one input between concurrent requests is safe. Drop obsolete generations.
+- Keep caches private. They may hold literals, paths and source. Never
+  deserialize a cache from disk or accept one over an editor connection.
+  These options are for the library and [editor integrations](EDITOR.md).
+  One-shot CLI scans keep no cache between invocations.
+
 ### Review individual findings
 
 `json-v2` preserves the historical hashes and adds an ID per occurrence and

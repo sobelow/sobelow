@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+  * Add opt-in `incremental: true` to `Sobelow.scan/1`, the standalone
+    language server and the ElixirLS compiler. Reuse validated caller
+    evidence and function checks across edits. Bound the returned cache
+    with `max_cache_bytes`. Library scans also accept `timeout_ms` and
+    support discarding a pending scan with `Sobelow.cancel/1`. Existing
+    defaults, report formats and historical skip hashes are unchanged.
+
   * Let library callers opt into experimental precompiled [rule packs](RULE_PACKS.md)
     for function, template and Phoenix pipeline checks. The scanner validates
     names and version requirements, and records failures in scan coverage.

@@ -8,9 +8,14 @@ defmodule Sobelow.Report do
   `status` describes input coverage (`:complete`, `:partial`, `:empty` or `:failed`).
   `exit_status` is a decision, never a call to halt the VM. 0 means pass, 1 means
   findings met the exit threshold and 2 means the scan could not satisfy policy.
+
+  `snapshot` and `incremental` are optional caller-owned caches. Renderers
+  omit both. Only complete reports can carry a `Sobelow.Incremental` cache.
+  `stats` distinguishes checks that ran from checks reused after validation.
   """
 
   alias Sobelow.{Baseline, Identity, Scan}
+  alias Sobelow.Scan.Cache
 
   defstruct [
     :root,
@@ -22,6 +27,7 @@ defmodule Sobelow.Report do
     :counts,
     :stats,
     :snapshot,
+    :incremental,
     :rules,
     :baseline,
     :inputs,
@@ -55,7 +61,7 @@ defmodule Sobelow.Report do
 
     %{
       project: %{app: app, path: path, status: status(coverage, stats), counts: coverage.counts},
-      artifacts: Sobelow.Snapshot.finish(),
+      artifacts: Cache.finish(),
       results: Enum.map(results, &mark_skip(&1, keys)),
       diagnostics: coverage.diagnostics,
       rules: rules,
@@ -122,6 +128,7 @@ defmodule Sobelow.Report do
       status: status,
       exit_status: decision(request, findings, status)
     }
+    |> Sobelow.Incremental.collect(request, segments)
   end
 
   # Compare explicit selections across checkouts without exporting custom paths.

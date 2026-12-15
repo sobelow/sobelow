@@ -18,10 +18,24 @@ defmodule Sobelow do
 
       {:ok, report} = Sobelow.scan(root: ".", only: ["Traversal"], exit: :high)
       Sobelow.Report.visible(report)
+
+  For a long-lived caller, see `Sobelow.Incremental` for dependency-aware
+  reuse, memory budgets and deadlines.
+
+      {:ok, first} = Sobelow.scan(root: ".", incremental: true)
+      Sobelow.scan(root: ".", incremental: first.incremental || true)
   """
   @spec scan(Sobelow.Request.t() | keyword()) ::
           {:ok, Sobelow.Report.t()} | {:error, Sobelow.ScanError.t()}
   defdelegate scan(request), to: Sobelow.Engine
+
+  @doc """
+  Discard a scan started by the caller with `Task.async(fn -> Sobelow.scan(opts) end)`.
+  Call this from the task owner before awaiting it. Even if the scan just
+  finished, the result is discarded and the caller receives a cancellation.
+  """
+  @spec cancel(Task.t()) :: {:error, Sobelow.ScanError.t()}
+  defdelegate cancel(task), to: Sobelow.Engine
 
   def run do
     Sobelow.Scanner.run(@submodules, @v)

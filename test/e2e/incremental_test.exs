@@ -1,10 +1,7 @@
-Code.require_file("../../bench/incremental/scan.exs", __DIR__)
-
 defmodule Sobelow.IncrementalTest do
   use ExUnit.Case, async: false
 
-  alias Sobelow.{Baseline, Report, Scan, ScanError}
-  alias Sobelow.Benchmark.Incremental
+  alias Sobelow.{Baseline, Incremental, Report, Request, Scan, ScanError}
 
   @moduletag :tmp_dir
   @helper """
@@ -41,17 +38,34 @@ defmodule Sobelow.IncrementalTest do
   defp compare(opts, {snapshot, cache} \\ {true, nil}, limits \\ []) do
     assert {:ok, fresh} = Sobelow.scan(opts)
     assert {:ok, warm} = Sobelow.scan([snapshot: snapshot] ++ opts)
-    assert {:ok, result, next} = Incremental.scan(opts, cache, limits)
+    assert {:ok, result} = Sobelow.scan([incremental: cache || true] ++ limits ++ opts)
+    assert result.snapshot == nil
 
     for report <- [warm, result] do
-      assert Map.drop(report, [:snapshot, :stats]) == Map.drop(fresh, [:snapshot, :stats])
+      assert Map.drop(report, [:snapshot, :incremental, :stats]) ==
+               Map.drop(fresh, [:snapshot, :incremental, :stats])
+
       assert Report.render(report, "json-v2") == Report.render(fresh, "json-v2")
 
       assert Map.get(report.stats, :checks_run, 0) + Map.get(report.stats, :checks_reused, 0) ==
                Map.get(fresh.stats, :checks_run, 0)
     end
 
-    {result, {warm.snapshot, next}}
+    {result, {warm.snapshot, result.incremental}}
+  end
+
+  test "the shared fixture applications preserve complete findings and coverage" do
+    for root <- Path.wildcard(Path.expand("../fixtures/apps/*", __DIR__)), File.dir?(root) do
+      opts = [root: root, strict: true, skip: true, exit: :medium]
+      {cold, state} = compare(opts)
+      {warm, _} = compare(opts, state)
+
+      if cold.status == :complete do
+        assert warm.stats.files_checked == 0
+      else
+        assert is_nil(warm.incremental)
+      end
+    end
   end
 
   test "a caller-only edit reopens an unchanged helper and keeps unrelated work", %{
@@ -71,6 +85,7 @@ defmodule Sobelow.IncrementalTest do
     {accepted, state} = compare(review, state)
     assert [%{reason: :baseline}] = accepted.suppressed
     assert accepted.stats.files_checked == 0
+    assert accepted.stats.flow_files_reused == 1
     assert accepted.stats.checks_reused == 3
     assert accepted.exit_status == 0
 
@@ -83,6 +98,7 @@ defmodule Sobelow.IncrementalTest do
     {changed, state} = compare([threshold: :high] ++ review, state)
     assert changed.stats.ast_parses == 1
     assert changed.stats.files_checked == 2
+    assert changed.stats.flow_files_evaluated == 1
     assert changed.stats.dependencies_changed == 1
     assert changed.stats.files_reused == 1
     assert changed.baseline.changed == [finding.semantic_id]
@@ -142,6 +158,7 @@ defmodule Sobelow.IncrementalTest do
     {changed, state} = compare(opts, state)
     assert [%{confidence: :low}] = changed.findings
     assert changed.stats.dependencies_changed >= 1
+    assert changed.stats.flow_files_evaluated == 1
 
     write(root, "lib/select.ex", select)
 
@@ -153,6 +170,7 @@ defmodule Sobelow.IncrementalTest do
 
     {ambiguous, state} = compare(opts, state)
     assert [%{confidence: :low}] = ambiguous.findings
+    assert ambiguous.stats.flow_files_evaluated == 1
     File.rm!(Path.join(root, "lib/conflict.ex"))
     {linked, state} = compare(opts, state)
     assert linked.findings == first.findings
@@ -164,9 +182,96 @@ defmodule Sobelow.IncrementalTest do
     write(root, "lib/helper.ex", @helper)
     {restored, state} = compare(opts, state)
     assert restored.findings == first.findings
+    assert restored.stats.flow_files_evaluated == 1
     assert restored.stats.ast_parses == 1
     {excluded, _} = compare([ignore_files: ["lib/caller.ex"]] ++ opts, state)
     assert [%{confidence: :low}] = excluded.findings
+  end
+
+  test "a local definition shadows an imported helper and leaving scope restores it", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/caller.ex", """
+    defmodule Entry do
+      use Web, :controller
+      import Store, only: [read: 1]
+      def show(_, p), do: read(p)
+    end
+    """)
+
+    {first, state} = compare(opts)
+    assert [%{confidence: :high}] = first.findings
+    write(root, "lib/local.ex", "defmodule Entry do\n def read(p), do: p\nend")
+    {shadowed, state} = compare(opts, state)
+    assert shadowed.stats.flow_files_evaluated == 1
+    assert [%{confidence: :low}] = shadowed.findings
+    {restored, _} = compare([ignore_files: ["lib/local.ex"]] ++ opts, state)
+    assert restored.findings == first.findings
+  end
+
+  test "replayed evidence preserves first paths, URL ceilings and the loss of the last caller", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/alpha.ex", """
+    defmodule Alpha do
+      use Phoenix.LiveView
+      def handle_params(params, _, _), do: Store.read(params["path"])
+    end
+    """)
+
+    write(
+      root,
+      "lib/caller.ex",
+      String.replace(@caller, "Store.read(p)", "{Store.read(p), Store.read(p)}")
+    )
+
+    write(root, "lib/last.ex", String.replace(@caller, "Entry", "Last"))
+    {first, state} = compare(opts)
+    assert [%{confidence: :high, code_flows: [url, request]}] = first.findings
+    assert first.stats.flow_files_evaluated == 3
+    File.rm!(Path.join(root, "lib/caller.ex"))
+    {next, state} = compare(opts, state)
+    assert [%{confidence: :high, code_flows: [^url, replacement]}] = next.findings
+    assert next.stats.flow_files_reused == 2
+    assert replacement != request
+
+    File.rename!(Path.join(root, "lib/alpha.ex"), Path.join(root, "lib/z.ex"))
+    {renamed, state} = compare(opts, state)
+    assert [%{code_flows: [^replacement, moved]}] = renamed.findings
+    assert renamed.stats.flow_files_reused == 1
+    assert renamed.stats.flow_files_evaluated == 1
+    File.rm!(Path.join(root, "lib/last.ex"))
+    {capped, state} = compare(opts, state)
+    assert [%{confidence: :low, code_flows: [^moved]}] = capped.findings
+    assert capped.exit_status == 0
+    File.rm!(Path.join(root, "lib/z.ex"))
+    {last, _} = compare(opts, state)
+    assert [%{confidence: :low, code_flows: []}] = last.findings
+  end
+
+  test "a private literal summary reflects all visits across cached and edited callers", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/helper.ex", """
+    defmodule Store do
+      def read(value), do: open(value)
+      defp open(path), do: File.read(path)
+    end
+    """)
+
+    write(root, "lib/caller.ex", constant())
+    {fixed, state} = compare(opts)
+    assert [%{evidence: :literal_argument}] = fixed.findings
+    write(root, "lib/last.ex", String.replace(@caller, "read(p)", "read(Unknown.value())"))
+    {unknown, state} = compare(opts, state)
+    assert [%{evidence: :unresolved}] = unknown.findings
+    assert unknown.stats.flow_files_reused == 1
+    File.rm!(Path.join(root, "lib/last.ex"))
+    {again, _} = compare(opts, state)
+    assert again.findings == fixed.findings
   end
 
   test "a new template, a removed assign and rule changes cannot reuse a render", %{
@@ -190,8 +295,19 @@ defmodule Sobelow.IncrementalTest do
     write(root, template, "{raw(@name)}")
     {linked, state} = compare(opts, state)
     assert Enum.any?(linked.findings, &(&1.evidence == :template_assignment))
+    assert linked.stats.files_checked == 1
+    assert linked.stats.dependencies_changed == 1
+    write(root, "lib/unrelated.html.heex", "{@name}")
     {warm, state} = compare(opts, state)
     assert warm.stats.files_checked == 0
+    preferred = "lib/page_html/show.html.eex"
+    write(root, preferred, "<%= @name %>")
+    {replaced, state} = compare(opts, state)
+    assert replaced.stats.files_checked == 1
+    refute Enum.any?(replaced.findings, &(&1.evidence == :template_assignment))
+    File.rm!(Path.join(root, preferred))
+    {restored, state} = compare(opts, state)
+    assert restored.findings == linked.findings
     write(root, template, "{raw(@other)}")
     {changed, state} = compare(opts, state)
     refute Enum.any?(changed.findings, &(&1.evidence == :template_assignment))
@@ -227,6 +343,39 @@ defmodule Sobelow.IncrementalTest do
     assert after_edit.findings == []
   end
 
+  test "cached project headers keep declaration defaults and imports in scope", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/helper.ex", ~S"""
+    defmodule Store do
+      def read(prefix \\ :plain, raw, mode \\ :json)
+      def read(_prefix, raw, _mode), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
+      def other(raw, _mode \\ :plain), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
+    end
+    """)
+
+    caller = """
+    defmodule Entry do
+      use Web, :controller
+      import Store, only: [read: 2, other: 1]
+      def show(_, params), do: read(:prefix, params["item"])
+    end
+    """
+
+    opts = Keyword.put(opts, :only, ["Misc.BinToTerm"])
+    write(root, "lib/caller.ex", caller)
+    {first, state} = compare(opts)
+    assert [%{vuln_line_no: 3}] = first.findings
+    {cached, state} = compare(opts, state)
+    assert cached.stats.files_checked == 0
+    assert cached.findings == first.findings
+    write(root, "lib/caller.ex", String.replace(caller, "read(:prefix, ", "other("))
+    {changed, _} = compare(opts, state)
+    assert changed.stats.files_checked == 1
+    assert [%{vuln_line_no: 4}] = changed.findings
+  end
+
   test "a helper return value changes the event evidence in an unedited inline render", %{
     tmp_dir: root,
     opts: opts
@@ -248,6 +397,54 @@ defmodule Sobelow.IncrementalTest do
     {edited, _} = compare(opts, state)
     assert edited.stats.dependencies_changed == 1
     assert [%{code_flows: []}] = edited.findings
+  end
+
+  test "external LiveView templates receive fresh assignments from cached callers", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/page_live.ex", """
+    defmodule PageLive do
+      use Phoenix.LiveView
+      def handle_event("preview", payload, socket) do
+        {:noreply, assign(socket, :title, Other.echo(payload["name"]))}
+      end
+    end
+    """)
+
+    write(root, "lib/page_live.html.heex", "{raw(@title)}")
+    opts = Keyword.put(opts, :only, ["XSS.Raw"])
+    {first, state} = compare(opts)
+    assert [%{evidence: :event_path, code_flows: [_]}] = first.findings
+    {warm, state} = compare(opts, state)
+    assert warm.stats.files_checked == 0
+    assert warm.stats.checks_run == 1
+    write(root, "lib/other.ex", "defmodule Other do\n def echo(_), do: 0\nend")
+    {changed, _} = compare(opts, state)
+    assert changed.stats.flow_files_reused == 1
+    assert changed.stats.flow_files_evaluated == 1
+    assert [%{code_flows: []}] = changed.findings
+  end
+
+  test "moving identical sources to another root and then removing them leaves no stale work", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    {_, state} = compare(opts)
+    other = Path.join(root, "copy")
+    project(other)
+    opts = Keyword.put(opts, :root, other)
+    {moved, state} = compare(opts, state)
+    assert moved.stats.files_checked == 3
+    assert moved.stats.flow_files_evaluated == 1
+    refute Map.has_key?(moved.stats, :checks_reused)
+    File.rm_rf!(Path.join(other, "lib"))
+    File.mkdir!(Path.join(other, "lib"))
+    {empty, {_, nil}} = compare(opts, state)
+    assert empty.status == :empty
+    assert empty.exit_status == 2
+    assert empty.findings == []
+    assert empty.stats.cache_bytes == 0
   end
 
   test "same-named modules stay isolated and removed children leave the next generation", %{
@@ -277,27 +474,102 @@ defmodule Sobelow.IncrementalTest do
     assert [%{path: "apps/a/lib/helper.ex", confidence: :high}] = left.findings
   end
 
-  test "a cache budget evicts the generation without shortening the scan", %{opts: opts} do
+  test "the byte budget keeps useful rows, including when the next scan has different limits", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    {_, state} = compare(opts)
+    {warm, state} = compare(opts, state)
+    limit = warm.stats.cache_bytes - 1
+    {limited, {_, cache} = state} = compare(opts, state, max_cache_bytes: limit)
+    assert %Incremental{} = cache
+    assert limited.stats.cache_bytes == :erlang.external_size(cache)
+    assert limited.stats.cache_bytes <= limit
+    assert limited.stats.evictions > 0
+    {again, state} = compare(opts, state, max_cache_bytes: limit)
+    assert again.stats.checks_reused == 3
+    assert again.stats.cache_bytes <= limit
+    write(root, "lib/caller.ex", constant())
+    {changed, state} = compare(opts, state, max_cache_bytes: div(limit, 2))
+    assert changed.stats.cache_bytes <= div(limit, 2)
+    assert changed.stats.files_checked == 2
+    {unlimited, _} = compare(opts, state)
+    assert unlimited.stats.evictions == 0
+    assert unlimited.findings == changed.findings
+  end
+
+  test "the request struct and all renderers keep cached literals private", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    write(root, "lib/other.ex", """
+    defmodule Other do
+      # sobelow_skip [bad]
+      def echo(_), do: "CANARY_INCREMENTAL"
+    end
+    """)
+
+    request = struct!(Request, [incremental: true] ++ opts)
+    assert {:ok, first} = Sobelow.scan(request)
+    refute inspect(first.incremental) =~ "CANARY_INCREMENTAL"
+    assert {:ok, second} = Sobelow.scan(%{request | incremental: first.incremental})
+    assert second.stats.checks_reused == 3
+    assert [%{status: :invalid_directive}] = second.diagnostics
+    assert {:ok, fresh} = Sobelow.scan(opts)
+    assert fresh.incremental == nil
+
+    for format <- ~w(txt json github sarif json-v2 compact flycheck quiet) do
+      output = Report.render(second, format, verbose: true)
+      assert output == Report.render(fresh, format, verbose: true)
+      refute to_string(output) =~ "CANARY_INCREMENTAL"
+    end
+  end
+
+  test "a zero budget evicts everything without shortening the scan", %{opts: opts} do
     {first, state} = compare(opts)
     assert first.stats.cache_bytes > 0
     {evicted, {_, nil} = state} = compare(opts, state, max_cache_bytes: 0)
-    assert evicted.stats.evictions == 1
+    assert evicted.stats.evictions > 1
     assert evicted.stats.cache_bytes == 0
     assert evicted.status == :complete
     {cold, _} = compare(opts, state)
     assert cold.stats.files_checked == 3
     assert cold.stats.ast_parses == first.stats.ast_parses
-    assert_raise ArgumentError, fn -> Incremental.scan(opts, nil, max_cache_bytes: -1) end
-    assert_raise ArgumentError, fn -> Incremental.scan(opts, nil, timeout_ms: 1.5) end
+  end
 
-    assert_raise ArgumentError, fn ->
-      Incremental.scan(opts, nil, timeout_ms: 1, timeout_ms: 2)
+  test "a deadline covers ordinary scans and preserves validation failures", %{opts: opts} do
+    Process.flag(:trap_exit, true)
+
+    assert {:error, %ScanError{reason: :timeout_ms, value: 0}} =
+             Sobelow.scan([timeout_ms: 0] ++ opts)
+
+    assert {:error, %ScanError{reason: :invalid_request}} =
+             Sobelow.scan([timeout_ms: 5000, baseline: "missing"] ++ opts)
+
+    assert {:ok, report} = Sobelow.scan([timeout_ms: 5000] ++ opts)
+    assert report.status == :complete
+    assert is_nil(report.incremental)
+    refute_receive {:EXIT, _, :normal}
+  end
+
+  test "invalid cache and deadline options fail before analysis", %{opts: opts} do
+    for invalid <- [
+          [incremental: true, snapshot: true],
+          [incremental: :on],
+          [incremental: %Sobelow.Snapshot{}],
+          [incremental: true, max_cache_bytes: -1],
+          [max_cache_bytes: 1],
+          [timeout_ms: 1.5],
+          [timeout_ms: 4_294_967_296],
+          [timeout_ms: 1, timeout_ms: 2]
+        ] do
+      assert {:error, %ScanError{reason: :invalid_request}} = Sobelow.scan(invalid ++ opts)
     end
   end
 
-  test "a stale snapshot schema discards its associated checks", %{opts: opts} do
+  test "a stale cache version discards its associated checks", %{opts: opts} do
     {_, {snapshot, cache}} = compare(opts)
-    obsolete = %{cache | snapshot: %{cache.snapshot | version: :obsolete}}
+    obsolete = %{cache | version: :obsolete}
     {cold, _} = compare(opts, {snapshot, obsolete})
     assert cold.stats.files_checked == 3
     refute Map.has_key?(cold.stats, :checks_reused)
@@ -349,7 +621,10 @@ defmodule Sobelow.IncrementalTest do
     {failed, {_, nil}} = compare(opts, good)
     assert failed.status == :failed
     assert failed.exit_status == 2
-    assert {:error, %ScanError{}} = Incremental.scan([baseline: "missing"] ++ opts, cache)
+
+    assert {:error, %ScanError{}} =
+             Sobelow.scan([incremental: cache, baseline: "missing"] ++ opts)
+
     project(root)
     write(root, "lib/caller.ex", constant())
     {recovered, _} = compare(opts, good)
@@ -390,7 +665,7 @@ defmodule Sobelow.IncrementalTest do
       do: %{id: "Gate/wait", name: "Gate.Wait", description: "Wait", inputs: [:function]}
 
     def check(%{path: "lib/helper.ex"}) do
-      send(__MODULE__, {:checking, Scan.current()})
+      send(__MODULE__, {:checking, Scan.current(), self()})
 
       receive do
         :continue -> []
@@ -400,6 +675,68 @@ defmodule Sobelow.IncrementalTest do
     def check(_), do: []
   end
 
+  defmodule WaitingPack do
+    def manifest do
+      send(__MODULE__, {:registering, self()})
+
+      receive do
+        :continue -> %{}
+      end
+    end
+  end
+
+  test "the deadline includes rule registration and stops the isolated process", %{opts: opts} do
+    true = Process.register(self(), WaitingPack)
+    request = [timeout_ms: 200, rule_packs: [WaitingPack]] ++ opts
+    task = Task.async(fn -> Sobelow.scan(request) end)
+    assert_receive {:registering, worker}, 5000
+    assert {:error, %ScanError{reason: :timeout_ms, value: 200}} = Task.await(task)
+    refute Process.alive?(worker)
+  end
+
+  defmodule Dynamic do
+    def manifest, do: %{namespace: "Dynamic", sobelow: ">= 0.0.0", rules: [__MODULE__]}
+
+    def definition,
+      do: %{id: "Dynamic/state", name: "Dynamic.State", description: "State", inputs: [:function]}
+
+    def check(%{path: "lib/helper.ex", ast: ast}) do
+      case Agent.get(__MODULE__, & &1) do
+        :fail -> raise "CANARY_PACK"
+        :clear -> []
+        :flag -> [%Sobelow.Rule.Match{node: ast, confidence: :high}]
+      end
+    end
+
+    def check(_), do: []
+  end
+
+  test "trusted pack callbacks run on every scan, including after an external state change", %{
+    opts: opts
+  } do
+    start_supervised!(%{
+      id: Dynamic,
+      start: {Agent, :start_link, [fn -> :clear end, [name: Dynamic]]}
+    })
+
+    {_, state} = compare(opts)
+    custom = Keyword.merge(opts, rule_packs: [Dynamic], only: ["Traversal.FileModule", "Dynamic"])
+    {clear, state} = compare(custom, state)
+    assert clear.stats.snapshot_hits > 0
+    refute Map.has_key?(clear.stats, :checks_reused)
+    Agent.update(Dynamic, fn _ -> :flag end)
+    {flagged, state} = compare(custom, state)
+    assert Enum.any?(flagged.findings, &(&1.rule == Dynamic))
+    refute Map.has_key?(flagged.stats, :flow_files_reused)
+    Agent.update(Dynamic, fn _ -> :fail end)
+    {failed, {_, nil}} = compare(custom, state)
+    assert failed.status == :partial
+    refute inspect(failed.diagnostics) =~ "CANARY_PACK"
+    {back, _} = compare(opts, state)
+    assert back.findings == clear.findings
+    assert back.stats.files_checked == 3
+  end
+
   test "cancellation during a check and a deadline cannot return a previous success", %{
     tmp_dir: root,
     opts: opts
@@ -407,17 +744,27 @@ defmodule Sobelow.IncrementalTest do
     {_, {_, cache} = good} = compare(opts)
     true = Process.register(self(), Gate)
     blocked = Keyword.merge(opts, rule_packs: [Gate], only: ["Gate"])
-    task = Task.async(fn -> Incremental.scan(blocked, cache) end)
-    assert_receive {:checking, table}, 5000
 
-    assert {:error, %{status: :failed, exit_status: 2, reason: :cancelled}} =
-             Incremental.cancel(task)
+    for timeout <- [:infinity, 5000] do
+      task =
+        Task.async(fn -> Sobelow.scan([incremental: cache, timeout_ms: timeout] ++ blocked) end)
 
-    refute Process.alive?(task.pid)
-    assert :ets.info(table) == :undefined
+      assert_receive {:checking, table, worker}, 5000
+      owner = :ets.info(table, :owner)
+      owner_ref = Process.monitor(owner)
+      worker_ref = Process.monitor(worker)
+
+      assert {:error, %{status: :failed, exit_status: 2, reason: :cancelled}} =
+               Sobelow.cancel(task)
+
+      refute Process.alive?(task.pid)
+      assert_receive {:DOWN, ^owner_ref, :process, ^owner, _}, 5000
+      assert_receive {:DOWN, ^worker_ref, :process, ^worker, _}, 5000
+      assert :ets.info(table) == :undefined
+    end
 
     assert {:error, %{status: :failed, exit_status: 2, reason: :timeout_ms, value: 25}} =
-             Incremental.scan(blocked, cache, timeout_ms: 25)
+             Sobelow.scan([incremental: cache, timeout_ms: 25] ++ blocked)
 
     write(root, "lib/caller.ex", constant())
     {recovered, _} = compare(opts, good, timeout_ms: 5000)
@@ -429,13 +776,13 @@ defmodule Sobelow.IncrementalTest do
     opts: opts
   } do
     {_, {_, cache} = good} = compare(opts)
-    stale = Task.async(fn -> Incremental.scan(opts, cache) end)
+    stale = Task.async(fn -> Sobelow.scan([incremental: cache] ++ opts) end)
     monitor = Process.monitor(stale.pid)
     assert_receive {:DOWN, ^monitor, :process, _, _}, 5000
     write(root, "lib/caller.ex", constant())
     {current, _} = compare(opts, good)
     assert current.exit_status == 0
-    assert {:error, %{reason: :cancelled}} = Incremental.cancel(stale)
-    refute_received {_, {:ok, _, _}}
+    assert {:error, %{reason: :cancelled}} = Sobelow.cancel(stale)
+    refute_received {_, {:ok, _}}
   end
 end

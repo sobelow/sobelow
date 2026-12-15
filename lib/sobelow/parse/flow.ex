@@ -1,6 +1,8 @@
 defmodule Sobelow.Parse.Flow do
   @moduledoc false
 
+  alias Sobelow.Incremental
+  alias Sobelow.Incremental.Flows
   alias Sobelow.Parse.Flow.{Eval, Index, LiveView}
   alias Sobelow.Parse.Metadata
   alias Sobelow.Scan.Packed
@@ -177,11 +179,15 @@ defmodule Sobelow.Parse.Flow do
 
   defp evaluate(files, entries) do
     Index.with_functions(files, fn functions ->
-      entries
-      |> Enum.sort_by(& &1.entry)
-      |> Enum.reduce({%{}, %{}}, fn fun, acc ->
-        Eval.entry(Packed.read(fun.value), functions, acc)
-      end)
+      entries = Enum.sort_by(entries, & &1.entry)
+
+      if Sobelow.Scan.incremental?() and Incremental.reliable?() do
+        Flows.evaluate(files, entries, functions)
+      else
+        Enum.reduce(entries, {%{}, %{}}, fn fun, acc ->
+          Eval.entry(Packed.read(fun.value), functions, acc)
+        end)
+      end
     end)
   end
 

@@ -36,6 +36,9 @@ lib/
     evidence.ex             Argument-specific confidence and its basis
     identity.ex, baseline.ex  Semantic IDs and explicit versioned reviews
     snapshot.ex             Caller-owned, content-keyed local artifacts
+    incremental.ex          Opt-in dependency validation and function result reuse
+    incremental/            Entry-file evidence and returned cache budget
+    scan/cache.ex           Project-local storage shared by the two cache modes
     render/                 Legacy fields, machine formats and versioned JSON
     scan.ex                 Scan-local cache, settings, diagnostics and statistics
     scan/source_tree.ex     Source enumeration, cycle detection and unreadable paths
@@ -232,8 +235,15 @@ These are the invariants the crash-class bug fixes established. Preserve them.
 
 The library never halts, mutates application settings or writes files. Record
 diagnostics in the scan and let `Report` evaluate strictness. Rebuild links
-and policy on every invocation. Cache only successful file-local artifacts
-and bump the snapshot schema when their shape or meaning changes.
+and policy on every invocation. Snapshots hold only successful file-local
+artifacts. Bump their schema when the shape or meaning changes.
+
+In incremental mode, track all cross-file reads, including failed lookups.
+Keep definition resolution behind `Flow.Index` and template access behind
+the metadata callback. A new input to a built-in function rule needs a
+corresponding cache dependency or a full evaluation. Bump the incremental
+schema when the cache contract changes. Test an edit and its reversal against
+fresh scans. Keep results before historical skips and review decisions.
 
 ## Fingerprints and skips
 

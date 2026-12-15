@@ -178,6 +178,50 @@ defmodule Sobelow.EditorTest do
     refute_received {:publish, _, _}
   end
 
+  test "an incremental worker rechecks the newest save before publishing", ctx do
+    parent = self()
+    publish = fn uri, items -> send(parent, {:publish, uri, items}) end
+
+    scan = fn options ->
+      {:ok, report} = result = Sobelow.scan(options)
+      send(parent, {:ready, self(), options[:incremental] == true, report.stats})
+
+      receive do
+        :release -> result
+      end
+    end
+
+    options = [root: ctx.root, incremental: true, timeout_ms: 5000, max_cache_bytes: 1_000_000]
+    workspace = Workspace.open(options, true, publish, scan)
+    assert_receive {:ready, worker, true, _}, 5000
+    Workspace.refresh(workspace)
+    send(worker, :release)
+    assert_receive {:ready, ^worker, false, stats}, 5000
+    assert stats.files_reused == 2
+    assert stats.flow_files_reused == 1
+    assert stats.cache_bytes <= 1_000_000
+    File.rm!(ctx.caller)
+    Workspace.refresh(workspace)
+    send(worker, :release)
+    assert_receive {:ready, ^worker, false, changed}, 5000
+    assert changed.dependencies_changed == 1
+    refute_received {:publish, _, _}
+    send(worker, :release)
+    assert_receive {:publish, uri, [diagnostic]}, 5000
+    assert uri == Diagnostics.uri(ctx.helper)
+    assert diagnostic.message =~ "low confidence"
+    Workspace.close(workspace)
+    assert_receive {:publish, ^uri, []}
+  end
+
+  test "LSP initialization accepts incremental limits and reports a deadline safely", ctx do
+    server = start_server(ctx.root, true, false, %{incremental: true, timeout_ms: 0})
+    uri = Diagnostics.uri(Path.join(ctx.root, "mix.exs"))
+    assert %{^uri => [%{"code" => "coverage", "message" => message}]} = publications(server, 1)
+    assert message =~ "timed out"
+    stop_server(server, 1)
+  end
+
   test "loss of mix.exs replaces findings with a warning, and creation starts a fresh scan",
        ctx do
     server = start_server(ctx.root)

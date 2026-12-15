@@ -12,7 +12,7 @@ defmodule Sobelow.Snapshot do
   """
 
   alias Sobelow.Scan
-  alias Sobelow.Scan.Packed
+  alias Sobelow.Scan.{Cache, Packed}
 
   # Bump the schema when the shape or meaning of a local artifact changes.
   @version {5, System.version(), System.otp_release()}
@@ -21,42 +21,10 @@ defmodule Sobelow.Snapshot do
   @opaque t :: %__MODULE__{}
 
   @doc false
-  def with_previous(
-        %{snapshot: %__MODULE__{version: @version, projects: projects}} = request,
-        fun
-      ) do
-    # The coordinator keeps the original immutable terms. Copying a whole
-    # snapshot into ETS and back can cost more than parsing small files.
-    key = {__MODULE__, Scan.current()}
-    Process.put(key, Map.get(projects, project(request.root, request.skip), %{}))
-
-    try do
-      fun.()
-    after
-      Process.delete(key)
-    end
-  end
-
-  def with_previous(_, fun), do: fun.()
-
-  defp previous, do: Process.get({__MODULE__, Scan.current()}, %{})
-  defp project(root, skip), do: {Path.expand(root), root, skip}
+  defdelegate with_previous(request, fun), to: Cache
 
   @doc false
-  def finish do
-    if Scan.env(:snapshot) do
-      table = Scan.current()
-      retained = :ets.select(table, [{{{:retained, :"$1"}, true}, [], [:"$1"]}])
-      cached = Map.take(previous(), retained)
-
-      items =
-        for {{:artifact, key}, value} <- :ets.match_object(table, {{:artifact, :_}, :_}),
-            into: cached,
-            do: {key, value}
-
-      {project(Scan.env(:root), Scan.env(:skip)), items}
-    end
-  end
+  defdelegate finish(), to: Cache
 
   @doc false
   def collect(%{snapshot: false}, _), do: nil
@@ -66,7 +34,7 @@ defmodule Sobelow.Snapshot do
   # Read and hash in parallel. Workers prepare changed files. Hits use the
   # coordinator's retained artifacts without sending them to a worker.
   def prepare(paths, kind, fun) do
-    cache = previous()
+    cache = Cache.previous()
 
     if map_size(cache) == 0 do
       Scan.map(paths, fun)
@@ -114,11 +82,9 @@ defmodule Sobelow.Snapshot do
   end
 
   defp reuse(key, digest, fun) do
-    table = Scan.current()
-
-    case Map.get(previous(), key) do
+    case Map.get(Cache.previous(), key) do
       {^digest, value} ->
-        :ets.insert(table, {{:retained, key}, true})
+        Cache.retain(key)
         Scan.increment(:snapshot_hits)
         {:ok, Packed.read(value)}
 
@@ -126,9 +92,17 @@ defmodule Sobelow.Snapshot do
         Scan.increment(:snapshot_misses)
 
         with {:ok, value} <- fun.() do
-          :ets.insert(table, {{:artifact, key}, {digest, Packed.new(value)}})
+          Cache.put(key, {digest, pack(key, value)})
           {:ok, value}
         end
     end
   end
+
+  # Both artifacts already contain packed scopes and definitions. A long-lived
+  # incremental caller can reuse them directly without inflating each file.
+  defp pack({kind, _}, value) when kind in [:metadata, :handoffs] do
+    if Scan.incremental?(), do: value, else: Packed.new(value)
+  end
+
+  defp pack(_, value), do: Packed.new(value)
 end
