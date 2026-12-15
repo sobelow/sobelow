@@ -34,8 +34,38 @@ defmodule Sobelow.CLIBehaviorTest do
              "SQL Injection"
 
     assert capture_io(:stderr, fn ->
-             Mix.Tasks.Sobelow.run(["--private", "--details", "Unknown"])
+             assert catch_exit(Mix.Tasks.Sobelow.run(["--private", "--details", "Unknown"])) ==
+                      {:shutdown, 1}
            end) =~ "valid module was not selected"
+  end
+
+  test "rule lookup has one structured contract for Mix and the escript" do
+    for engine <- ~w(next legacy), format <- ~w(json json-v2) do
+      args = ["--no-config", "--private", "--engine", engine, "--format", format, "--details"]
+
+      lookup = fn name ->
+        capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ [name]) end) |> Jason.decode!()
+      end
+
+      assert %{"ok" => true, "rule_id" => "SBLW019", "name" => "Traversal.FileModule"} =
+               lookup.("SBLW019")
+
+      assert lookup.("SBLW019") == lookup.("Traversal.FileModule")
+      assert lookup.("Vuln.Plug") == lookup.("Vuln.CookieRCE")
+      assert %{"ok" => true, "rule_id" => nil, "details" => doc} = lookup.("SQL")
+      assert doc =~ "SQL Injection"
+
+      error =
+        capture_io(fn ->
+          assert catch_exit(Mix.Tasks.Sobelow.run(args ++ ["PRIVATE"])) == {:shutdown, 1}
+        end)
+
+      assert Jason.decode!(error) == %{
+               "schema_version" => 1,
+               "ok" => false,
+               "error" => "unknown_rule"
+             }
+    end
   end
 
   test "an empty output path retains the selected human output format" do

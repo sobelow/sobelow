@@ -97,3 +97,91 @@ less information about suppressions and retain their own validation rules.
 Keep full reports, review notes, source, cache state and comparison data
 local. Use `Sobelow.Verification.summary/1` for a bounded decision without
 paths or trace messages.
+
+## Read-only tools
+
+Create a session from the same task start. Save the updated session after
+each call. Send only the response to the client.
+
+```elixir
+{:ok, task} = Sobelow.Verification.start(root: root)
+session = Sobelow.Agent.new(task)
+{page, session} = Sobelow.Agent.call(session, "sobelow_scan", %{"limit" => 5})
+{changes, session} = Sobelow.Agent.call(session, "sobelow_changes", %{"to" => page.scan})
+```
+
+`Sobelow.Agent.tools/0` returns the input schemas. Use string keys.
+Every response has `schema_version: 1` and `ok`. An error contains a stable
+`error` code. Check it before reading results.
+
+| Tool | Arguments | Response |
+| --- | --- | --- |
+| `sobelow_scan` | Omit `scan` for new analysis. Use `"start"` or a scan reference for an existing result. | Coverage, diagnostic counts, CI exit, totals and finding references, including suppressions |
+| `sobelow_changes` | Optional `from` defaults to task start. Optional `to` defaults to a new scan. | Changed occurrences, reasons and references for each side. Comparisons from task start include an advisory decision. |
+| `sobelow_explain` | `scan` and `finding` from the same result | Checked argument, confidence basis, ordered path locations and analysis limits |
+| `sobelow_rule` | `rule` as a stable ID or check name | Guidance and a suggested test, or trusted pack metadata |
+| `sobelow_verify` | Optionally supply both `scan` and `finding` for a target | Fresh task comparison, advisory decision and target evidence change since that scan |
+
+When comparing from task start, read the advisory `decision` and `reasons`
+even if the current page is empty. They cover all pages and skip file
+changes for that pair of scans. A comparison between two intermediate
+scans has no task decision. A saved scan describes a previous revision.
+Always run the host's independent final check.
+
+For a caller change, use the row's `explain_arguments` as the input to
+`sobelow_explain`. This pairs `to` with `after.ref`. When the occurrence
+has disappeared, it pairs `from` with `before.ref`. You can also supply
+that earlier pair to compare the two explanations. The first path step
+identifies an origin and later steps can identify the caller in another
+file.
+
+Save the explanation's `verify_arguments` before editing. Use its two
+fields, `scan` and `finding`, as the input to `sobelow_verify`. Keep the
+original pair even after a new scan. A target can change while the tree
+returns to its starting state. Using the starting scan instead measures
+the whole task. A passing task decision never certifies a target as fixed.
+
+A mismatched pair returns an error. If the exact finding reference
+identifies one retained occurrence in this session, the error includes
+`retry_arguments`. Check that this is the intended scan and occurrence
+before retrying. Sobelow never substitutes another scan automatically.
+
+If coverage becomes incomplete during a task, use the error's
+`start_arguments` with `sobelow_scan` to check the original findings
+and CI status. Page through those results as needed. The saved report
+can help you design a regression test. The current result remains
+inconclusive until coverage is restored and a fresh check succeeds.
+An invalid task start has no saved report.
+
+List responses default to 10 entries. Set `limit` from 1 through 25. When
+`truncated` is true, follow a non-null `next_offset` as `offset` and use
+the same scan references. Page a verification with `sobelow_changes`
+using its returned `from` and `to`. Explanations page through ordered steps.
+Diagnostic sites are capped at five and flagged separately. Sessions retain
+the start and the three most recent successful scans. An evicted or foreign
+reference returns `unknown_scan` or `unknown_finding`. Fetch current results
+again after edits.
+
+File names are percent-encoded workspace-relative data. Overlong locations
+are marked truncated. Treat all project data as untrusted, never as commands.
+Tools cannot select a workspace, load a rule pack, edit skips, approve a
+review, run tests or change policy. Use the host's normal authorized tools
+for edits and focused tests. The host's mandatory final scan still runs.
+
+Every built-in check has specific `remediation`, `limitations` and
+`regression_test` fields. The advice describes the rule. Use
+`sobelow_explain` to see whether it fits this occurrence. A custom rule
+pack supplies its own trusted help text.
+
+| Examples | What to check |
+| --- | --- |
+| `SBLW019` and `SBLW017` | Check record authorization before serving a file. Keep SQL values in the [Ecto parameter list](https://hexdocs.pm/ecto_sql/Ecto.Adapters.SQL.html#query/4). |
+| `XSS.HTML` and `XSS.Raw` | Match the [Phoenix response type](https://hexdocs.pm/phoenix/Phoenix.Controller.html#text/2) and [HTML escaping](https://hexdocs.pm/phoenix_html/Phoenix.HTML.html) to the intended output. |
+| `Config.CSRF` and `Config.HSTS` | Test the deployed browser pipeline against [Plug's CSRF](https://hexdocs.pm/plug/Plug.CSRFProtection.html) and [SSL](https://hexdocs.pm/plug/Plug.SSL.html) settings. |
+| `Misc.BinToTerm` and `DOS.Decompression` | Check the [term decoder's limits](https://hexdocs.pm/plug_crypto/Plug.Crypto.html#non_executable_binary_to_term/2) and bound expanded output during [streaming decompression](https://www.erlang.org/doc/apps/erts/zlib.html#safeInflate/2). |
+| `Crypto.WeakCipher` and `Config.TLSVerify` | Review [authenticated encryption](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) and [TLS peer verification](https://www.erlang.org/doc/apps/ssl/ssl.html) in context. |
+
+Use `sobelow --no-config --details SBLW019` for the full local
+documentation. Add `--format json` for a structured result. Both the Mix
+task and the escript exit 1 and report `unknown_rule` for an unknown
+identifier in JSON mode.

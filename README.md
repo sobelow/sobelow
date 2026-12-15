@@ -210,8 +210,8 @@ can use absolute paths.
   * `--include-scripts` - Also scan `.exs` under `lib/`, and source files under
   `scripts/` and `priv/`.
 
-  * `--details` or `-d` - Get finding-type details. Accepts a
-  single module name, e.g. `Config.CSRF`.
+  * `--details` or `-d` - Get documentation by category, check name
+  or rule ID, e.g. `Traversal.FileModule` or `SBLW019`.
 
   * `--all-details` - Get details of all finding-types.
 

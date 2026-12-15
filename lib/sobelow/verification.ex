@@ -113,11 +113,11 @@ defmodule Sobelow.Verification do
 
     with true <- before.build == current.build,
          {:ok, diff} <- Comparison.diff(before.data, current.data) do
-      reasons = reasons(diff, task.threshold, before.skips != current.skips)
+      policy = advisory(task, diff, current.skips)
 
       %Result{
-        decision: if(reasons == [], do: :pass, else: :needs_review),
-        reasons: reasons,
+        decision: policy.decision,
+        reasons: policy.reasons,
         comparison: diff,
         coverage: :complete,
         ci_exit: current.data.ci_exit,
@@ -129,6 +129,15 @@ defmodule Sobelow.Verification do
       false -> Result.inconclusive(:build_changed)
       {:error, reason} -> Result.inconclusive(reason, current)
     end
+  end
+
+  # Evaluate the entire comparison before filtering or paging for a tool.
+  # Only comparisons from the task's own start may use this policy.
+  @doc false
+  def advisory(task, diff, current_skips) do
+    reasons = reasons(diff, task.threshold, task.initial.skips != current_skips)
+    decision = if reasons == [], do: :pass, else: :needs_review
+    %{advisory: true, decision: decision, reasons: reasons}
   end
 
   defp reasons(diff, threshold, skips_changed?) do

@@ -99,6 +99,14 @@ defmodule Sobelow.Registry do
   def categories, do: @categories
   def names, do: @names
   def lookup(name), do: Map.get(@lookup, name)
+
+  # ID lookup is for documentation. Keep names and aliases for selection
+  # and inline skips unchanged, and never convert a caller's text to an atom.
+  def details("SBLW" <> _ = id) do
+    Enum.find(Map.keys(@parents), &(&1.id() == id))
+  end
+
+  def details(name), do: lookup(name)
   def active?(name), do: Map.has_key?(@active, name)
   def category(module), do: Map.fetch!(@parents, module)
 
