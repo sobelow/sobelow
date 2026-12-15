@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+  * Organize source checkout utilities by purpose. See the
+    [contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md)
+    for the new paths under `tools/`, `examples/` and `test/integration/`.
+    The scanner benchmark now starts at `bench/scanner/scan.exs`.
+
+  * Add `Sobelow.Report.compare/2` and [offline task verification](AGENT_INTEGRATION.md).
+    Compare observed paths, confidence and review state for active and
+    suppressed findings. Keep the task decision separate from the CI exit.
+
   * Add opt-in `incremental: true` to `Sobelow.scan/1`, the standalone
     language server and the ElixirLS compiler. Reuse validated caller
     evidence and function checks across edits. Bound the returned cache
@@ -13,7 +22,7 @@
     for function, template and Phoenix pipeline checks. The scanner validates
     names and version requirements, and records failures in scan coverage.
 
-  * Compare base and head reports locally with `bench/review.exs --markdown`
+  * Compare base and head reports locally with `tools/review/review.exs --markdown`
     in the source checkout. JSON v2 includes the baseline checksum, source
     selection and the reviewed path digest for visible findings. The
     comparison uses the head scan's CI decision and exits 2 when it cannot
@@ -366,7 +375,7 @@ fingerprints are preserved. The minimum supported Elixir remains 1.12.
     * Expanded benchmarks to seven workloads and quiet/JSON/SARIF output, with
       complete finding and output comparisons, reduction counts, and separate
       sampled VM memory. Methodology, measurements, and limits are documented in
-      `bench/README.md`; the benchmark entry point is `bench/scan.exs`.
+      `bench/README.md`; the benchmark entry point is `bench/scanner/scan.exs`.
     * Raised line coverage from 85.2% to 98.5%, with a 98% gate on the newest CI
       runtime. Coverage excludes only the test harness, documentation-only legacy
       module, and developer diff helper. Fixtures are ignored by test discovery.

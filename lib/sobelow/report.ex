@@ -14,7 +14,7 @@ defmodule Sobelow.Report do
   `stats` distinguishes checks that ran from checks reused after validation.
   """
 
-  alias Sobelow.{Baseline, Identity, Scan}
+  alias Sobelow.{Baseline, Comparison, Identity, Scan}
   alias Sobelow.Scan.Cache
 
   defstruct [
@@ -31,6 +31,7 @@ defmodule Sobelow.Report do
     :rules,
     :baseline,
     :inputs,
+    :comparison,
     rule_ids: [],
     custom_rule_descriptors: [],
     projects: [],
@@ -47,6 +48,17 @@ defmodule Sobelow.Report do
   `:verbose` for text and `:github_workspace` for GitHub annotation paths.
   """
   defdelegate render(report, format, options \\ []), to: Sobelow.Render
+
+  @doc """
+  Compare two complete, unfiltered library reports. Includes suppressed
+  occurrences. The result is versioned and JSON-encodable. No source, review
+  notes or trace messages are included. File locations remain local data.
+
+  Returns `{:ok, comparison}` or `{:error, reason}`. Compatible checkouts
+  may have different absolute roots. See `Sobelow.Verification` to bind
+  a task to one working tree and evaluate a regression policy.
+  """
+  defdelegate compare(before, current), to: Comparison
 
   @doc "Findings selected for display, in deterministic file order."
   def visible(%__MODULE__{} = report) do
@@ -103,6 +115,7 @@ defmodule Sobelow.Report do
     %__MODULE__{
       root: request.root,
       baseline: baseline,
+      comparison: Comparison.metadata(request, segments, findings, suppressed),
       inputs: %{
         baseline_sha256: baseline_sha256,
         include_scripts: request.include_scripts,

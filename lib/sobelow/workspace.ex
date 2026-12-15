@@ -1,6 +1,7 @@
 defmodule Sobelow.Workspace do
   @moduledoc false
 
+  alias Sobelow.Scan.Inputs
   alias Sobelow.ScanError
 
   def projects(%{workspace: false} = request), do: [{request, :single, "."}]
@@ -9,13 +10,13 @@ defmodule Sobelow.Workspace do
     apps = Path.join(request.root, "apps")
 
     children =
-      with {:ok, names} <- File.ls(apps) do
+      with {:ok, names} <- Inputs.ls(apps) do
         for name <- Enum.sort(names),
             root = Path.join(apps, name),
-            match?({:ok, %{type: :directory}}, File.lstat(root)),
+            match?({:ok, %{type: :directory}}, Inputs.lstat(root)),
             # Skip unrelated directories. An inaccessible or broken descriptor
             # must reach child analysis so the workspace cannot silently pass.
-            File.lstat(Path.join(root, "mix.exs")) != {:error, :enoent} do
+            Inputs.lstat(Path.join(root, "mix.exs")) != {:error, :enoent} do
           ignored = Enum.map(request.ignore_files, &Path.expand(&1, request.root))
           child = %{request | root: root, ignore_files: ignored}
           {child, {:child, request.root}, Path.join("apps", name)}

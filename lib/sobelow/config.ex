@@ -32,6 +32,7 @@ defmodule Sobelow.Config do
 
   alias Sobelow.Parse
   alias Sobelow.Registry
+  alias Sobelow.Scan.Inputs
 
   @submodules Sobelow.Registry.checks(__MODULE__)
 
@@ -52,7 +53,7 @@ defmodule Sobelow.Config do
     dir_path = root <> "config/"
 
     configs =
-      case File.ls(dir_path) do
+      case Inputs.ls(dir_path) do
         {:ok, files} ->
           files
           |> Enum.filter(&(Path.extname(&1) == ".exs"))
@@ -79,7 +80,7 @@ defmodule Sobelow.Config do
         :router -> Enum.map(router, &{mod, [relative_path(&1, root)]})
         :endpoint -> Enum.map(endpoints, &{mod, [relative_path(&1, root)]})
         :tls -> [{mod, [dir_path, configs, files]}]
-        :config -> if File.dir?(dir_path), do: [{mod, [dir_path, configs]}], else: []
+        :config -> if Inputs.dir?(dir_path), do: [{mod, [dir_path, configs]}], else: []
       end
     end)
   end
@@ -99,7 +100,7 @@ defmodule Sobelow.Config do
   end
 
   def get_configs_by_file(secret, file) do
-    if File.exists?(file) do
+    if Inputs.exists?(file) do
       get_configs(secret, file)
     else
       []
@@ -221,7 +222,7 @@ defmodule Sobelow.Config do
 
   @doc false
   def effective_endpoint_config(key, filepath, endpoint_module) do
-    if File.regular?(filepath) do
+    if Inputs.regular?(filepath) do
       filepath
       |> settings()
       |> Enum.find_value(:error, fn
@@ -329,7 +330,7 @@ defmodule Sobelow.Config do
 
   @doc false
   def get_endpoint_configs(key, filepath, endpoint_module) do
-    if File.regular?(filepath) do
+    if Inputs.regular?(filepath) do
       ast = Parse.ast(filepath)
 
       {_, configs} =

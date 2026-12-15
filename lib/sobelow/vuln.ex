@@ -23,6 +23,7 @@ defmodule Sobelow.Vuln do
   @submodules Sobelow.Registry.checks(__MODULE__)
 
   alias Sobelow.{Finding, Print, Scan, Utils}
+  alias Sobelow.Scan.Inputs
   use Sobelow.FindingType
 
   # Mix's `"plug": {...}` keys warn as unnecessarily quoted. As in Mix.Dep.Lock,
@@ -75,12 +76,12 @@ defmodule Sobelow.Vuln do
   end
 
   defp selected?(path) do
-    if Scan.next?() and File.regular?(path) do
+    if Scan.next?() and Inputs.regular?(path) do
       ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files))
       Scan.discover([path], ignored?)
       not ignored?.(path)
     else
-      File.regular?(path)
+      Inputs.regular?(path)
     end
   end
 

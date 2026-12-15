@@ -1,0 +1,77 @@
+defmodule Sobelow.Comparison.Delta do
+  @moduledoc false
+
+  # Also used by the standalone Markdown consumer, which only has the
+  # exported review context. Positions never take part in evidence equality.
+  def evidence(left, right) do
+    [
+      if(left["confidence"] != right["confidence"], do: :confidence_changed),
+      if(left["basis"] != right["basis"], do: :basis_changed),
+      path(left["path_digest"], right["path_digest"])
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp path(same, same), do: nil
+  defp path(nil, _), do: :path_added
+  defp path(_, nil), do: :path_lost
+  defp path(_, _), do: :path_changed
+
+  def compare(before, current) do
+    {kind, reasons} = classify(before, current)
+    row = current || before
+
+    %{
+      id: row.id,
+      rule_id: row.rule_id,
+      argument: row.argument,
+      kind: kind,
+      reasons: reasons,
+      before: side(before),
+      after: side(current)
+    }
+  end
+
+  defp side(nil), do: nil
+
+  defp side(row) do
+    %{
+      confidence: row.context["confidence"],
+      basis: row.context["basis"],
+      path_digest: row.context["path_digest"],
+      location: row.location,
+      paths: row.paths,
+      suppression: row.suppression,
+      review: row.review
+    }
+  end
+
+  defp classify(nil, row) do
+    reasons = if row.suppression, do: [:new, :newly_suppressed], else: [:new]
+    {:new, reasons}
+  end
+
+  defp classify(_, nil), do: {:no_longer_reported, [:no_longer_reported]}
+
+  defp classify(left, right) do
+    reasons =
+      evidence(left.context, right.context) ++
+        suppression(left.suppression, right.suppression) ++ review(left.review, right.review)
+
+    cond do
+      reasons == [] -> {:unchanged, []}
+      :newly_suppressed in reasons -> {:newly_suppressed, reasons}
+      true -> {:changed, reasons}
+    end
+  end
+
+  defp suppression(same, same), do: []
+  defp suppression(nil, _), do: [:newly_suppressed]
+  defp suppression(_, nil), do: [:suppression_removed]
+  defp suppression(_, _), do: [:suppression_changed]
+
+  defp review(same, same), do: []
+  defp review(_, :changed), do: [:review_reopened]
+  defp review(_, :expired), do: [:review_expired]
+  defp review(_, _), do: [:review_changed]
+end

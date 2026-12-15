@@ -46,6 +46,7 @@ features or security checks, please open an issue!
 - [Installation](#installation)
   - [To Use](#to-use)
 - [Editor diagnostics](#editor-diagnostics)
+- [Agent verification](#agent-verification)
 - [Scan engines and migration](#scan-engines-and-migration)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
@@ -97,6 +98,13 @@ links between files or a scan without building the project. Use one
 integration per project. See the [editor setup guide](EDITOR.md) for
 installation, settings and an example you can verify on save.
 
+## Agent verification
+
+Use [the task verification guide](AGENT_INTEGRATION.md) to check every
+task, including ones where the agent never runs Sobelow. A fresh comparison
+can detect a new request path to an unchanged helper even when all finding
+IDs and confidence totals stay the same.
+
 ## Scan engines and migration
 
 The unreleased code on this branch runs the offline `next` engine by default
@@ -125,14 +133,16 @@ and omit the workspace and v2 review options. The default requires `--out`
 on the command line for each report file. Move any configured `out:` path
 to the invocation. Review unknown module names in `--ignore` and `--only`.
 
-In the source checkout, `bench/CUTOVER.md` covers the migration and known
-differences. See `bench/README.md` to run the comparison and
-`bench/EVOLUTION.md` for the labeled tests and review example.
+In a source checkout, see the
+[migration guide](https://github.com/sobelow/sobelow/blob/main/guides/CUTOVER.md)
+for known differences. The
+[contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md)
+links to the comparison tools, labeled tests and benchmarks.
 
-For a local pull request summary, run `bench/review.exs --markdown` with
-a trusted baseline and complete base and head JSON v2 reports. See
-[`bench/REVIEW.md`](https://github.com/sobelow/sobelow/blob/main/bench/REVIEW.md)
-for a caller change that reopens a review in an unchanged helper.
+The [local review guide](https://github.com/sobelow/sobelow/blob/main/guides/REVIEW.md)
+shows how to compare complete base and head JSON v2 reports against a
+trusted baseline with `tools/review/review.exs`. Its example changes a
+caller and reopens a review in an unchanged helper.
 
 The library API works offline and supports concurrent requests. It reads files
 without loading the target Mix project, starting named collectors, writing

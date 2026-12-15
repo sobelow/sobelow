@@ -2,7 +2,7 @@ defmodule Sobelow.Utils do
   @moduledoc false
 
   alias Sobelow.Parse
-  alias Sobelow.Scan.SourceTree
+  alias Sobelow.Scan.{Inputs, SourceTree}
 
   def controller?(uses) do
     has_use_type?(uses, :controller) or phoenix?(uses, :Controller)
@@ -66,7 +66,7 @@ defmodule Sobelow.Utils do
 
   # Setup Utils
   def get_app_name(filepath) do
-    if File.exists?(filepath) do
+    if Inputs.exists?(filepath) do
       ast = Parse.ast(filepath)
       {_, project_block} = Macro.prewalk(ast, [], &extract_project_block/2)
       {_, app_name} = Macro.prewalk(project_block, [], &extract_app_name/2)

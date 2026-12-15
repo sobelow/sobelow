@@ -49,7 +49,8 @@ defmodule Sobelow.Incremental do
 
   # Catch recompilation in the same VM, even when the package version
   # stays the same. A bare code path may have no loaded application spec.
-  defp implementation do
+  @doc false
+  def implementation do
     modules =
       Application.spec(:sobelow, :modules) ||
         [

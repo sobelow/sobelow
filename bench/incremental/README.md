@@ -8,7 +8,7 @@ Its confidence can drop and a review can reopen even though both historical
 fingerprints stay the same.
 
 Use [`Sobelow.scan/1`](../../lib/sobelow.ex) for all three modes. A fresh
-scan is the default. A [snapshot](../ENGINE.md#repeated-scans) reuses
+scan is the default. A [snapshot](../../guides/ENGINE.md#repeated-scans) reuses
 successful file-local preparation. Incremental mode also checks which
 earlier observations and function results are still valid.
 
@@ -106,10 +106,10 @@ existing source tree for editing.
 ```sh
 MIX_ENV=test mix test test/e2e/incremental_test.exs test/e2e/snapshot_test.exs
 MIX_ENV=prod mix compile
-elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 98 2500
-elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 104 2500
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin test/integration/incremental_edits.exs 98 2500
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin test/integration/incremental_edits.exs 104 2500
 elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/retention.exs 10000
-python3 -B bench/incremental.py --runs 3
+python3 -B -m bench.incremental.measure --runs 3
 ```
 
 - [ExUnit](../../test/e2e/incremental_test.exs) compares fresh, snapshot
@@ -117,7 +117,7 @@ python3 -B bench/incremental.py --runs 3
   imports, duplicate definitions, declaration defaults, templates, review
   expiry, cancellation, rule failures, workspace boundaries and concurrent
   readers. CI also runs a short differential replay on every supported runtime.
-- [Seeded edits](edits.exs) take a seed and a count **per project shape**.
+- [Seeded edits](../../test/integration/incremental_edits.exs) take a seed and a count **per project shape**.
   Each step compares all report fields except caches and statistics,
   rendered JSON v2 and the sum of executed and reused checks. It also
   verifies cache bytes and failure behavior. Seeds 98 and 104 matched on
@@ -134,7 +134,7 @@ python3 -B bench/incremental.py --runs 3
   52.18 to 53.04 MiB of allocated memory, including 1.24 to 1.28 MiB for
   ETS. RSS varied from 28 to 107 MiB. New Elixir identifiers can still
   intern new atoms for the VM's lifetime.
-- The [latency driver](../incremental.py) needs Python 3.9 or newer on
+- The [latency driver](measure.py) needs Python 3.9 or newer on
   Linux or macOS. Use `--files 4 --edits 3` for a quick comparison.
   It runs [separate VMs](measure.exs) for fresh, snapshot and incremental
   scans. Each edit must match the fresh report digest, coverage, grades,
@@ -200,7 +200,7 @@ Elixir 1.20.5 and OTP 29. The driver uses `wait4` for peak RSS and `ps`
 after the coordinator collects garbage with the last cache still reachable.
 RSS includes code, worker allocations and allocator memory.
 
-The [generated projects](../source_memory.py) start with a controller and
+The [generated projects](../scanner/source_memory.py) start with a controller and
 a helper. Each additional module defines 25 functions. The project check
 adds a decoder to the helper. Each edit changes one argument in the
 controller between a request field and a constant. In the umbrella it
