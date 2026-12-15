@@ -240,6 +240,29 @@ defmodule Sobelow.CustomRulesTest do
              Enum.filter(report.findings, &(&1.path == "lib/page_controller.ex"))
   end
 
+  test "an invalid function head cannot abort a scan of another file", %{tmp_dir: root} do
+    write(root, "lib/invalid.ex", """
+    defmodule Fixture.Invalid do
+      def :invalid, do: :ok
+    end
+    """)
+
+    assert {:ok, report} =
+             Sobelow.scan(
+               root: root,
+               rule_packs: [ExamplePack],
+               only: ["ExamplePack.Choice"],
+               strict: true
+             )
+
+    assert report.status == :partial
+    assert report.exit_status == 2
+    assert length(report.findings) == 2
+
+    assert [%{status: :analysis_error, rule_id: "ExamplePack/dynamic-choice"}] =
+             report.diagnostics
+  end
+
   test "a missing router omits the pipeline rule and a clean router is examined", %{tmp_dir: root} do
     opts = [
       root: root,
