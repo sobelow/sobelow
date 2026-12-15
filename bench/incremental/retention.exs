@@ -27,7 +27,9 @@ defmodule Sobelow.Benchmark.Retention do
         """)
       end
 
-      IO.puts("edits,cache_bytes,owner_bytes,binary_bytes,rss_kib,atoms")
+      IO.puts(
+        "edits,cache_bytes,owner_bytes,binary_bytes,rss_kib,atoms,ets_bytes,vm_bytes,processes"
+      )
 
       Enum.reduce(0..count, true, fn step, previous ->
         if step > 0, do: File.rm!(Path.join(path, name(step - 1)))
@@ -77,11 +79,25 @@ defmodule Sobelow.Benchmark.Retention do
   defp sample(step, cache) do
     :erlang.garbage_collect()
     {:memory, owner} = Process.info(self(), :memory)
-    bytes = :erlang.external_size(cache)
-    binary = :erlang.memory(:binary)
+    memory = :erlang.memory()
+    processes = :erlang.system_info(:process_count)
     {rss, 0} = System.cmd("ps", ["-o", "rss=", "-p", System.pid()])
     atoms = :erlang.system_info(:atom_count)
-    IO.puts(Enum.join([step, bytes, owner, binary, String.trim(rss), atoms], ","))
+    bytes = :erlang.external_size(cache)
+
+    [
+      step,
+      bytes,
+      owner,
+      memory[:binary],
+      String.trim(rss),
+      atoms,
+      memory[:ets],
+      memory[:total],
+      processes
+    ]
+    |> Enum.join(",")
+    |> IO.puts()
   end
 
   defp name(step), do: "lib/entry_" <> String.pad_leading(to_string(step), 8, "0") <> ".ex"

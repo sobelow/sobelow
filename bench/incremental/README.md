@@ -30,6 +30,10 @@ opt-in settings. One-shot CLI commands continue to start fresh.
    only for matching root, path, skip mode and content. The cache version
    includes the schema, Sobelow, Elixir and OTP versions and a digest of
    the scanner implementation. Changing the version forces a cold scan.
+   The digest covers modules in the loaded Sobelow application. For bare
+   code paths without an application spec it covers the incremental
+   scheduler, registry, flow evaluator and bundled checks. Start a new
+   cache when replacing individual support modules in that environment.
    Incremental discovery uses [local file metadata reads](https://www.erlang.org/docs/24/man/file.html#read_file_info-2)
    in parallel for large directories. It checks the file type again before
    reading the contents.
@@ -104,7 +108,7 @@ MIX_ENV=test mix test test/e2e/incremental_test.exs test/e2e/snapshot_test.exs
 MIX_ENV=prod mix compile
 elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 98 2500
 elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/edits.exs 104 2500
-elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/retention.exs 3000
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/incremental/retention.exs 10000
 python3 -B bench/incremental.py --runs 3
 ```
 
@@ -123,11 +127,13 @@ python3 -B bench/incremental.py --runs 3
 - [Retention](retention.exs) renames a caller on every edit and alternates
   request and literal inputs. It keeps 18 files and a fixed vocabulary
   of Elixir identifiers. Every 100 edits it collects the owner's heap and
-  samples the live cache, owner, VM binary memory, RSS and atom count.
-  The [3,000-edit run](../results/incremental-retention.csv) held the
-  same 78,500-byte cache and 143,168-byte owner process at all 30 warm
-  samples. RSS varies. New Elixir identifiers can still intern new atoms
-  for the VM's lifetime.
+  samples the live cache, owner, VM memory, RSS, atom and process counts.
+  The [10,000-edit run](../results/incremental-retention.csv) held the
+  same 78,500-byte cache and 143,168-byte owner process at all 100 warm
+  samples. Process and atom counts also stayed constant. The VM reported
+  52.18 to 53.04 MiB of allocated memory, including 1.24 to 1.28 MiB for
+  ETS. RSS varied from 28 to 107 MiB. New Elixir identifiers can still
+  intern new atoms for the VM's lifetime.
 - The [latency driver](../incremental.py) needs Python 3.9 or newer on
   Linux or macOS. Use `--files 4 --edits 3` for a quick comparison.
   It runs [separate VMs](measure.exs) for fresh, snapshot and incremental
@@ -135,6 +141,64 @@ python3 -B bench/incremental.py --runs 3
   read count, total check count and exit decision.
 
 ## Measurements
+
+Across [three trials](../results/incremental.csv) all 480 edited requests
+per mode matched the corresponding fresh reports. Incremental scans had
+lower median and 95th-percentile latency than snapshots in each of the 15
+workload comparisons. Results depend on project shape, hardware and load.
+
+### Latency and work per edit
+
+Times are **median / 95th percentile in milliseconds**. Each trial has
+20 edited requests per workload, or 80 with four readers. For each
+trial we take the median and nearest-rank 95th percentile, then report
+the median of each statistic across trials. The last column compares
+executed checks with snapshots and incremental scans.
+
+| Workload | Fresh | Snapshot | Incremental | Checks executed per request |
+| --- | ---: | ---: | ---: | ---: |
+| 1,002 files with pipelines | 884 / 1,010 | 628 / 767 | 261 / 288 | 775,071 → 71 |
+| 1,002 files with controllers | 1,533 / 1,759 | 1,154 / 1,494 | 405 / 474 | 775,071 → 71 |
+| 1,002 files with a project check | 2,497 / 3,128 | 2,118 / 2,827 | 340 / 385 | 775,102 → 102 |
+| 24 files in two applications | 28 / 39 | 25 / 29 | 12 / 13 | 15,650 → 88 |
+| 102 files with four readers | 337 / 372 | 208 / 271 | 95 / 116 | 77,571 → 71 |
+
+Each large workload still read 1,003 inputs, including `mix.exs`. Both
+cache modes parsed one changed source. Incremental scans reused 775,000
+function checks. On the controller workload they evaluated one entry file
+and replayed the other 1,000. Median linking time fell from 667 to 153 ms.
+The project check rebuilt its index using cached declarations and still
+evaluated current callers.
+
+First scans pay for creating the cache. For example, on the project
+workload the initial incremental scan took 2,635 ms compared with
+2,358 ms for a snapshot and 2,719 ms for a fresh scan.
+
+### Memory
+
+The first three columns show **peak / final VM resident memory in MiB**.
+The last column shows the external term size of one returned cache.
+Values are medians across the three trials.
+
+| Workload | Fresh | Snapshot | Incremental | Cache in MiB, snapshot → incremental |
+| --- | ---: | ---: | ---: | ---: |
+| 1,002 files with pipelines | 341 / 188 | 415 / 310 | 370 / 332 | 17.58 → 34.41 |
+| 1,002 files with controllers | 420 / 231 | 505 / 305 | 548 / 381 | 12.00 → 28.05 |
+| 1,002 files with a project check | 1,014 / 800 | 1,108 / 818 | 560 / 409 | 20.87 → 62.40 |
+| 24 files in two applications | 191 / 190 | 158 / 157 | 143 / 140 | 0.34 → 0.71 |
+| 102 files with four readers | 280 / 186 | 241 / 191 | 262 / 250 | 1.77 → 3.44 |
+
+The incremental cache was larger on every workload. The project pass
+needed less temporary memory, while the controller and concurrent runs
+had higher peak and final RSS than snapshots. Use `max_cache_bytes` to
+bound retained cache data and measure total VM memory separately.
+
+### Method
+
+The trials ran sequentially on a shared Apple M5 Max running macOS,
+Elixir 1.20.5 and OTP 29. The driver uses `wait4` for peak RSS and `ps`
+after the coordinator collects garbage with the last cache still reachable.
+RSS includes code, worker allocations and allocator memory.
 
 The [generated projects](../source_memory.py) start with a controller and
 a helper. Each additional module defines 25 functions. The project check
