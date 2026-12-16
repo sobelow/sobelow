@@ -1,83 +1,58 @@
 # Changelog
 
-## Unreleased
+## v0.20.0
 
-  * Organize source checkout utilities by purpose. See the
-    [contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md)
-    for the new paths under `tools/`, `examples/` and `test/integration/`.
-    The scanner benchmark now starts at `bench/scanner/scan.exs`.
+The Mix task and escript now use the offline `next` engine by default.
+Pass `--engine legacy --private` to use the fallback on a single application.
+The minimum supported Elixir version remains 1.12.
 
-  * Scope cross-file `Misc.BinToTerm` analysis to request entries that
-    can reach a relevant decoder. Follow terminating literal recursion
-    and resolve simple constant defaults without invoking project code.
-    This can surface new handoffs and remove unrelated coverage warnings.
-    JSON v2 limit diagnostics identify the entry, reason and numeric
-    bound when available. The isolated engine accepts per-entry ETF
-    budgets. Existing limits and historical fingerprint inputs are unchanged.
+**Before upgrading CI**, scan the same project with your previous executable
+and 0.20.0. Keep the same skip file, rule selection and exit policy.
+Newly covered code and cross-file evidence can change findings, confidence
+and exit status. Move any `out:` setting from `.sobelow-conf` to `--out` on
+the command line. See the [migration guide](https://github.com/sobelow/sobelow/blob/main/guides/CUTOVER.md)
+for a step-by-step comparison.
 
-  * Allow unselected links to regular files within the verification root.
-    Retargeting a link invalidates a saved decision. Linked source inputs
-    and directories still block verification.
+### CLI, reports and reviews
 
-  * Add saved-file feedback with `Sobelow.Agent.Watch`. Agent sessions
-    can opt into bounded incremental reuse with `max_cache_bytes`.
-    Repeated requests can reuse a result after revalidating the input
-    contents, directory listings, links and review settings.
-    Under cache pressure, feedback can keep validated check results
-    without repeatedly packing syntax that did not fit.
-    Path changes identify the first differing step when possible.
-    Task start and completion checks always run fresh analysis.
-
-  * Ship an opt-in Sobelow skill for UsageRules. The escript provides a
-    local task runner protocol (`--agent`) and an optional read-only
-    MCP server (`--mcp`). Both require an operator-selected root.
-    Generate a configuration for Lemieux, Codex, Claude Code or VS Code
-    with `--mcp-config`. The Python reference runner can launch a CLI
-    assistant and reports task failure separately from the scanner result.
-
-  * Add five read-only operations in `Sobelow.Agent`, with scoped references,
-    bounded evidence and remediation guidance for every built-in rule.
-    Changes from task start include the advisory decision for the complete
-    comparison. Changes and explanations include the exact arguments
-    for inspecting and rechecking the affected occurrence.
-    `--details` accepts a stable rule ID or name and supports
-    JSON output. Both the Mix task and escript exit 1 on an unknown rule.
-
-  * Add `Sobelow.Report.compare/2` and [offline task verification](AGENT_INTEGRATION.md).
-    Compare observed paths, confidence and review state for active and
-    suppressed findings. Keep the task decision separate from the CI exit.
-
-  * Add opt-in `incremental: true` to `Sobelow.scan/1`, the standalone
-    language server and the ElixirLS compiler. Reuse validated caller
-    evidence and function checks across edits. Bound the returned cache
-    with `max_cache_bytes`. Library scans also accept `timeout_ms` and
-    support discarding a pending scan with `Sobelow.cancel/1`. Existing
-    defaults, report formats and historical skip hashes are unchanged.
-
-  * Let library callers opt into experimental precompiled [rule packs](RULE_PACKS.md)
-    for function, template and Phoenix pipeline checks. The scanner validates
-    names and version requirements, and records failures in scan coverage.
-
+  * `--save-config` omits the output path. The default engine rejects
+    unknown names in `--ignore` and `--only`.
+    `--diff` compares the current scan directly. `--mark-skip-all` requires
+    a complete scan and writes the existing skip format. Edit historical
+    skips one application at a time, separately from v2 baseline actions.
+  * `next` grades each checked argument using bounded request paths.
+    Helper calls can change confidence. `--threshold` filters display
+    while `--exit` considers all unsuppressed findings. Strict partial scans
+    render available findings before exiting 2. Empty and failed scans exit 2.
+    SARIF marks incomplete runs unsuccessful. Compact and Flycheck results
+    follow the report's stable location order, which can change line ordering.
+  * Add `--format json-v2`, explicit expiring reviews with `--baseline` and
+    `--write-baseline`, and conventional umbrella scans with `--workspace`.
+    A review stops suppressing a finding if confidence, evidence basis or
+    the observed path changes. The IDs supplement both historical skip formats.
+    V2 signature fields have a fixed order across supported OTP versions.
+    Reviews from an earlier draft with a different order may appear stale.
+    `--include-scripts` also covers top-level script expressions on `next`.
   * Compare base and head reports locally with `tools/review/review.exs --markdown`
     in the source checkout. JSON v2 includes the baseline checksum, source
     selection and the reviewed path digest for visible findings. The
     comparison uses the head scan's CI decision and exits 2 when it cannot
     establish a reliable comparison.
-  * Add an opt-in `:sobelow` Mix compiler for ElixirLS and an escript
-    language server, `sobelow --lsp`. Both update unopened files on save,
-    show cross-file evidence and report incomplete coverage. See the
-    [editor guide](EDITOR.md) for setup. Parse diagnostics now include
-    line and column when available. Finding locations and skip hashes
-    are unchanged by the editor integration.
-  * **Default change.** The Mix task and escript use the offline `next` engine.
-    Pass `--engine legacy` for the fallback. `Sobelow.scan/1` provides the
-    isolated API. `Sobelow.run/0` keeps its existing behavior. All 47 active
-    checks keep their `run/N` entry points, names and SARIF IDs.
-  * The default requires an explicit `--out` path on each invocation and
-    rejects unknown ignore names. `--save-config` omits the output path.
-    `--diff` compares the current scan directly. `--mark-skip-all` requires
-    a complete scan and writes the existing skip format. Edit historical
-    skips one application at a time, separately from v2 baseline actions.
+  * Preserve rule names in compact and Flycheck logs, keep the deprecated
+    `--with-code` warning on stderr, show check help in `--all-details` and
+    reject the retired `Misc.FilePath` check in `--only`.
+  * `mix sobelow --verbose` displays each available source-to-sink path above
+    the highlighted code snippet, with a file and location for each step.
+
+### Coverage and error handling
+
+  * Keep healthy umbrella children in the report when another child's
+    `mix.exs` contains invalid UTF-8. Report invalid UTF-8 in source, EEx,
+    application config and lockfiles as parse failures. An invalid
+    `.sobelow-conf` returns a configuration error.
+  * Count unreadable dependency metadata and dangling links at selected
+    source, script and configuration directories as incomplete coverage.
+    Missing optional inputs remain valid.
   * Report unreadable directories, link cycles and missing explicitly
     selected routers as incomplete coverage. Account for unreadable umbrella
     children and protect their configuration and skip files from report writes.
@@ -89,6 +64,37 @@
     now owns its calls so its enclosing function does not report them again.
     Quoted `use` and `import` declarations in web helpers no longer assign
     the caller's role to the helper. This can lower confidence on those helpers.
+  * Recognize direct Phoenix controller, router and endpoint declarations.
+    A single file can contribute both a router and an endpoint. Treat the
+    supplied root as a literal directory even when its name contains glob
+    characters. These fixes can expose previously missed findings.
+  * Bound capture argument expansion and stop cyclic app attribute lookup.
+    Omit verbose TLS snippets for configuration statements to avoid displaying
+    neighboring credentials. Preserve the original nodes for historical hashes.
+  * Keep configuration values and adjacent settings out of verbose
+    `Config.Secrets` findings. Existing secret fingerprints still match.
+  * Read `# sobelow_skip` from comments without rewriting strings or invalidating
+    source. Trailing comments cannot suppress the next declaration.
+  * Restore function-level `# sobelow_skip` comments above `@doc`, `@impl`,
+    `@deprecated`, and matching `@spec` annotations. Previously suppressed
+    findings could reappear under `--skip` and cause CI to exit with a failure.
+  * Handle unrelated router calls and check HTML acceptance regardless of plug
+    order. Unparseable configuration produces a diagnostic without an HTTPS
+    conclusion. This can change reported findings.
+
+### Cross-file analysis
+
+  * SARIF file traversal and SQL query/stream findings can trace request data
+    through assignments, helper arguments and returns, and statically resolved
+    project modules. The analysis tracks map fields, tuple positions and
+    branches to the checked path or SQL text argument.
+  * LiveView `handle_params/3` can trace a URL field through a project helper
+    to an existing file or SQL finding. SARIF and verbose text show the field,
+    including fields bound in a callback pattern. Finding locations, confidence
+    and skip fingerprints stay unchanged.
+  * SARIF XSS findings link controller render assignments to matching `raw`
+    calls in templates. LiveView findings can also trace an event payload
+    through an assign on the returned socket to its use in inline or colocated HEEx.
   * Keep independent field choices separate during flow analysis, including
     nested maps and tuples. Matching a branch keeps its tag and payload
     together. This can change request paths, confidence and strict exits
@@ -96,12 +102,6 @@
     When branches still exceed the flow budget, the diagnostic identifies
     the operation and number of alternatives. A truncated set of branches
     cannot establish that an argument is a fixed literal.
-  * On `next`, grade checked arguments using bounded request paths independently
-    of output. Helper calls can change confidence. `--threshold` filters display
-    while `--exit` considers all unsuppressed findings. Strict partial scans
-    render available findings before exiting 2. Empty and failed scans exit 2.
-    SARIF marks incomplete runs unsuccessful. Compact and Flycheck results
-    follow the report's stable location order, which can change line ordering.
   * On `next`, follow statically selected `Map.fetch!/2` fields and distinguish
     LiveView event paths from plain expressions in external templates. This
     can change confidence, review status and CI exits. The refinement keeps
@@ -114,68 +114,91 @@
     Inline LiveView event paths now include the checked argument and call.
     Their v2 IDs can change. Existing reviews still apply when the evidence
     matches, with old IDs linked to current IDs in `baseline.aliases`.
+  * `Misc.BinToTerm` can now report unchecked request-controlled ETF handoffs
+    through bounded, statically resolved helpers across scanned project files.
+    Findings retain the decoder's source location, rule ID and skip fingerprint.
+    A warning identifies unfinished paths.
+    Detection does not depend on verbose or SARIF flow rendering. This may
+    produce additional findings and change confidence-based CI exit results.
+    Absence of a finding is not proof of resource safety.
   * Both engines run the project phase of `Misc.BinToTerm`. On `next`,
     a single decoder finding can show multiple request entry points.
     A new caller reopens a review. An incomplete handoff analysis returns
     a partial report, which exits 2 under `--strict`. LiveView URL evidence
     alone leaves confidence unchanged, including in shared helpers.
-  * Dispatch template and router checks by registered input. Template check
-    invocations are counted per file, including files without `raw` expressions.
-    Checks can keep their own confidence decisions alongside request traces.
-  * Add `--format json-v2`, explicit expiring reviews with `--baseline` and
-    `--write-baseline`, and conventional umbrella scans with `--workspace`.
-    A review stops suppressing a finding if confidence, evidence basis or
-    the observed path changes. The IDs supplement both historical skip formats.
-    V2 signature fields have a fixed order across supported OTP versions.
-    Reviews from an earlier draft with a different order may appear stale.
-    `--include-scripts` also covers top-level script expressions on `next`.
-  * Reduce peak memory in the default engine by keeping source syntax,
-    lexical scopes and snapshot artifacts compact between analysis phases.
-    Older snapshots are rebuilt on first use.
+  * Scope cross-file `Misc.BinToTerm` analysis to request entries that
+    can reach a relevant decoder. Follow terminating literal recursion
+    and resolve simple constant defaults without invoking project code.
+    This can surface new handoffs and remove unrelated coverage warnings.
+    JSON v2 limit diagnostics identify the entry, reason and numeric
+    bound when available. The isolated engine accepts per-entry ETF
+    budgets. Existing limits and historical fingerprint inputs are unchanged.
+
+### Library, performance and rule packs
+
+  * `Sobelow.scan/1` provides an isolated library API. `Sobelow.run/0` keeps
+    its existing behavior. All 47 active checks keep their `run/N` entry
+    points, names and SARIF IDs.
   * Support optional caller-owned snapshots for repeated library scans.
     Each scan rechecks bytes, rebuilds links, runs checks and applies the
     current policy. Snapshots can retain sensitive project data.
-  * Recognize direct Phoenix controller, router and endpoint declarations.
-    A single file can contribute both a router and an endpoint. Treat the
-    supplied root as a literal directory even when its name contains glob
-    characters. These fixes can expose previously missed findings.
-  * Bound capture argument expansion and stop cyclic app attribute lookup.
-    Omit verbose TLS snippets for configuration statements to avoid displaying
-    neighboring credentials. Preserve the original nodes for historical hashes.
-  * Keep configuration values and adjacent settings out of verbose
-    `Config.Secrets` findings. Existing secret fingerprints still match.
-  * Read `# sobelow_skip` from comments without rewriting strings or invalidating
-    source. Trailing comments cannot suppress the next declaration.
-  * Handle unrelated router calls and check HTML acceptance regardless of plug
-    order. Unparseable configuration produces a diagnostic without an HTTPS
-    conclusion. This can change reported findings.
-  * Preserve rule names in compact and Flycheck logs, keep the deprecated
-    `--with-code` warning on stderr, show check help in `--all-details` and
-    reject the retired `Misc.FilePath` check in `--only`.
-  * Restore function-level `# sobelow_skip` comments above `@doc`, `@impl`,
-    `@deprecated`, and matching `@spec` annotations. Previously suppressed
-    findings could reappear under `--skip` and cause CI to exit with a failure.
-  * `mix sobelow --verbose` displays each available source-to-sink path above
-    the highlighted code snippet, with a file and location for each step.
-  * SARIF file traversal and SQL query/stream findings can trace request data
-    through assignments, helper arguments and returns, and statically resolved
-    project modules. The analysis tracks map fields, tuple positions and
-    branches to the checked path or SQL text argument.
-  * LiveView `handle_params/3` can trace a URL field through a project helper
-    to an existing file or SQL finding. SARIF and verbose text show the field,
-    including fields bound in a callback pattern. Finding locations, confidence
-    and skip fingerprints stay unchanged.
-  * SARIF XSS findings link controller render assignments to matching `raw`
-    calls in templates. LiveView findings can also trace an event payload
-    through an assign on the returned socket to its use in inline or colocated HEEx.
+  * Add opt-in `incremental: true` to `Sobelow.scan/1`, the standalone
+    language server and the ElixirLS compiler. Reuse validated caller
+    evidence and function checks across edits. Bound the returned cache
+    with `max_cache_bytes`. Library scans also accept `timeout_ms` and
+    support discarding a pending scan with `Sobelow.cancel/1`.
+  * Reduce peak memory in the default engine by keeping source syntax,
+    lexical scopes and snapshot artifacts compact between analysis phases.
+    Older snapshots are rebuilt on first use.
+  * Let library callers opt into experimental precompiled [rule packs](RULE_PACKS.md)
+    for function, template and Phoenix pipeline checks. The scanner validates
+    names and version requirements, and records failures in scan coverage.
+  * Dispatch template and router checks by registered input. Template check
+    invocations are counted per file, including files without `raw` expressions.
+    Checks can keep their own confidence decisions alongside request traces.
 
-  * `Misc.BinToTerm` can now report unchecked request-controlled ETF handoffs
-    through bounded, statically resolved helpers across scanned project files.
-    Findings retain the decoder's source location, rule ID and skip fingerprint;
-    analysis limits warn rather than treating an unfinished path as safe.
-    Detection does not depend on verbose or SARIF flow rendering. This may
-    produce additional findings and change confidence-based CI exit results.
-    Absence of a finding is not proof of resource safety.
+### Editor and agent integrations
+
+  * Add an opt-in `:sobelow` Mix compiler for ElixirLS and an escript
+    language server, `sobelow --lsp`. Both update unopened files on save,
+    show cross-file evidence and report incomplete coverage. See the
+    [editor guide](EDITOR.md) for setup. Parse diagnostics now include
+    line and column when available. Finding locations and skip hashes
+    are unchanged by the editor integration.
+  * Add `Sobelow.Report.compare/2` and [offline task verification](AGENT_INTEGRATION.md).
+    Compare observed paths, confidence and review state for active and
+    suppressed findings. Keep the task decision separate from the CI exit.
+  * Add five read-only operations in `Sobelow.Agent`, with scoped references,
+    bounded evidence and remediation guidance for every built-in rule.
+    Changes from task start include the advisory decision for the complete
+    comparison. Changes and explanations include the exact arguments
+    for inspecting and rechecking the affected occurrence.
+    `--details` accepts a stable rule ID or name and supports
+    JSON output. Both the Mix task and escript exit 1 on an unknown rule.
+  * Ship an opt-in Sobelow skill for UsageRules. The escript provides a
+    local task runner protocol (`--agent`) and an optional read-only
+    MCP server (`--mcp`). Both require an operator-selected root.
+    Generate a configuration for Lemieux, Codex, Claude Code or VS Code
+    with `--mcp-config`. The Python reference runner can launch a CLI
+    assistant and reports task failure separately from the scanner result.
+  * Add saved-file feedback with `Sobelow.Agent.Watch`. Agent sessions
+    can opt into bounded incremental reuse with `max_cache_bytes`.
+    Repeated requests can reuse a result after revalidating the input
+    contents, directory listings, links and review settings.
+    Under cache pressure, feedback can keep validated check results
+    without repeatedly packing syntax that did not fit.
+    Path changes identify the first differing step when possible.
+    Task start and completion checks always run fresh analysis.
+  * Allow unselected links to regular files within the verification root.
+    Retargeting a link invalidates a saved decision. Linked source inputs
+    and directories still block verification.
+
+### Contributor tools
+
+  * Organize source checkout utilities by purpose. See the
+    [contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md)
+    for the new paths under `tools/`, `examples/` and `test/integration/`.
+    The scanner benchmark now starts at `bench/scanner/scan.exs`.
 
 ## v0.19.0
 

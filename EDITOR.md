@@ -13,17 +13,16 @@ duplicate warnings.
 
 ## Enable Sobelow in ElixirLS
 
-1. Include Sobelow in the environment that ElixirLS builds. Its default is
-   `:test`. Use a version that includes the editor integration. To share
-   the unreleased version from `main`, use a Git dependency in `mix.exs`
-   and commit the resulting `mix.lock`.
+1. Add Sobelow to the dependencies in `mix.exs` and commit the resulting
+   `mix.lock`. The editor integration requires Sobelow 0.20.0 or later.
+   Include the environment ElixirLS builds, which defaults to `:test`.
 
    ```elixir
-   {:sobelow, github: "sobelow/sobelow", only: [:dev, :test], runtime: false}
+   {:sobelow, "~> 0.20.0", only: [:dev, :test], runtime: false}
    ```
 
-   To test a local checkout, replace `github: "sobelow/sobelow"` with
-   `path: "../sobelow"` and adjust the path for your machine.
+   To test a local checkout, replace `"~> 0.20.0"` with `path: "../sobelow"`
+   and adjust the path for your machine.
 
 2. Set `compilers: compilers()` in the keyword list returned by `project/0`.
    Add this function in the same Mix project module.
@@ -135,8 +134,9 @@ scan clears the warning. For CI decisions, run `mix sobelow` separately.
 
 ## Use the standalone language server
 
-Build or install the Sobelow escript from a version containing editor
-support. From a trusted Sobelow checkout, run the following commands.
+Install the escript with `mix escript.install hex sobelow`. Check that
+`sobelow --version` reports 0.20.0 or later. To build from a trusted
+Sobelow checkout, run the following commands.
 
 ```sh
 MIX_ENV=prod mix deps.get --only prod

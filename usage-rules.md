@@ -13,7 +13,7 @@ mix sobelow -r ../my_app    # scan another project root
 Add it as a dev/test dependency so `mix sobelow` is available:
 
 ```elixir
-{:sobelow, "~> 0.14", only: [:dev, :test], runtime: false, warn_if_outdated: true}
+{:sobelow, "~> 0.20.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
 ```
 
 ## Coding agents
@@ -44,10 +44,10 @@ to check the affected file. Keep the command-line CI scan in place.
 
 ## Selecting an engine
 
-On this branch, `mix sobelow` and the escript select the offline `next`
-engine. For a previous release, check `mix help sobelow` for supported
-options. Mix loads the project in its working directory. To inspect other
-code, build the escript from a trusted checkout, then point it at the input
+Starting with Sobelow 0.20.0, `mix sobelow` and the escript use the offline
+`next` engine by default. For earlier releases, check `mix help sobelow` for
+supported options. Mix loads the project in its working directory. To inspect
+other code, build the escript from a trusted checkout and select the target
 with `--root`.
 
 ```sh
