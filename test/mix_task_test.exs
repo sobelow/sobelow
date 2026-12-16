@@ -525,6 +525,14 @@ defmodule SobelowTest.MixTaskTest do
       assert message =~ "--no-config"
     end
 
+    test "returns a configuration error for invalid UTF-8", %{tmp_dir: dir} do
+      path = Path.join(dir, ".sobelow-conf")
+      File.write!(path, <<254>> <> "PRIVATE_SETTING")
+      assert {:error, message} = Mix.Tasks.Sobelow.read_config_file(path)
+      assert message =~ "--no-config"
+      refute message =~ "PRIVATE_SETTING"
+    end
+
     test "rejects a parseable term that is not a keyword list", %{tmp_dir: tmp_dir} do
       path = Path.join(tmp_dir, ".sobelow-conf")
       File.write!(path, ~s(%{format: "json"}))

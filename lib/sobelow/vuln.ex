@@ -76,10 +76,18 @@ defmodule Sobelow.Vuln do
   end
 
   defp selected?(path) do
-    if Scan.next?() and Inputs.regular?(path) do
-      ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files))
-      Scan.discover([path], ignored?)
-      not ignored?.(path)
+    if Scan.next?() do
+      # An absent dependency is optional. Let Scan.source/1 account for
+      # unreadable files, dangling links and non-regular inputs.
+      case Inputs.lstat(path) do
+        {:error, :enoent} ->
+          false
+
+        _ ->
+          ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files))
+          Scan.discover([path], ignored?)
+          not ignored?.(path)
+      end
     else
       Inputs.regular?(path)
     end
@@ -89,8 +97,11 @@ defmodule Sobelow.Vuln do
     with {:ok, source} <- Scan.source(path),
          {:ok, {:%{}, _, _}} = result <-
            Sobelow.Snapshot.fetch(:lockfile, path, fn ->
-             case Code.string_to_quoted(source, @lockfile_parse_opts) do
-               {:ok, {:%{}, _, _}} = parsed -> parsed
+             with true <- String.valid?(source),
+                  {:ok, {:%{}, _, _}} = parsed <-
+                    Code.string_to_quoted(source, @lockfile_parse_opts) do
+               parsed
+             else
                _ -> :error
              end
            end) do

@@ -411,7 +411,8 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp parse_config_file(conf_file, contents) do
-    with {:ok, opts} <- Code.string_to_quoted(contents),
+    with true <- String.valid?(contents),
+         {:ok, opts} <- Code.string_to_quoted(contents),
          {:ok, opts} <- validate_config(opts) do
       {:ok, opts}
     else

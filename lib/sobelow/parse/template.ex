@@ -21,6 +21,9 @@ defmodule Sobelow.Parse.Template do
               if Path.extname(filepath) == ".heex" do
                 source |> Sobelow.HEEx.ast(filepath) |> heex_assigns()
               else
+                unless String.valid?(source),
+                  do: raise(SyntaxError, file: filepath, description: "Invalid UTF-8 template")
+
                 EEx.compile_string(source, file: filepath)
               end
 

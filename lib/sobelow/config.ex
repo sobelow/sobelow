@@ -63,6 +63,19 @@ defmodule Sobelow.Config do
           |> Enum.map(&Path.basename/1)
 
         {:error, :enoent} ->
+          # A trailing slash would follow a dangling directory link even with lstat.
+          path = Path.join(root, "config")
+
+          if Inputs.lstat(path) != {:error, :enoent} do
+            Sobelow.Scan.discover([path], &Sobelow.Scan.ignored_file?(&1, ignored_files))
+
+            Sobelow.Scan.record(
+              path,
+              :unreadable,
+              "Could not read configuration directory #{path}"
+            )
+          end
+
           []
 
         {:error, reason} ->

@@ -19,7 +19,8 @@ defmodule Sobelow.Scan.Discovery do
     # Older Phoenix apps split sources and templates between web/ and lib/.
     web = project_root <> "web"
     lib = project_root <> "lib"
-    roots = if Inputs.dir?(web), do: [web, lib], else: [lib]
+    # Include unresolved links so SourceTree can report missing targets.
+    roots = if web_root?(web), do: [web, lib], else: [lib]
     allowed = categories -- Sobelow.get_ignored()
     {sources, templates} = roots |> Enum.map(&SourceTree.list/1) |> Enum.unzip()
     source_paths = Enum.concat(sources)
@@ -67,6 +68,14 @@ defmodule Sobelow.Scan.Discovery do
       routers: routers,
       endpoints: endpoints
     }
+  end
+
+  defp web_root?(path) do
+    case Inputs.lstat(path) do
+      {:ok, %{type: type}} -> type in [:directory, :symlink]
+      {:error, :enoent} -> false
+      _ -> true
+    end
   end
 
   # CLI options use strings; config files can use atoms.
