@@ -3,13 +3,20 @@ defmodule Sobelow.Report do
   One completed scan. `findings` contains all unsuppressed results, including
   results hidden by the display threshold. `suppressed` preserves the findings
   and their suppression reason for audit. Neither collection depends on a renderer.
+  `rules` lists the selected rule modules and `rule_ids` lists their stable IDs.
 
   `status` describes input coverage (`:complete`, `:partial`, `:empty` or `:failed`).
   `exit_status` is a decision, never a call to halt the VM. 0 means pass, 1 means
   findings met the exit threshold and 2 means the scan could not satisfy policy.
+
+  `snapshot` and `incremental` are optional caller-owned caches. Renderers
+  omit both. Only complete reports can carry a `Sobelow.Incremental` cache.
+  `stats` distinguishes checks that ran from checks reused after validation.
   """
 
-  alias Sobelow.{Baseline, Identity, Scan}
+  alias Sobelow.{Baseline, Comparison, Identity, Scan}
+  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Scan.Cache
 
   defstruct [
     :root,
@@ -21,8 +28,13 @@ defmodule Sobelow.Report do
     :counts,
     :stats,
     :snapshot,
+    :incremental,
     :rules,
     :baseline,
+    :inputs,
+    :comparison,
+    rule_ids: [],
+    custom_rule_descriptors: [],
     projects: [],
     findings: [],
     suppressed: [],
@@ -38,23 +50,35 @@ defmodule Sobelow.Report do
   """
   defdelegate render(report, format, options \\ []), to: Sobelow.Render
 
+  @doc """
+  Compare two complete, unfiltered library reports. Includes suppressed
+  occurrences. The result is versioned and JSON-encodable. No source, review
+  notes or trace messages are included. File locations remain local data.
+
+  Returns `{:ok, comparison}` or `{:error, reason}`. Compatible checkouts
+  may have different absolute roots. See `Sobelow.Verification` to bind
+  a task to one working tree and evaluate a regression policy.
+  """
+  defdelegate compare(before, current), to: Comparison
+
   @doc "Findings selected for display, in deterministic file order."
   def visible(%__MODULE__{} = report) do
     Enum.filter(report.findings, &meets?(&1.confidence, report.threshold))
   end
 
   @doc false
-  def segment(app, path, results, rules, keys) do
+  def segment(app, path, results, rules, keys, external \\ []) do
     Scan.finish_discovery()
     coverage = Scan.report()
     stats = Scan.stats()
 
     %{
       project: %{app: app, path: path, status: status(coverage, stats), counts: coverage.counts},
-      artifacts: Sobelow.Snapshot.finish(),
+      artifacts: Cache.finish(),
       results: Enum.map(results, &mark_skip(&1, keys)),
       diagnostics: coverage.diagnostics,
       rules: rules,
+      external: external,
       stats: stats
     }
   end
@@ -76,22 +100,37 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  def build(request, segments, entries) do
+  def build(request, segments, entries, baseline_sha256 \\ nil) do
     projects = Enum.map(segments, & &1.project)
     rules = segments |> Enum.flat_map(& &1.rules) |> Enum.uniq()
+    external = segments |> Enum.flat_map(& &1.external) |> Enum.uniq()
+    rule_ids = Enum.map(rules, & &1.id()) ++ Enum.map(external, & &1.id)
     stats = sum(segments, :stats)
     diagnostics = Enum.flat_map(segments, & &1.diagnostics)
     counts = sum(projects, :counts)
     status = status(%{counts: counts, diagnostics: diagnostics}, stats)
     results = segments |> Enum.flat_map(& &1.results) |> Identity.assign(request.root)
-    {matched, baseline} = Baseline.match(entries, results, request, rules, status)
+    {matched, baseline} = Baseline.match(entries, results, request, rule_ids, status)
     {findings, suppressed} = partition(results, matched)
 
     %__MODULE__{
       root: request.root,
       baseline: baseline,
+      comparison: Comparison.metadata(request, segments, findings, suppressed),
+      inputs:
+        Limits.inputs(request, %{
+          baseline_sha256: baseline_sha256,
+          include_scripts: request.include_scripts,
+          include_mix_tasks: request.include_mix_tasks,
+          workspace: request.workspace,
+          skip: request.skip,
+          file_exclusions: length(request.ignore_files),
+          router: router_input(request.router, request.root)
+        }),
       snapshot: Sobelow.Snapshot.collect(request, segments),
-      rules: rules,
+      rules: rules ++ Enum.map(external, & &1.module),
+      rule_ids: rule_ids,
+      custom_rule_descriptors: Enum.map(external, &Sobelow.RulePack.Registry.descriptor/1),
       threshold: request.threshold,
       strict: request.strict,
       exit: request.exit,
@@ -104,6 +143,16 @@ defmodule Sobelow.Report do
       status: status,
       exit_status: decision(request, findings, status)
     }
+    |> Sobelow.Incremental.collect(request, segments)
+  end
+
+  # Compare explicit selections across checkouts without exporting custom paths.
+  defp router_input(nil, _), do: :auto
+  defp router_input(:none, _), do: :none
+
+  defp router_input(path, root) do
+    relative = path |> Path.expand(root) |> Path.relative_to(Path.expand(root))
+    :crypto.hash(:sha256, relative) |> Base.encode16(case: :lower)
   end
 
   defp sum(items, key) do
@@ -137,10 +186,13 @@ defmodule Sobelow.Report do
         &(&1.status in [:unparseable, :unreadable, :analysis_error, :analysis_limit])
       )
 
+    checks = Map.get(stats, :checks_run, 0) + Map.get(stats, :checks_reused, 0)
+    rule_failed = Enum.any?(coverage.diagnostics, &Map.has_key?(&1, :rule_id))
+
     cond do
-      incomplete and coverage.counts.scanned == 0 -> :failed
+      incomplete and (coverage.counts.scanned == 0 or (checks == 0 and rule_failed)) -> :failed
       incomplete -> :partial
-      Map.get(stats, :checks_run, 0) == 0 or coverage.counts.scanned == 0 -> :empty
+      checks == 0 or coverage.counts.scanned == 0 -> :empty
       true -> :complete
     end
   end

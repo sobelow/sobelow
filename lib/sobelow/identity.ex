@@ -14,7 +14,22 @@ defmodule Sobelow.Identity do
     findings
     |> Enum.map(&%{&1 | path: relative(&1.filename, root)})
     |> Enum.group_by(&key(&1, root))
-    |> Enum.flat_map(fn {key, group} ->
+    |> number(fn finding, id -> %{finding | semantic_id: id} end)
+  end
+
+  # Earlier inline event paths skipped the call and argument descriptors.
+  # Reconstruct those review keys without making new IDs depend on a trace.
+  def legacy_event_ids(findings, root) do
+    root = prefixes(root)
+
+    findings
+    |> Enum.filter(&(&1.rule == Sobelow.XSS.Raw and &1.argument == 0 and not is_nil(&1.call)))
+    |> Enum.group_by(&key(%{&1 | argument: nil, call: nil}, root))
+    |> number(fn finding, id -> {id, finding.semantic_id} end)
+  end
+
+  defp number(groups, build) do
+    Enum.flat_map(groups, fn {key, group} ->
       count = length(group)
 
       group
@@ -22,14 +37,14 @@ defmodule Sobelow.Identity do
       |> Enum.with_index(1)
       |> Enum.map(fn {finding, index} ->
         id = "v2:" <> digest([key, value(count), value(index)])
-        %{finding | semantic_id: id}
+        build.(finding, id)
       end)
     end)
   end
 
   # Legacy findings can contain either a display path or an absolute path
   # with its leading slash removed. Normalize both only for the v2 view.
-  defp prefixes(root) do
+  def prefixes(root) do
     absolute = Path.expand(root)
     {absolute, Utils.normalize_path(absolute) <> "/", Utils.normalize_path(root) <> "/"}
   end
@@ -47,17 +62,25 @@ defmodule Sobelow.Identity do
   # A finding can keep its identity while its caller changes. Compare the
   # reviewed evidence separately, without recording raw traces in a baseline.
   def review_context(finding, root) do
+    {context, _} = review_evidence(finding, root)
+    context
+  end
+
+  @doc false
+  def review_evidence(finding, root) do
     paths =
       for steps <- finding.code_flows do
         for {file, _line, _column, message} <- steps, do: {relative(file, root), message}
       end
 
-    %{
+    context = %{
       "confidence" => Atom.to_string(finding.confidence),
       "basis" => Atom.to_string(finding.evidence),
       "path_digest" =>
         if(paths != [], do: digest(:erlang.term_to_binary(paths, minor_version: 1)))
     }
+
+    {context, paths}
   end
 
   defp key(finding, root) do
@@ -70,7 +93,7 @@ defmodule Sobelow.Identity do
     # No line, column, confidence, display text or trace. In particular,
     # Config.Secrets retains only the key and the redacted source marker.
     fields = [
-      value(finding.rule.id()),
+      value(Sobelow.Finding.rule_id(finding)),
       value(finding.path),
       signature(finding.scope, @scope),
       value(strip(finding.fun_name)),

@@ -21,7 +21,7 @@ defmodule Sobelow.Render.Machine do
     )
   end
 
-  def sarif(findings, vsn, root, diagnostics, success) do
+  def sarif(findings, vsn, root, diagnostics, success, custom_rules) do
     Jason.encode!(
       %{
         version: "2.1.0",
@@ -34,7 +34,7 @@ defmodule Sobelow.Render.Machine do
                 name: "Sobelow",
                 informationUri: "https://sobelow.io",
                 semanticVersion: vsn,
-                rules: Sobelow.rules()
+                rules: Sobelow.rules() ++ custom_rules
               }
             },
             results: Enum.map(by_confidence(findings), &format_sarif(&1, root)),
@@ -183,10 +183,11 @@ defmodule Sobelow.Render.Machine do
     # `get_mod/1` returns the finding module or nil. Unregistered finding types
     # (and category modules, which have no `id/0`) get a null ruleId.
     rule_id =
-      if mod_struct != nil and Code.ensure_loaded?(mod_struct) and
-           function_exported?(mod_struct, :id, 0) do
-        apply(mod_struct, :id, [])
-      end
+      finding.rule_id ||
+        if mod_struct != nil and Code.ensure_loaded?(mod_struct) and
+             function_exported?(mod_struct, :id, 0) do
+          apply(mod_struct, :id, [])
+        end
 
     %{
       ruleId: rule_id,

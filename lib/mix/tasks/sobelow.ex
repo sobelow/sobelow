@@ -1,6 +1,10 @@
 defmodule Mix.Tasks.Sobelow do
   use Mix.Task
 
+  alias Sobelow.Agent.CLI, as: AgentCLI
+  alias Sobelow.Editor.Server
+  alias Sobelow.Parse.UncheckedTerms.Limits
+
   @moduledoc """
   Sobelow is a static analysis tool for discovering
   vulnerabilities in Phoenix applications.
@@ -9,6 +13,16 @@ defmodule Mix.Tasks.Sobelow do
   with the following command:
 
       mix sobelow
+
+  For ElixirLS diagnostics on save, see `Mix.Tasks.Compile.Sobelow`.
+  A standalone language server is available through the escript as
+  `sobelow --lsp`.
+
+  The escript also supports `sobelow --agent --root PATH` for a task
+  runner and `sobelow --mcp --root PATH` for local read-only tools.
+  Use `sobelow --mcp-config CLIENT --root PATH` to print a client
+  configuration for `claude`, `codex`, `lmx` or `vscode`.
+  See the agent integration guide for the stdio protocols.
 
   ## Command line options
 
@@ -25,7 +39,10 @@ defmodule Mix.Tasks.Sobelow do
   * `--ignore-files` - Ignore files
   * `--include-mix-tasks` - Scan files under `lib/mix/tasks`
   * `--include-scripts` - Scan `.exs` files and the `scripts/` and `priv/` directories
-  * `--details -d` - Get module details
+  * `--etf-depth`, `--etf-clauses`, `--etf-evaluations`, `--etf-branches` -
+    Set per-entry budgets for the ETF project check (positive integers).
+  * `--details -d` - Get details by check name, category or SBLW rule ID.
+    Use `--format json` or `--format json-v2` for a machine-readable result.
   * `--all-details` - Get all module details
   * `--private` - Accepted for compatibility. Sobelow never checks for updates.
   * `--summary` - Print file scan counts on stderr
@@ -118,30 +135,68 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @cli_only_actions [
-    :workspace,
-    :baseline,
-    :write_baseline,
-    :baseline_owner,
-    :baseline_reason,
-    :baseline_expires,
-    :engine,
-    :version,
-    :details,
-    :all_details,
-    :save_config,
-    :diff,
-    :clear_skip,
-    :mark_skip_all
-  ]
+  @cli_only_actions Limits.keys() ++
+                      [
+                        :workspace,
+                        :baseline,
+                        :write_baseline,
+                        :baseline_owner,
+                        :baseline_reason,
+                        :baseline_expires,
+                        :engine,
+                        :version,
+                        :details,
+                        :all_details,
+                        :save_config,
+                        :diff,
+                        :clear_skip,
+                        :mark_skip_all
+                      ]
 
-  # For escript entry
+  # Only an escript owns its stdio and VM. Keep this mode separate from
+  # option parsing, project configuration and the ordinary scan lifecycle.
+  def main(["--lsp"]) do
+    prepare_stdio()
+    System.halt(Server.run(:user, :user))
+  end
+
+  def main(["--mcp-config" | argv]) do
+    prepare_stdio()
+    binary = :escript.script_name() |> List.to_string()
+
+    case AgentCLI.config(binary, argv) do
+      {:ok, text} ->
+        IO.binwrite(:user, text)
+
+      :error ->
+        IO.puts(:stderr, ~s({"ok":false,"error":"invalid_mcp_config","schema_version":1}))
+        System.halt(2)
+    end
+  end
+
+  def main([mode | argv]) when mode in ["--agent", "--mcp"] do
+    prepare_stdio()
+    System.halt(AgentCLI.run(mode, argv, :user, :user))
+  end
+
   def main(argv) do
-    run(argv)
+    case execute(argv) do
+      %Sobelow.Report{exit_status: code} when code != 0 -> System.halt(code)
+      :unknown_rule -> System.halt(1)
+      result -> result
+    end
+  end
+
+  defp prepare_stdio do
+    :code.del_path(~c".")
+    :ok = :io.setopts(:user, binary: true, encoding: :latin1)
+    Process.group_leader(self(), Process.whereis(:standard_error))
+    :logger.remove_handler(:default)
   end
 
   def run(argv) do
     case execute(argv) do
+      :unknown_rule -> exit({:shutdown, 1})
       %Sobelow.Report{exit_status: code} when code != 0 -> System.halt(code)
       _ -> :ok
     end
@@ -156,7 +211,8 @@ defmodule Mix.Tasks.Sobelow do
 
   @doc false
   def parse(argv) do
-    {opts, args, invalid} = OptionParser.parse(argv, aliases: @aliases, strict: @switches)
+    {opts, args, invalid} =
+      OptionParser.parse(argv, aliases: @aliases, strict: @switches ++ Limits.switches())
 
     # A bare `--exit` has always meant `--exit low`. OptionParser reports a
     # missing string value as invalid, so retain that one legacy spelling.
@@ -288,7 +344,8 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp parse_config_file(conf_file, contents) do
-    with {:ok, opts} <- Code.string_to_quoted(contents),
+    with true <- String.valid?(contents),
+         {:ok, opts} <- Code.string_to_quoted(contents),
          {:ok, opts} <- validate_config(opts) do
       {:ok, opts}
     else

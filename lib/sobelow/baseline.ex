@@ -28,7 +28,7 @@ defmodule Sobelow.Baseline do
             "id" => finding.semantic_id,
             "evidence" => Identity.review_context(finding, report.root),
             "file" => finding.path,
-            "rule_id" => finding.rule.id()
+            "rule_id" => Sobelow.Finding.rule_id(finding)
           })
         end)
 
@@ -42,9 +42,14 @@ defmodule Sobelow.Baseline do
   def export(_, _), do: {:error, %ScanError{message: "A baseline requires a complete scan"}}
 
   @doc false
-  def read!(%{baseline: nil}), do: []
+  def read!(request), do: elem(read_with_digest!(request), 0)
 
-  def read!(request) do
+  # Hash the exact bytes we evaluated. Two files can have identical review
+  # IDs and notes but accept different evidence for the same helper.
+  @doc false
+  def read_with_digest!(%{baseline: nil}), do: {[], nil}
+
+  def read_with_digest!(request) do
     path = Path.expand(request.baseline, request.root)
 
     with {:ok, bytes} <- Sobelow.IO.read_file(path),
@@ -52,7 +57,7 @@ defmodule Sobelow.Baseline do
            Jason.decode(bytes),
          true <- Enum.all?(entries, &entry?/1),
          true <- Enum.uniq_by(entries, & &1["id"]) == entries do
-      entries
+      {entries, :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)}
     else
       _ -> raise ScanError, "Cannot read a valid version 2 baseline from #{path}"
     end
@@ -78,20 +83,22 @@ defmodule Sobelow.Baseline do
 
   def match(entries, findings, request, rules, status) do
     by_id = Map.new(findings, &{&1.semantic_id, &1})
-    checked = MapSet.new(rules, & &1.id())
+    aliases = event_aliases(entries, by_id, request.root)
+    checked = MapSet.new(rules)
     today = request.as_of || Date.utc_today()
 
     results =
       for entry <- entries do
         id = entry["id"]
-        finding = Map.get(by_id, id)
+        finding = Map.get(by_id, Map.get(aliases, id, id))
 
         state =
           cond do
             expired?(entry["expires"], today) ->
               :expired
 
-            finding && finding.path == entry["file"] && finding.rule.id() == entry["rule_id"] ->
+            finding && finding.path == entry["file"] &&
+                Sobelow.Finding.rule_id(finding) == entry["rule_id"] ->
               review_state(entry, finding, request.root)
 
             status != :complete or not MapSet.member?(checked, entry["rule_id"]) ->
@@ -110,10 +117,32 @@ defmodule Sobelow.Baseline do
     matches =
       for {:matched, id, entry} <- results,
           into: %{},
-          do: {id, Map.take(entry, ~w(owner reason expires))}
+          do: {Map.get(aliases, id, id), Map.take(entry, ~w(owner reason expires))}
 
     groups = Enum.group_by(results, &elem(&1, 0), &elem(&1, 1))
+    groups = if map_size(aliases) == 0, do: groups, else: Map.put(groups, :aliases, aliases)
     {matches, Map.merge(@empty, groups)}
+  end
+
+  defp event_aliases(entries, current, root) do
+    missing =
+      for %{"id" => id, "evidence" => %{"basis" => "event_path"}} <- entries,
+          not Map.has_key?(current, id),
+          into: MapSet.new(),
+          do: id
+
+    if MapSet.size(missing) == 0 do
+      %{}
+    else
+      # A current review always takes precedence over a historical alias.
+      reviewed = MapSet.new(entries, & &1["id"])
+
+      for {id, current_id} <- Identity.legacy_event_ids(Map.values(current), root),
+          MapSet.member?(missing, id),
+          not MapSet.member?(reviewed, current_id),
+          into: %{},
+          do: {id, current_id}
+    end
   end
 
   defp review_state(entry, finding, root) do

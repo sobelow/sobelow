@@ -16,7 +16,7 @@ an explicit request, calls `Sobelow.scan/1` and renders the returned report.
 Keep process exit in the outer CLI. The only scanner accepts `--engine next`
 as a compatibility spelling. A request for `--engine legacy` must fail before
 any scan or write. Use an independent build to check for regressions. See
-[the qualification guide](bench/README.md).
+[the qualification guide](tools/compatibility/README.md).
 
 ## Layout
 
@@ -27,12 +27,20 @@ lib/
   sobelow/
     cli.ex                  CLI actions, request construction and output
     request.ex, report.ex   Validated library input, coverage and CI decisions
+    comparison.ex           Versioned evidence and suppression changes
+    verification.ex         Host-owned task start, final check and handoff
+    agent.ex, agent/        Shared tools, bounded views, stdio hosts and edit hooks
+    scan/inputs.ex          Track reads and absent inputs during verification
+    scan/scheduler.ex       Coalesce saved-file scans for editors and agents
     engine.ex, program.ex   Isolated orchestration, prepared files and rule inputs
     registry.ex             Canonical categories, aliases, inputs and argument indices
     workspace.ex            Conventional umbrella child discovery
     evidence.ex             Argument-specific confidence and its basis
     identity.ex, baseline.ex  Semantic IDs and explicit versioned reviews
     snapshot.ex             Caller-owned, content-keyed local artifacts
+    incremental.ex          Opt-in dependency validation and function result reuse
+    incremental/            Entry-file evidence and returned cache budget
+    scan/cache.ex           Project-local storage shared by the two cache modes
     render/                 Field mapping, machine formats and versioned JSON
     scan.ex                 Scan-local cache, settings, diagnostics and statistics
     scan/source_tree.ex     Source enumeration, cycle detection and unreadable paths
@@ -61,6 +69,12 @@ helper names, default arities and `Macro.prewalk` callbacks. Put new parsing
 logic in the relevant internal module, and expose it through the facade when
 checks need it. Keep original AST nodes and metadata intact during refactors,
 since findings and skip fingerprints depend on them.
+
+See the [contributor guide](guides/README.md) for the directory map.
+Use `bench/` for performance measurements, `tools/` for repository
+utilities and `examples/` for reference integrations. Run standalone
+[test scripts](test/integration/README.md) from the checkout root after
+building the production escript.
 
 ## Build and check
 
@@ -164,9 +178,9 @@ check individually, in the full scan and with skips. If extending TLS option
 matching, update the shared literal prefilter and test nested inputs.
 
 The smoke suite builds a disposable scanner with three example checks from
-`bench/extensions.ex`. It edits only the registry in that copy. Run the
+`test/fixtures/extensions/checks.ex`. It edits only the registry in that copy. Run the
 experiment independently after building the production escript with
-`elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs`. Keep those
+`elixir -pa _build/prod/lib/jason/ebin test/integration/extensions.exs`. Keep those
 checks out of the shipped registry. Existing rule names and IDs are pinned
 independently of the number of new checks.
 
@@ -220,8 +234,46 @@ These are the invariants the crash-class bug fixes established. Preserve them.
 
 The library never halts, mutates application settings or writes files. Record
 diagnostics in the scan and let `Report` evaluate strictness. Rebuild links
-and policy on every invocation. Cache only successful file-local artifacts
-and bump the snapshot schema when their shape or meaning changes.
+and policy on every invocation. Snapshots hold only successful file-local
+artifacts. Bump their schema when the shape or meaning changes.
+
+In incremental mode, track all cross-file reads, including failed lookups.
+Keep definition resolution behind `Flow.Index` and template access behind
+the metadata callback. A new input to a built-in function rule needs a
+corresponding cache dependency or a full evaluation. Bump the incremental
+schema when the cache contract changes. Test an edit and its reversal against
+fresh scans. Keep results before historical skips and review decisions.
+
+The cross-file ETF check rebuilds reachability from the eligible definitions
+on every scan. Keep its call edges consistent with the value evaluator,
+including pipes, imports, variable receivers and omitted arguments. Only
+skip terminal work when neither the arguments and bindings in scope nor
+the remaining code can supply a decoded value. Preserve input
+transformations used by downstream calls.
+Test limit diagnostics under both the default and explicit budgets.
+
+## Agent integrations
+
+Route scanner filesystem lookups through `Sobelow.Scan.Inputs` and source
+reads through `Scan.source/1`. Verification records lookups, including misses,
+to reject stale results. Keep agent responses allowlisted and test that
+neither trace expressions nor private review text escape. A task start
+captures existing findings without approving them.
+Every registered check needs a remediation, a limitation and a behavior
+test in `Sobelow.Agent.Guidance`. Keep this text independent of source
+expressions, suppressions and project-specific review data.
+Source discovery may inspect a direct, in-root link for an unselected
+regular file. Selected sources, explicit reads and directories still use
+the full path checks. Test both permission to start and handoff freshness.
+
+Use the optional agent cache only for feedback. Keep task boundaries and
+`sobelow_verify` fresh. Run `python3 -B -m test.integration.agent.smoke` after building
+the production escript to replay the same edits through each adapter.
+Run `python3 -B -m test.integration.agent.assistant_smoke` for client
+configurations. The newest Elixir job also runs the [review and Phoenix
+checks](test/integration/README.md#offline-replay). The optional
+[model trials](tools/evaluation/README.md) use synthetic fixtures only.
+A model is never required for CI.
 
 ## Fingerprints and skips
 

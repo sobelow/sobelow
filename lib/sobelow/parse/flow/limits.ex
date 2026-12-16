@@ -4,11 +4,14 @@ defmodule Sobelow.Parse.Flow.Limits do
   alias Sobelow.{Parse, Scan}
 
   @entry {__MODULE__, :entry}
+  @variants 8
+  @fields 128
   @bounds %{
     helper_calls: 256,
     helper_depth: 12,
-    variants: 8,
-    fields: 128,
+    variants: @variants,
+    fields: @fields,
+    choice_fields: @variants * @fields,
     field_depth: 12,
     steps: 48
   }
@@ -25,21 +28,35 @@ defmodule Sobelow.Parse.Flow.Limits do
     end
   end
 
-  # Deduplicated once per source entry and bound. Losing precision never
-  # removes the independent rule match.
-  def reached(kind) do
+  def variants(operation, attempted) do
+    report(
+      :variants,
+      %{operation: operation, attempted: attempted},
+      " during #{operation} (#{attempted} alternatives)"
+    )
+  end
+
+  def reached(kind), do: report(kind, %{}, "")
+
+  # Report the first loss of precision once per entry and bound. A later
+  # operation with a different count should not create another diagnostic.
+  defp report(kind, details, suffix) do
     if Scan.active?() do
       {file, line} = Process.get(@entry, {nil, nil})
       value = bound(kind)
 
-      Scan.diagnostic(%{
-        file: file,
-        line: line,
-        status: :analysis_limit,
-        limit: kind,
-        value: value,
-        message: "#{file}:#{line} Flow analysis reached #{kind} (#{value})"
-      })
+      Scan.fetch({__MODULE__, file, line, kind}, fn ->
+        %{
+          file: file,
+          line: line,
+          status: :analysis_limit,
+          limit: kind,
+          value: value,
+          message: "#{file}:#{line} Flow analysis reached #{kind} (#{value})#{suffix}"
+        }
+        |> Map.merge(details)
+      end)
+      |> Scan.diagnostic()
     end
   end
 end

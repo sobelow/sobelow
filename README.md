@@ -45,6 +45,8 @@ features or security checks, please open an issue!
 ## Table of Contents
 - [Installation](#installation)
   - [To Use](#to-use)
+- [Editor diagnostics](#editor-diagnostics)
+- [Agent verification](#agent-verification)
 - [Migrating to a single scanner](#migrating-to-a-single-scanner)
 - [Options](#options)
 - [Configuration Files](#configuration-files)
@@ -61,7 +63,7 @@ To use Sobelow, you can add it to your application's dependencies.
 ```elixir
 def deps do
   [
-    {:sobelow, "~> 0.19.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
+    {:sobelow, "~> 0.20.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
   ]
 end
 ```
@@ -71,8 +73,7 @@ from the command line:
 
     $ mix escript.install hex sobelow
 
-To install from the `main` branch, rather than the latest release,
-the following command can be used:
+To install the development version from `main`, run this command.
 
     $ mix escript.install github sobelow/sobelow
 
@@ -82,6 +83,39 @@ After installation, the simplest way to scan a Phoenix project is to run the
 following from the project root:
 
     $ mix sobelow
+
+## Editor diagnostics
+
+Already using ElixirLS? Enable the optional `:sobelow` Mix compiler for
+editor builds. Saving a controller updates warnings in unopened helpers
+and adds selectable locations at calls that explain the finding.
+Everyone using the project's ElixirLS configuration gets the same checks.
+
+The escript also provides `sobelow --lsp` for clients that want native
+links between files or a scan without building the project. Use one
+integration per project. See the [editor setup guide](EDITOR.md) for
+installation, settings and an example you can verify on save.
+
+## Agent verification
+
+Use [the task verification guide](AGENT_INTEGRATION.md) to check every
+task, including ones where the agent never runs Sobelow. A fresh comparison
+can detect a new request path to an unchanged helper even when all finding
+IDs and confidence totals stay the same.
+
+Use `Sobelow.Agent` in an Elixir host, `sobelow --agent --root PATH` in a
+CLI runner or `sobelow --mcp --root PATH` for local MCP tools. Each offers
+the same five read-only operations. To [configure an assistant](AGENT_INTEGRATION.md#connect-an-assistant),
+run `sobelow --mcp-config CLIENT --root PATH` with `lmx`, `codex`, `claude`
+or `vscode`. The Hex package also includes a
+[UsageRules skill](AGENT_INTEGRATION.md#install-the-skill).
+Use `Sobelow.Agent.Watch` to refresh feedback after saves. Incremental
+reuse is opt-in and limited to feedback.
+
+An incomplete scan blocks verification. See [analysis limits](AGENT_INTEGRATION.md#analysis-limits)
+for the request location, reason and per-entry budgets used by the
+cross-file ETF check. Run the [local qualification check](https://github.com/sobelow/sobelow/blob/main/tools/compatibility/README.md#qualify-a-project)
+to compare fresh and repeated feedback on a stable checkout.
 
 ## Migrating to a single scanner
 
@@ -93,7 +127,8 @@ Sobelow no longer checks for updates or writes a version cache.
 
 To compare results during an upgrade, keep an executable from your previous
 build. Run each executable against the same unchanged inputs with the same
-options. The source checkout includes a comparison guide in `bench/README.md`.
+options. See the [comparison guide](https://github.com/sobelow/sobelow/blob/main/tools/compatibility/README.md)
+for commands and expected results.
 
 **Check CI policy before upgrading.** A path from request data to a helper
 can change a finding's confidence. `--threshold` controls the display, while
@@ -111,6 +146,14 @@ and named log collectors with an explicit request and its returned report.
 For check help, use `Sobelow.details("SQL.Query")`. Custom checks return a list
 from `findings/N`. The scanner handles suppression, reporting and output.
 
+The [contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md)
+links to the comparison tools, labeled tests and benchmarks.
+
+The [local review guide](https://github.com/sobelow/sobelow/blob/main/guides/REVIEW.md)
+shows how to compare complete base and head JSON v2 reports against a
+trusted baseline with `tools/review/review.exs`. Its example changes a
+caller and reopens a review in an unchanged helper.
+
 The library API works offline and supports concurrent requests. It reads files
 without loading the target Mix project, starting named collectors, writing
 output or halting the VM. A completed report can be rendered more than once.
@@ -123,9 +166,21 @@ sarif = Sobelow.Report.render(report, "sarif")
 {report.status, report.exit_status, length(visible)}
 ```
 
-Invalid requests return `{:error, %Sobelow.ScanError{}}`. Keep raw reports and
-optional `Sobelow.Snapshot` values private. They may contain source code.
+For repeated scans in one VM, opt into [incremental analysis](usage-rules.md#repeated-library-scans).
+Sobelow reads current files and reuses work whose dependencies still match.
+Changing a caller can change the evidence reported in an untouched helper.
+
+```elixir
+opts = [root: ".", max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+{:ok, first} = Sobelow.scan([incremental: true] ++ opts)
+{:ok, second} = Sobelow.scan([incremental: first.incremental || true] ++ opts)
+Map.take(second.stats, [:checks_reused, :files_checked, :cache_bytes, :evictions])
+```
+
+Invalid requests, timeouts and cancellations return `{:error, %Sobelow.ScanError{}}`.
+Keep raw reports, snapshots and incremental caches private. They may contain source code.
 For review files and workspace rules, see [Usage Rules](usage-rules.md).
+Trusted callers can supply precompiled [custom rule packs](RULE_PACKS.md).
 
 ## Options
 
@@ -164,8 +219,13 @@ can use absolute paths.
   * `--include-scripts` - Also scan `.exs` under `lib/`, and source files under
   `scripts/` and `priv/`.
 
-  * `--details` or `-d` - Get finding-type details. Accepts a
-  single module name, e.g. `Config.CSRF`.
+  * `--etf-depth`, `--etf-clauses`, `--etf-evaluations`, `--etf-branches` -
+  Set the [analysis limits](AGENT_INTEGRATION.md#analysis-limits) for
+  `Misc.BinToTerm` per request entry. Supply positive integers on the
+  command line.
+
+  * `--details` or `-d` - Get documentation by category, check name
+  or rule ID, e.g. `Traversal.FileModule` or `SBLW019`.
 
   * `--all-details` - Get details of all finding-types.
 

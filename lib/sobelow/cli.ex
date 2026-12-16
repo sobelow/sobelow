@@ -2,6 +2,7 @@ defmodule Sobelow.CLI do
   @moduledoc false
 
   alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
+  alias Sobelow.Parse.UncheckedTerms.Limits
 
   def run(%{settings: settings, options: opts} = command) do
     validate_actions!(opts)
@@ -21,7 +22,7 @@ defmodule Sobelow.CLI do
         Sobelow.all_details()
 
       settings.details ->
-        Sobelow.details(settings.details)
+        details(settings)
 
       settings.version ->
         Sobelow.version()
@@ -37,6 +38,27 @@ defmodule Sobelow.CLI do
         scan(settings, opts)
     end
   end
+
+  def details(%{details: name, format: format}) when format in ["json", "json-v2"] do
+    case Sobelow.Registry.details(name) do
+      nil ->
+        IO.puts(Jason.encode!(%{schema_version: 1, ok: false, error: :unknown_rule}))
+        :unknown_rule
+
+      mod ->
+        reply = %{
+          schema_version: 1,
+          ok: true,
+          name: mod |> Module.split() |> tl() |> Enum.join("."),
+          rule_id: if(mod in Sobelow.finding_modules(), do: mod.id()),
+          details: IO.iodata_to_binary(mod.details())
+        }
+
+        IO.puts(Jason.encode!(reply))
+    end
+  end
+
+  def details(settings), do: Sobelow.details(settings.details)
 
   defp validate_actions!(opts) do
     writes = [:mark_skip_all, :clear_skip, :save_config, :write_baseline, :diff]
@@ -69,7 +91,7 @@ defmodule Sobelow.CLI do
       raise ScanError, "Invalid --ignore module: #{Enum.join(unknown, ", ")}"
     end
 
-    %Request{
+    request = %Request{
       root: settings.root,
       baseline: opts[:baseline],
       workspace: Keyword.get(opts, :workspace, false),
@@ -84,6 +106,8 @@ defmodule Sobelow.CLI do
       threshold: settings.threshold,
       router: router(settings.router)
     }
+
+    struct!(request, Keyword.take(opts, Limits.keys()))
   end
 
   defp scan(settings, opts) do

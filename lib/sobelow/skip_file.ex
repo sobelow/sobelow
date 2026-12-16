@@ -2,6 +2,8 @@ defmodule Sobelow.SkipFile do
   @moduledoc false
   @skips ".sobelow-skips"
 
+  alias Sobelow.Scan.Inputs
+
   def clear(project_root) do
     cfile = Path.join(project_root, @skips)
 
@@ -98,7 +100,7 @@ defmodule Sobelow.SkipFile do
   end
 
   defp read_skips(cfile) do
-    case Sobelow.IO.read_file(cfile) do
+    case Inputs.read_file(cfile) do
       {:ok, contents} ->
         {:ok, contents |> String.split("\n") |> Enum.map(&String.trim/1)}
 

@@ -1,8 +1,11 @@
 defmodule Sobelow.Parse.Flow do
   @moduledoc false
 
-  alias Sobelow.Parse.Flow.{Eval, LiveView}
+  alias Sobelow.Incremental
+  alias Sobelow.Incremental.Flows
+  alias Sobelow.Parse.Flow.{Eval, Index, LiveView}
   alias Sobelow.Parse.Metadata
+  alias Sobelow.Scan.Packed
   alias Sobelow.Utils
 
   def for_argument(meta, index), do: meta |> Map.get(:argument_flows, %{}) |> Map.get(index, %{})
@@ -115,22 +118,30 @@ defmodule Sobelow.Parse.Flow do
 
   defp projection(_, _), do: :interpret
 
+  # Keep only the arity range and entry location in the project index.
+  # The evaluator opens a definition when it reaches that entry or helper.
+  def prepare(definitions) do
+    for fun <- definitions do
+      %{
+        module: fun.module,
+        name: fun.name,
+        arities: arities(fun),
+        entry: entry_location(fun),
+        value: Packed.new(fun)
+      }
+    end
+  end
+
+  defp entry_location(%{kind: :module}), do: nil
+
+  defp entry_location(fun) do
+    {fun.file, Sobelow.Parse.get_fun_line(fun.head), Sobelow.Parse.get_fun_column(fun.head)}
+  end
+
   def attach(files, templates) do
-    defs = Enum.flat_map(files, & &1.flow_definitions)
-
-    functions =
-      for fun <- defs, arity <- arities(fun), reduce: %{} do
-        acc -> Map.update(acc, {fun.module, fun.name, arity}, fun, fn _ -> :ambiguous end)
-      end
-
-    {flows, sockets} =
-      defs
-      |> Enum.sort_by(
-        &{&1.file, Sobelow.Parse.get_fun_line(&1.head), Sobelow.Parse.get_fun_column(&1.head)}
-      )
-      |> Enum.reduce({%{}, %{}}, fn fun, acc -> Eval.entry(fun, functions, acc) end)
-
-    {inline, templates} = LiveView.templates(defs, sockets, templates)
+    entries = for file <- files, fun <- file.flow_definitions, fun.entry, do: fun
+    {flows, sockets} = evaluate(files, entries)
+    {inline, templates} = LiveView.templates(renders(files, sockets), sockets, templates)
 
     files =
       Enum.map(files, fn meta ->
@@ -147,6 +158,30 @@ defmodule Sobelow.Parse.Flow do
       end)
 
     {files, templates}
+  end
+
+  defp evaluate(_, []), do: {%{}, %{}}
+
+  defp evaluate(files, entries) do
+    Index.with_functions(files, fn functions ->
+      entries = Enum.sort_by(entries, & &1.entry)
+
+      if Sobelow.Scan.incremental?() and Incremental.reliable?() do
+        Flows.evaluate(files, entries, functions)
+      else
+        Enum.reduce(entries, {%{}, %{}}, fn fun, acc ->
+          Eval.entry(Packed.read(fun.value), functions, acc)
+        end)
+      end
+    end)
+  end
+
+  defp renders(_, sockets) when map_size(sockets) == 0, do: []
+
+  defp renders(files, _) do
+    for file <- files,
+        %{name: :render, arities: %Range{last: 1}, value: fun} <- file.flow_definitions,
+        do: Packed.read(fun)
   end
 
   defp arities(fun) do

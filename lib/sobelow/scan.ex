@@ -1,5 +1,9 @@
 defmodule Sobelow.Scan do
   @moduledoc false
+
+  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Scan.{Inputs, Packed}
+
   @key {__MODULE__, :table}
   @options_key {__MODULE__, :options}
 
@@ -41,7 +45,9 @@ defmodule Sobelow.Scan do
 
   def configure_request(request) do
     put_options(%{
-      snapshot: request.snapshot != false,
+      etf_limits: Map.take(request, Limits.keys()),
+      snapshot: request.snapshot != false or request.incremental != false,
+      incremental: request.incremental != false and request.rule_packs == [],
       root: request.root,
       normalized_root: Sobelow.Utils.normalize_path(request.root),
       ignored_files: Enum.map(request.ignore_files, &Path.expand(&1, request.root)),
@@ -72,6 +78,8 @@ defmodule Sobelow.Scan do
   # Standalone parsing helpers have no request and never inherit CLI state.
   def option(key, default \\ nil), do: Map.get(Process.get(@options_key) || %{}, key, default)
 
+  def incremental?, do: option(:incremental, false)
+
   def warn(message, status \\ :warning, file \\ nil) do
     if active?() do
       diagnostic = %{file: file, status: status, message: String.trim(message)}
@@ -94,7 +102,7 @@ defmodule Sobelow.Scan do
   end
 
   def checked, do: increment(:checks_run)
-  def increment(key), do: if(table = current(), do: count(table, key))
+  def increment(key, amount \\ 1), do: if(table = current(), do: count(table, key, amount))
 
   def templates(paths) do
     for path <- paths,
@@ -118,12 +126,16 @@ defmodule Sobelow.Scan do
 
   def map(values, fun) do
     table = current()
+    observer = Inputs.observer()
     concurrency = System.schedulers_online()
     chunk_size = max(1, min(16, div(length(values), concurrency)))
 
     values
     |> Enum.chunk_every(chunk_size)
-    |> Task.async_stream(fn chunk -> attach(table, fn -> Enum.map(chunk, fun) end) end,
+    |> Task.async_stream(
+      fn chunk ->
+        Inputs.track(observer, fn -> attach(table, fn -> Enum.map(chunk, fun) end) end)
+      end,
       max_concurrency: concurrency,
       timeout: :infinity
     )
@@ -133,21 +145,22 @@ defmodule Sobelow.Scan do
     end)
   end
 
-  def fetch(key, fun) do
+  def fetch(key, storage \\ :direct, fun) do
     if table = current() do
       case :ets.lookup(table, {:cache, key}) do
-        [{_, value}] ->
+        [row] ->
           count(table, :cache_hits)
-          value
+          cached(row)
 
         [] ->
           count_miss(table, key)
           value = fun.()
 
-          if :ets.insert_new(table, {{:cache, key}, value}) do
+          if :ets.insert_new(table, cache_row(key, value, storage)) do
             value
           else
-            :ets.lookup_element(table, {:cache, key}, 2)
+            [row] = :ets.lookup(table, {:cache, key})
+            cached(row)
           end
       end
     else
@@ -155,7 +168,17 @@ defmodule Sobelow.Scan do
     end
   end
 
-  def source(path), do: fetch({:source, Path.expand(path)}, fn -> Sobelow.IO.read_file(path) end)
+  # Only pack the source inputs retained after parallel discovery. Config
+  # checks repeatedly read the same terms and benefit from direct access.
+  defp cache_row(key, value, :compact) do
+    {{:cache, key}, :packed, Packed.new(value)}
+  end
+
+  defp cache_row(key, value, :direct), do: {{:cache, key}, value}
+  defp cached({_, :packed, value}), do: Packed.read(value)
+  defp cached({_, value}), do: value
+
+  def source(path), do: fetch({:source, Path.expand(path)}, fn -> Inputs.read_file(path) end)
 
   def ignored_file?(path, ignored_files) do
     Path.expand(path) in ignored_files
@@ -172,18 +195,29 @@ defmodule Sobelow.Scan do
     paths
   end
 
-  def record(path, status, message \\ nil) do
+  def record(path, status, message \\ nil, position \\ nil) do
     if table = current() do
       key = {:file, Path.expand(path)}
+      details = if status in [:unparseable, :unreadable], do: details(message, position)
       # A secondary consumer cannot undo an ignore or a parse diagnostic.
       from = if status == :unparseable, do: [:pending, :scanned], else: [:pending]
 
       Enum.each(from, fn previous ->
-        :ets.select_replace(table, [{{key, previous, :_}, [], [{:const, {key, status, message}}]}])
+        :ets.select_replace(table, [{{key, previous, :_}, [], [{:const, {key, status, details}}]}])
       end)
     end
 
     :ok
+  end
+
+  # Keep positions without passing parser tokens or exception fields to reports.
+  defp details(message, line) when is_integer(line), do: %{message: message, line: line}
+
+  defp details(message, position) do
+    for key <- [:line, :column],
+        is_integer(position[key]),
+        into: %{message: message},
+        do: {key, position[key]}
   end
 
   def finish_discovery do
@@ -210,8 +244,8 @@ defmodule Sobelow.Scan do
     diagnostics =
       files
       |> Enum.flat_map(fn
-        {{:file, file}, status, message} when status in [:unreadable, :unparseable] ->
-          [%{file: file, status: status, message: message}]
+        {{:file, file}, status, details} when status in [:unreadable, :unparseable] ->
+          [Map.merge(details, %{file: file, status: status})]
 
         _ ->
           []
@@ -239,8 +273,8 @@ defmodule Sobelow.Scan do
   defp count_miss(_table, {:ast, _, _}), do: :ok
   defp count_miss(table, _), do: count(table, :cache_misses)
   # Per-worker counters avoid serializing every cache hit on one hot ETS key.
-  defp count(table, key) do
+  defp count(table, key, amount \\ 1) do
     counter = {:stat, key, self()}
-    :ets.update_counter(table, counter, {2, 1}, {counter, 0})
+    :ets.update_counter(table, counter, {2, amount}, {counter, 0})
   end
 end

@@ -2,7 +2,8 @@ defmodule Sobelow.Parse.Flow.Eval do
   @moduledoc false
 
   alias Sobelow.{Finding, Lexical}
-  alias Sobelow.Parse.Flow.{Branches, Limits, LiveView, Pattern, Value}
+  alias Sobelow.Parse.Flow.{Branches, Choices, Index, Limits, LiveView, Pattern, Value}
+  alias Sobelow.Scan.Packed
 
   def entry(%{visibility: :def, body: {:ok, body}} = fun, functions, {flows, sockets}) do
     case inputs(fun) do
@@ -73,14 +74,14 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   def eval({:=, _, [pat, rhs]} = node, env, ctx, st) do
     {value, env, st} = eval(rhs, env, ctx, st)
-    value = Enum.reject(value, &(Value.known?(&1, pat) == :no))
+    {value, _} = Value.split(value, pat)
     value = Value.step(value, site(ctx.fun, node, "#{label(rhs)} is bound to #{label(pat)}"))
     {value, Pattern.bind(pat, value, env), st}
   end
 
   def eval({:case, _, [subject, [do: clauses]]}, env, ctx, st) when is_list(clauses) do
     {value, env, st} = eval(subject, env, ctx, st)
-    Branches.clauses(clauses, value, env, ctx, st, "case")
+    Branches.clauses(clauses, value, env, ctx, st, :case)
   end
 
   def eval({kind, _, [left, right]} = node, env, ctx, st) when kind in [:and, :or, :&&, :||],
@@ -205,7 +206,7 @@ defmodule Sobelow.Parse.Flow.Eval do
     {module, name} = target(node, length(args), ctx)
     st = record(node, args, values, ctx, st)
     key = {module, name, length(args)}
-    target = Map.get(ctx.functions, key)
+    target = ctx.functions |> Index.get(key) |> Packed.read()
 
     cond do
       callable?(target, node, key, ctx, st) ->
@@ -215,7 +216,7 @@ defmodule Sobelow.Parse.Flow.Eval do
         {LiveView.assign(values, node, ctx.fun), st}
 
       module == [:Map] and target == nil ->
-        {map_result(name, values, ctx.fun, node), st}
+        {map_result(name, args, values, ctx.fun, node), st}
 
       true ->
         {Value.unknown(), st}
@@ -223,17 +224,22 @@ defmodule Sobelow.Parse.Flow.Eval do
   end
 
   # Only a resolved Map call without a project definition reaches here.
-  defp map_result(:fetch!, values, fun, node) do
+  defp map_result(op, [_, keys], [map, _], fun, node)
+       when op in [:take, :drop] and is_list(keys) do
+    Value.filter_fields(map, op, keys, site(fun, node, "Map.#{op}/2 keeps field"))
+  end
+
+  defp map_result(:fetch!, _, values, fun, node) do
     Value.map_call(:fetch!, values)
     |> Value.step(site(fun, node, "Map.fetch!/2 selects the requested field"))
   end
 
-  defp map_result(name, values, _, _), do: Value.map_call(name, values)
+  defp map_result(name, _, values, _, _), do: Value.map_call(name, values)
 
   defp target({name, _, _} = node, arity, ctx) when is_atom(name) do
     current = ctx.fun.module
 
-    if Map.has_key?(ctx.functions, {current, name, arity}),
+    if Index.member?(ctx.functions, {current, name, arity}),
       do: {current, name},
       else: {Lexical.imported_module(node, {name, arity}), name}
   end
@@ -276,11 +282,11 @@ defmodule Sobelow.Parse.Flow.Eval do
       Enum.zip([fun.params, args, values])
       |> Enum.with_index()
       |> Enum.reduce_while(%{}, fn {{pat, arg, value}, i}, env ->
-        case Enum.reject(value, &(Value.known?(&1, pat) == :no)) do
-          [] ->
+        case Value.split(value, pat) do
+          {[], _} ->
             {:halt, nil}
 
-          matches ->
+          {matches, _} ->
             caller =
               "#{ctx.fun.name}/#{ctx.fun.arity} passes #{label(arg)} as argument #{i + 1} of #{sig}"
 
@@ -337,19 +343,53 @@ defmodule Sobelow.Parse.Flow.Eval do
             path =
               trail ++ [site(ctx.fun, node, "#{label(arg)} is used as argument #{i + 1} here")]
 
-            record_path(acc, ctx, i, node, path)
+            record_path(acc, ctx.fun.file, ctx.url?, i, node, path)
         end
       end)
 
     %{st | flows: flows}
   end
 
+  # With an incremental scan each entry file contributes its own observations.
+  # Replay them in source order, using exactly the same first-path and
+  # all-visits rules as a fresh evaluation. A deleted caller contributes none.
+  def observations(group, index) do
+    initial = {{:observations, MapSet.new(), []}, %{}}
+
+    {{:observations, _, events}, sockets} =
+      Enum.reduce(group, initial, fn fun, acc ->
+        entry(Packed.read(fun.value), index, acc)
+      end)
+
+    {Enum.reverse(events), sockets}
+  end
+
+  def replay(events, flows) do
+    Enum.reduce(events, flows, fn
+      {:path, file, url?, index, node, path}, acc ->
+        record_path(acc, file, url?, index, node, path)
+
+      {:fixed, file, index, node, value}, acc ->
+        fixed(acc, file, index, node, value)
+    end)
+  end
+
+  # A frequently called helper can be visited many times from one file.
+  # Keep only the first path of each kind and each distinct literal observation.
+  defp remember({:observations, seen, events} = acc, key, event) do
+    if MapSet.member?(seen, key),
+      do: acc,
+      else: {:observations, MapSet.put(seen, key), [event | events]}
+  end
+
+  defp record_path({:observations, _, _} = acc, file, url?, index, node, path) do
+    remember(acc, {:path, file, url?, index, node}, {:path, file, url?, index, node, path})
+  end
+
   # URL evidence explains an existing finding without promoting it. If a
   # second caller can establish a grade, retain that proof as well as the
   # original trace. Bound this to the first path of each kind.
-  defp record_path(acc, ctx, index, node, path) do
-    file = ctx.fun.file
-    url? = Map.get(ctx, :url?, false)
+  defp record_path(acc, file, url?, index, node, path) do
     previous = get_in(acc, [file, index, node])
     path_key = [Access.key(file, %{}), Access.key(index, %{}), Access.key(node)]
 
@@ -377,16 +417,26 @@ defmodule Sobelow.Parse.Flow.Eval do
   # Record a fixed argument only if every observed visit to this private
   # function agrees. An unknown visit invalidates a previous literal summary.
   defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
-    literal? = values != [] and Enum.all?(values, &match?(%{[] => {:literal, _}}, &1))
+    literal? =
+      values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
+    fixed(acc, file, index, node, literal?)
+  end
+
+  defp observe(acc, _, _, _, _), do: acc
+
+  defp fixed({:observations, _, _} = acc, file, index, node, literal?) do
+    event = {:fixed, file, index, node, literal?}
+    remember(acc, event, event)
+  end
+
+  defp fixed(acc, file, index, node, literal?) do
     update_in(
       acc,
       [Access.key(file, %{}), Access.key(:fixed, %{}), Access.key({index, node}, true)],
       &(&1 and literal?)
     )
   end
-
-  defp observe(acc, _, _, _, _), do: acc
 
   defp from_source([{file, line, _, _} | _] = trail, {file, line, _, _}), do: trail
   defp from_source(trail, source), do: [source | trail]

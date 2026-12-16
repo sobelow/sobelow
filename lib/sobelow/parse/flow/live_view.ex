@@ -2,7 +2,7 @@ defmodule Sobelow.Parse.Flow.LiveView do
   @moduledoc false
 
   alias Sobelow.{Finding, Lexical, Utils}
-  alias Sobelow.Parse.Flow.Value
+  alias Sobelow.Parse.Flow.{Choices, Value}
 
   def module?(forms),
     do:
@@ -18,24 +18,25 @@ defmodule Sobelow.Parse.Flow.LiveView do
   def assign?(_, _, _, _), do: false
 
   def assign([socket, [%{[] => {:literal, key}}], value], node, fun) when is_atom(key) do
-    sockets = Enum.filter(socket, &(Map.get(&1, []) == :socket))
+    sockets = Enum.filter(Choices.expand(socket), &(Map.get(&1, []) == :socket))
     step = Finding.flow_location(fun.file, node, "assign stores the event value in @#{key}")
 
-    Enum.flat_map(sockets, fn shape ->
+    for shape <- sockets do
       assigns = [shape] |> Value.field(:assigns) |> Value.put(key, Value.step(value, step))
       Value.put([shape], :assigns, assigns)
-    end)
+    end
+    |> Value.union()
   end
 
   def assign(_, _, _), do: Value.unknown()
 
   def returned(%{kind: :live_view, name: :handle_event} = fun, results, sockets) do
     assigns =
-      for shape <- results,
-          %{[] => {:literal, tag}} <- Value.field([shape], 0),
+      for shape <- Choices.expand(results),
+          %{[] => {:literal, tag}} <- Choices.expand(Value.field([shape], 0)),
           i = socket_position(tag, Map.get(shape, [])),
           i != nil,
-          %{[] => :socket} = sock <- Value.field([shape], i),
+          %{[] => :socket} = sock <- Choices.expand(Value.field([shape], i)),
           fields <- Value.field([sock], :assigns),
           do: fields
 
@@ -48,15 +49,14 @@ defmodule Sobelow.Parse.Flow.LiveView do
   defp socket_position(:reply, {:tuple, 3}), do: 2
   defp socket_position(_, _), do: nil
 
-  def templates(defs, sockets, templates) do
-    views = Enum.group_by(defs, &{&1.file, &1.module})
+  def templates(renders, sockets, templates) do
+    views = Enum.group_by(renders, &{&1.file, &1.module})
 
     Enum.reduce(sockets, {%{}, templates}, fn {{file, module} = key, assigns},
                                               {inline, external} ->
-      renders = Enum.filter(views[key], &(&1.name == :render and &1.arity == 1))
       template = Path.rootname(file) <> ".html.heex"
 
-      case renders do
+      case Map.get(views, key, []) do
         [%{visibility: :def, guarded?: false, body: {:ok, {:sigil_H, _, _}}, definition_key: id}] ->
           {Map.update(inline, file, %{id => assigns}, &Map.put(&1, id, assigns)), external}
 

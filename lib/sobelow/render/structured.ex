@@ -6,16 +6,19 @@ defmodule Sobelow.Render.Structured do
   # Explicit field selection keeps AST, snippets, literal values and the
   # caller's incremental cache out of serialized reports.
   def json(report, visible, version) do
+    prefixes = Identity.prefixes(report.root)
+
     Jason.encode!(
       %{
         schema_version: 2,
         sobelow_version: version,
         engine: "next",
         status: report.status,
+        inputs: report.inputs,
         coverage: report.counts,
         projects: report.projects,
-        rules: Enum.map(report.rules, & &1.id()),
-        diagnostics: Enum.map(report.diagnostics, &diagnostic(&1, report.root)),
+        rules: report.rule_ids,
+        diagnostics: Enum.map(report.diagnostics, &diagnostic(&1, prefixes)),
         policy: %{
           threshold: report.threshold,
           exit: report.exit,
@@ -26,7 +29,7 @@ defmodule Sobelow.Render.Structured do
           displayed: length(visible),
           suppressed: length(report.suppressed)
         },
-        findings: Enum.map(visible, &finding(&1, report.root)),
+        findings: Enum.map(visible, &finding(&1, prefixes)),
         suppressed: Enum.map(report.suppressed, &suppression/1),
         baseline: report.baseline
       },
@@ -44,7 +47,7 @@ defmodule Sobelow.Render.Structured do
   defp finding(item, root) do
     %{
       id: item.semantic_id,
-      rule_id: item.rule.id(),
+      rule_id: Sobelow.Finding.rule_id(item),
       type: item.type,
       confidence: item.confidence,
       location: location(item),
@@ -55,6 +58,7 @@ defmodule Sobelow.Render.Structured do
       evidence: %{
         basis: item.evidence,
         argument: item.argument,
+        path_digest: Identity.review_context(item, root)["path_digest"],
         paths: for(path <- item.code_flows, do: Enum.map(path, &step(&1, root)))
       },
       fingerprints: %{phash2: item.fingerprint, md5: item.legacy_fingerprint}
@@ -64,7 +68,7 @@ defmodule Sobelow.Render.Structured do
   defp suppression(%{finding: item, reason: reason, review: review}) do
     %{
       id: item.semantic_id,
-      rule_id: item.rule.id(),
+      rule_id: Sobelow.Finding.rule_id(item),
       location: location(item),
       reason: reason,
       review: review

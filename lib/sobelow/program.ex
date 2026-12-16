@@ -4,7 +4,17 @@ defmodule Sobelow.Program do
   alias Sobelow.{Config, Registry, Scan}
   alias Sobelow.Scan.Discovery
 
-  defstruct [:root, :app_name, :files, :templates, :rules, :functions, :settings, :dependencies]
+  defstruct [
+    :root,
+    :app_name,
+    :files,
+    :templates,
+    :routers,
+    :rules,
+    :functions,
+    :settings,
+    :dependencies
+  ]
 
   def prepare(request, kind, selected) do
     Scan.configure_request(request)
@@ -33,6 +43,7 @@ defmodule Sobelow.Program do
       app_name: project.app_name,
       files: project.files,
       templates: project.templates,
+      routers: project.routers,
       rules: rules,
       functions: Enum.filter(rules, &(Registry.input(&1) in [:function, :render])),
       settings: settings,

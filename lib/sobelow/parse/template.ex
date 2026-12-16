@@ -21,6 +21,9 @@ defmodule Sobelow.Parse.Template do
               if Path.extname(filepath) == ".heex" do
                 source |> Sobelow.HEEx.ast(filepath) |> heex_assigns()
               else
+                unless String.valid?(source),
+                  do: raise(SyntaxError, file: filepath, description: "Invalid UTF-8 template")
+
                 EEx.compile_string(source, file: filepath)
               end
 
@@ -85,7 +88,7 @@ defmodule Sobelow.Parse.Template do
 
   defp record_failure(file, error) do
     detail = "#{file}:#{Map.get(error, :line)} Could not parse template"
-    Sobelow.Scan.record(file, :unparseable, detail)
+    Sobelow.Scan.record(file, :unparseable, detail, Map.take(error, [:line, :column]))
   end
 
   defp shift_inline_columns(ast, sigil, literal, first_line) do

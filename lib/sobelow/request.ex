@@ -16,23 +16,44 @@ defmodule Sobelow.Request do
   or `include_scripts: true` to expand discovery. Exclude individual paths
   with `ignore_files`. Supply a reviewed `baseline` path independently from
   `skip`. The optional `as_of` date overrides the UTC date for review expiry.
-  Use `snapshot: true` or a previous `Sobelow.Snapshot` for repeated scans.
+  Use `snapshot: true` for file-local reuse or `incremental: true` for
+  dependency-aware reuse. Pass the corresponding cache from a previous
+  report in place of `true`. These modes are mutually exclusive.
+  With `incremental`, `max_cache_bytes` limits the returned cache. For
+  any scan, `timeout_ms` limits analysis time. Both default to `:infinity`.
+  The cross-file ETF check bounds work per request entry with
+  `etf_depth` (5, max 32), `etf_clauses` (12, max 64),
+  `etf_evaluations` and `etf_branches` (256 each, max 4096).
+  Each accepts a positive integer. Reaching a bound leaves coverage partial.
+  Pass trusted, precompiled `Sobelow.RulePack` modules in `rule_packs`.
 
       request = %Sobelow.Request{root: ".", only: ["Traversal"], exit: :high}
       {:ok, report} = Sobelow.scan(request)
       report.exit_status
   """
 
+  alias Sobelow.Parse.UncheckedTerms.Limits
   alias Sobelow.{Registry, ScanError}
+
+  @budgets Limits.keys()
+  @defaults Limits.defaults()
 
   defstruct root: ".",
             baseline: nil,
             workspace: false,
             snapshot: false,
+            incremental: false,
+            max_cache_bytes: :infinity,
+            timeout_ms: :infinity,
+            etf_depth: @defaults.etf_depth,
+            etf_clauses: @defaults.etf_clauses,
+            etf_evaluations: @defaults.etf_evaluations,
+            etf_branches: @defaults.etf_branches,
             as_of: nil,
             only: [],
             ignore: [],
             ignore_files: [],
+            rule_packs: [],
             include_mix_tasks: false,
             include_scripts: false,
             router: nil,
@@ -47,22 +68,28 @@ defmodule Sobelow.Request do
   @doc false
   def new!(input), do: elem(prepare!(input), 0)
 
-  # Every child of a workspace inherits the same rule selection.
   @doc false
-  def prepare!(%__MODULE__{} = request) do
+  def prepare!(input) do
+    request = validate!(input)
+    {request, select!(request)}
+  end
+
+  @doc false
+  def validate!(%__MODULE__{} = request) do
     for {key, value} <- Map.from_struct(request) do
       unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
     end
 
-    unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
+    if request.snapshot != false and request.incremental != false,
+      do: raise(ScanError, "Choose either snapshot or incremental")
 
-    selected = Registry.selection(request.only, request.ignore)
-    if selected.rules == [], do: raise(ScanError, "Scan options select no active checks")
+    if request.max_cache_bytes != :infinity and request.incremental == false,
+      do: raise(ScanError, "max_cache_bytes requires incremental")
 
-    {request, selected}
+    request
   end
 
-  def prepare!(opts) when is_list(opts) do
+  def validate!(opts) when is_list(opts) do
     unless Keyword.keyword?(opts) and Keyword.keys(opts) == Enum.uniq(Keyword.keys(opts)) do
       raise ScanError, "Expected a keyword list with unique options"
     end
@@ -73,13 +100,37 @@ defmodule Sobelow.Request do
       raise ScanError, "Unknown scan option #{key}"
     end
 
-    prepare!(struct!(defaults, opts))
+    validate!(struct!(defaults, opts))
   end
 
-  def prepare!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+  def validate!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
+
+  @doc false
+  def select!(request) do
+    unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
+
+    external = Sobelow.RulePack.Registry.register!(request.rule_packs)
+    validate_names!(request, external)
+    selected_external = Sobelow.RulePack.Registry.select(external, request.only, request.ignore)
+    selected = Registry.selection(request.only, request.ignore)
+
+    if selected.rules == [] and selected_external == [],
+      do: raise(ScanError, "Scan options select no active checks")
+
+    Map.put(selected, :external, selected_external)
+  end
 
   defp valid?(:snapshot, value),
     do: is_boolean(value) or match?(%Sobelow.Snapshot{projects: p} when is_map(p), value)
+
+  defp valid?(:incremental, value),
+    do: is_boolean(value) or match?(%Sobelow.Incremental{projects: p} when is_map(p), value)
+
+  defp valid?(:max_cache_bytes, value),
+    do: value == :infinity or (is_integer(value) and value >= 0)
+
+  defp valid?(:timeout_ms, value), do: value == :infinity or value in 0..4_294_967_295
+  defp valid?(key, value) when key in @budgets, do: Limits.valid?(key, value)
 
   defp valid?(:as_of, value), do: is_nil(value) or match?(%Date{}, value)
   defp valid?(:baseline, value), do: is_nil(value) or path?(value)
@@ -88,9 +139,23 @@ defmodule Sobelow.Request do
   defp valid?(:threshold, value), do: value in @levels
   defp valid?(:exit, value), do: value in [false | @levels]
   defp valid?(:ignore_files, value), do: is_list(value) and Enum.all?(value, &path?/1)
-  defp valid?(:only, value), do: is_list(value) and Enum.all?(value, &Registry.active?/1)
-  defp valid?(:ignore, value), do: is_list(value) and Enum.all?(value, &Registry.lookup/1)
+
+  defp valid?(key, value) when key in [:only, :ignore],
+    do: is_list(value) and Enum.all?(value, &is_binary/1)
+
+  defp valid?(:rule_packs, value), do: is_list(value) and Enum.all?(value, &is_atom/1)
   defp valid?(_, value), do: is_boolean(value)
+
+  defp validate_names!(request, external) do
+    for {key, names, known?} <- [
+          {:only, request.only, &Registry.active?/1},
+          {:ignore, request.ignore, &Registry.lookup/1}
+        ],
+        name <- names do
+      unless known?.(name) || Sobelow.RulePack.Registry.known?(external, name),
+        do: raise(ScanError, "Invalid scan option #{key}")
+    end
+  end
 
   defp path?(path), do: is_binary(path) and path != "" and not String.contains?(path, <<0>>)
 end

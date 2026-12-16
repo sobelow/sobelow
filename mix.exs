@@ -2,7 +2,7 @@ defmodule Sobelow.Mixfile do
   use Mix.Project
 
   @source_url "https://github.com/sobelow/sobelow"
-  @version "0.19.0"
+  @version "0.20.0"
 
   def project do
     [
@@ -14,7 +14,7 @@ defmodule Sobelow.Mixfile do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       test_coverage: [tool: ExCoveralls],
-      test_ignore_filters: [~r{^test/(?:fixtures|support)/}, ~r{_helper\.exs$}],
+      test_ignore_filters: [~r{^test/(?:fixtures|integration|support)/}, ~r{_helper\.exs$}],
       package: package(),
       description: "Security-focused static analysis for Elixir & the Phoenix framework",
       name: "Sobelow",
@@ -63,9 +63,9 @@ defmodule Sobelow.Mixfile do
     [
       licenses: ["Apache-2.0"],
       maintainers: ["Griffin Byatt", "Holden Oullette"],
-      # `usage-rules.md` is not in Hex's default file list, but downstream projects
-      # pull it into their agents' context, so it has to ship.
-      files: ~w(lib mix.exs .formatter.exs README.md CHANGELOG.md LICENSE usage-rules.md),
+      # UsageRules syncs the rules and opt-in skill from the installed package.
+      files:
+        ~w(lib mix.exs .formatter.exs README.md AGENT_INTEGRATION.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md usage-rules/skills/sobelow),
       links: %{
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
         "GitHub" => @source_url
@@ -78,7 +78,14 @@ defmodule Sobelow.Mixfile do
       main: "readme",
       source_url: @source_url,
       source_ref: "v#{@version}",
-      extras: ["README.md", "usage-rules.md", "CHANGELOG.md"]
+      extras: [
+        "README.md",
+        "AGENT_INTEGRATION.md",
+        "EDITOR.md",
+        "RULE_PACKS.md",
+        "usage-rules.md",
+        "CHANGELOG.md"
+      ]
     ]
   end
 

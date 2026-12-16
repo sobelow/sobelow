@@ -4,6 +4,22 @@ set -euo pipefail
 scan_tmp=$(mktemp -d)
 trap 'rm -rf "$scan_tmp"' EXIT
 
+python3 -B -m test.integration.agent.smoke
+python3 -B -m test.integration.agent.assistant_smoke
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
+  tools/compatibility/qualify.exs --root test/fixtures/apps/quality > "$scan_tmp/qualification.jsonl"
+grep -q '"decision":"pass"' "$scan_tmp/qualification.jsonl"
+MIX_ENV=prod mix hex.build --output "$scan_tmp/package.tar" > "$scan_tmp/hex.log"
+tar -xOf "$scan_tmp/package.tar" contents.tar.gz > "$scan_tmp/contents.tar.gz"
+tar -tzf "$scan_tmp/contents.tar.gz" > "$scan_tmp/contents.txt"
+if grep -Eq '^(\./)?(bench|examples|guides|test|tools)/|\.py$' "$scan_tmp/contents.txt"; then
+  echo "Unexpected contributor files in Hex package" >&2
+  exit 1
+fi
+for asset in usage-rules.md usage-rules/skills/sobelow/SKILL.md AGENT_INTEGRATION.md; do
+  tar -xOzf "$scan_tmp/contents.tar.gz" "$asset" | cmp - "$asset"
+done
+
 expect_status() {
   local expected=$1
   shift
@@ -15,6 +31,28 @@ expect_status() {
     exit 1
   fi
 }
+
+expect_status 0 --no-config --details SBLW019
+cp "$scan_tmp/stdout" "$scan_tmp/details"
+expect_status 0 --no-config --details Traversal.FileModule
+cmp "$scan_tmp/details" "$scan_tmp/stdout"
+expect_status 1 --no-config --details SBLW999999
+grep -q 'valid module was not selected' "$scan_tmp/stderr"
+
+for mode in default next; do
+  flags=(--private --no-config)
+  if [ "$mode" = next ]; then flags+=(--engine next); fi
+  expect_status 1 "${flags[@]}" --format json-v2 --details PRIVATE
+  test ! -s "$scan_tmp/stderr"
+  python3 -c 'import json,sys; assert json.load(sys.stdin) == {"ok":False,"error":"unknown_rule","schema_version":1}' < "$scan_tmp/stdout"
+  if mix sobelow "${flags[@]}" --format json --details PRIVATE >"$scan_tmp/mix-details"; then
+    echo "Mix accepted an unknown rule" >&2
+    exit 1
+  else
+    test "$?" = 1
+  fi
+  cmp "$scan_tmp/stdout" "$scan_tmp/mix-details"
+done
 
 expect_status 0 --private --root test/fixtures/apps/basic --format sarif
 elixir -pa _build/prod/lib/jason/ebin -e '
@@ -141,15 +179,40 @@ EX
 project=(--private --no-config --no-router --root "$scan_tmp/project" --only Misc.BinToTerm --exit high)
 expect_status 1 "${project[@]}" --format json
 grep -q 'unchecked handoff' "$scan_tmp/stdout"
+
+# Hitting an explicit ETF budget means incomplete coverage even when the checked helper is in another file.
+expect_status 2 "${project[@]}" --strict --format json-v2 --etf-depth 1
+grep -q '"reason": "depth_limit"' "$scan_tmp/stdout"
+grep -q '"limit": "etf_depth"' "$scan_tmp/stdout"
+grep -q '"attempted": 2' "$scan_tmp/stdout"
+expect_status 1 "${project[@]}" --strict --format json-v2 --etf-depth 2
+grep -q '"status": "complete"' "$scan_tmp/stdout"
+grep -q '"etf_depth": 2' "$scan_tmp/stdout"
+expect_status 1 "${project[@]}" --etf-depth 0
+grep -q 'Invalid scan option etf_depth' "$scan_tmp/stderr"
+expect_status 1 "${project[@]}" --engine legacy --etf-depth 2
+grep -q 'legacy engine has been removed' "$scan_tmp/stderr"
+
 cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
 defmodule Another do
   def action(conn), do: continue(conn.params["cursor"])
   defp continue(input), do: continue(input)
 end
 EX
+expect_status 1 "${project[@]}" --strict --format json-v2
+grep -q '"status": "complete"' "$scan_tmp/stdout"
+
+cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
+defmodule Recursive do
+  def action(conn), do: step(conn.params["cursor"])
+  defp step(input) when is_binary(input), do: Reader.decode(input)
+  defp step(input), do: step(input)
+end
+EX
 expect_status 2 "${project[@]}" --strict --format json-v2
 grep -q '"status": "partial"' "$scan_tmp/stdout"
 grep -q '"status": "analysis_limit"' "$scan_tmp/stdout"
+grep -q '"reason": "recursive_call"' "$scan_tmp/stdout"
 grep -q '"rule_id": "SBLW014"' "$scan_tmp/stdout"
 
 # Only explicit v2 baseline creation may write the review file.
@@ -169,7 +232,7 @@ grep -q '"unsuppressed": 0' "$scan_tmp/stdout"
 cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
 
 # A missing or identical reference must never count as a successful comparison.
-compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin bench/compare.exs)
+compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin tools/compatibility/compare.exs)
 for mode in absent identical; do
   flags=(--fail-on-change)
   if [ "$mode" = identical ]; then flags+=(--reference ./sobelow); fi
@@ -187,7 +250,7 @@ review_fixture="$PWD/test/fixtures/compatibility/65303a5_reviews.json"
 cp -R test/fixtures/apps/quality "$scan_tmp/quality"
 reviewed=(--no-config --no-router --private --root "$scan_tmp/quality" \
   --baseline "$review_fixture" --exit high --format json-v2)
-queue=(elixir -pa _build/prod/lib/jason/ebin bench/review.exs "$review_fixture" "$scan_tmp/stdout")
+queue=(elixir -pa _build/prod/lib/jason/ebin tools/review/review.exs "$review_fixture" "$scan_tmp/stdout")
 expect_status 1 "${reviewed[@]}"
 "${queue[@]}" > "$scan_tmp/queue"
 elixir -pa _build/prod/lib/jason/ebin -e '
@@ -206,6 +269,30 @@ elixir -pa _build/prod/lib/jason/ebin -e '
     Enum.filter(items, &(&1["change"] == "lost_path"))
 ' "$scan_tmp/queue"
 
+# The seven already reopened reviews belong to the base. Only the changed
+# caller adds a new path in this comparison. Keep the head's exit decision.
+cp "$scan_tmp/stdout" "$scan_tmp/base.json"
+markdown=(elixir -pa _build/prod/lib/jason/ebin tools/review/review.exs --markdown \
+  "$review_fixture" "$scan_tmp/base.json" "$scan_tmp/stdout")
+expect_review() {
+  local status=0
+  "${markdown[@]}" > "$scan_tmp/review.md" || status=$?
+  test "$status" -eq "$1"
+  if grep -Eq 'quality-fixture|Synthetic review|PRIVATE_FIELD|params\[' "$scan_tmp/review.md"; then
+    exit 1
+  fi
+}
+controller="$scan_tmp/quality/lib/page_controller.ex"
+sed 's/from_constant("guide.txt")/from_constant(params["PRIVATE_FIELD"])/' "$controller" > "$scan_tmp/head.ex"
+mv "$scan_tmp/head.ex" "$controller"
+expect_status 1 "${reviewed[@]}"
+expect_review 1
+grep -q "0 new findings .* 1 evidence change" "$scan_tmp/review.md"
+grep -q "Head path .*lib/page_controller.ex:13:.*lib/page_controller.ex:45:" "$scan_tmp/review.md"
+cp "$scan_tmp/review.md" "$scan_tmp/first.md"
+expect_review 1
+cmp "$scan_tmp/first.md" "$scan_tmp/review.md"
+
 expect_incomplete_queue() {
   local status=0
   "${queue[@]}" > "$scan_tmp/queue" 2> "$scan_tmp/review-error" || status=$?
@@ -215,16 +302,29 @@ expect_incomplete_queue() {
 }
 expect_status 1 "${reviewed[@]}" --threshold high
 expect_incomplete_queue
+expect_review 2
+grep -q 'Comparison unavailable' "$scan_tmp/review.md"
 expect_status 1 "${reviewed[@]}" --only SQL.Query
 expect_incomplete_queue
 printf 'def invalid(' > "$scan_tmp/quality/lib/broken.ex"
 expect_status 2 "${reviewed[@]}" --strict
 expect_incomplete_queue
+expect_review 2
+grep -q 'unparseable at .*lib/broken.ex' "$scan_tmp/review.md"
 
-elixir -pa _build/prod/lib/jason/ebin bench/cutover.exs ./sobelow
+elixir -pa _build/prod/lib/jason/ebin test/integration/cutover.exs ./sobelow
 
-# Install three extra checks in a disposable copy and exercise their inputs.
-elixir -pa _build/prod/lib/jason/ebin bench/extension_test.exs
-elixir -pa _build/prod/lib/jason/ebin bench/field_matrix.exs ./sobelow
+# Build a disposable scanner with three extra checks. Keep its registrations
+# out of the shipped build and compare the two executables.
+elixir -pa _build/prod/lib/jason/ebin test/integration/extensions.exs
+elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs ./sobelow
+elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs --filters ./sobelow
+
+# Compare both project shapes with fresh scans on every supported runtime.
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
+  test/integration/incremental_edits.exs 98 64
+
+python3 -B -m test.integration.editor
+python3 -B -m test.integration.editor --incremental
 
 printf 'Escript smoke checks passed\n'

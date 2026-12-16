@@ -13,8 +13,34 @@ mix sobelow -r ../my_app    # scan another project root
 Add it as a dev/test dependency so `mix sobelow` is available:
 
 ```elixir
-{:sobelow, "~> 0.14", only: [:dev, :test], runtime: false, warn_if_outdated: true}
+{:sobelow, "~> 0.20.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
 ```
+
+## Coding agents
+
+Opt into the [Sobelow skill](https://github.com/sobelow/sobelow/blob/main/usage-rules/skills/sobelow/SKILL.md) with
+`usage_rules: [skills: [package_skills: [:sobelow]]]` in the project and
+run `mix usage_rules.sync` in a trusted development checkout. Follow the
+[integration guide](AGENT_INTEGRATION.md) to bind verification to the task.
+The skill and MCP server are optional. The host always checks completion.
+
+Treat `analysis_limit` as incomplete coverage. For `SBLW014` inspect the
+reported request entry, reason and any attempted count. See
+[analysis limits](AGENT_INTEGRATION.md#analysis-limits) before changing
+an operator setting. Compare both trees under the same settings.
+
+## Editor diagnostics
+
+For existing ElixirLS users, opt into the `:sobelow` Mix compiler for
+editor builds. Keep it first in the compiler list and include Sobelow in
+the dependency environments that ElixirLS builds. The separate
+`sobelow --lsp` escript supports native cross-file evidence links.
+Use one integration per project. See [Editor diagnostics](EDITOR.md)
+for the Mix guard, supported options and client configuration.
+
+Both integrations scan saved files. They use explicit settings and do
+not read `.sobelow-conf`. Treat a partial coverage warning as a reason
+to check the affected file. Keep the command-line CI scan in place.
 
 ## Running a scan during an upgrade
 
@@ -50,6 +76,69 @@ MIX_ENV=prod mix escript.build
   yields 2. Check coverage and diagnostics even when the process exits 0.
 - `--diff FILE` compares the current output to a saved report without
   running a second Mix task.
+
+### Repeated library scans
+
+`Sobelow.scan/1` starts fresh by default. Two opt-in modes let a trusted
+caller keep one immutable cache per root in memory.
+
+| Option on the first call | Pass on the next call | Work eligible for reuse |
+| --- | --- | --- |
+| `snapshot: true` | `snapshot: report.snapshot` | Successful file-local parsing and metadata |
+| `incremental: true` | `incremental: report.incremental \|\| true` | File-local work, caller evidence and built-in function results with matching dependencies |
+
+Choose one mode per request. Both read current bytes, discover additions
+and deletions, and reapply skip files, baseline reviews, display thresholds
+and exit policy. Incremental scans rebuild the definition index for each
+application. They check the definitions each caller used, including missing
+and ambiguous lookups, then recompute the evidence supplied to each file.
+An unchanged helper can gain or lose a path. A new template can replace
+a lower-priority match. Requests with [rule packs](RULE_PACKS.md) reuse
+only file-local preparation.
+
+```elixir
+opts = [root: ".", max_cache_bytes: 64 * 1024 * 1024, timeout_ms: 10_000]
+{:ok, first} = Sobelow.scan([incremental: true] ++ opts)
+{:ok, second} = Sobelow.scan([incremental: first.incremental || true] ++ opts)
+{second.status, second.exit_status, second.stats.cache_bytes}
+```
+
+- Set `max_cache_bytes` on each incremental request to limit the external
+  term size of the returned cache. Entries that do not fit are evicted.
+  A zero budget retains nothing. Eviction never truncates a scan.
+  `stats.evictions` counts dropped entries. Working memory, other callers
+  and earlier generations still held by the host can increase VM memory use.
+- Any library scan accepts `timeout_ms` from 0 through 4,294,967,295.
+  A finite timeout runs the scan in a linked task and includes rule
+  registration and reporting. Zero expires immediately. Both limits
+  default to `:infinity`.
+- To cancel, start `task = Task.async(fn -> Sobelow.scan(opts) end)` and
+  call `Sobelow.cancel(task)` from the owner before awaiting the result.
+  Cancellation discards even a result that just finished. A timeout or
+  cancellation returns `{:error, %Sobelow.ScanError{exit_status: 2}}`
+  with reason `:timeout_ms` or `:cancelled` and no report.
+- Publish results only for the latest requested revision. Inspect
+  `report.status` even on success. A partial, failed or empty report has
+  `incremental: nil`. Retry with `true` or the last good cache. Sharing
+  one input between concurrent requests is safe. Drop obsolete generations.
+- Keep caches private. They may hold literals, paths and source. Never
+  deserialize a cache from disk or accept one over an editor connection.
+  These options are for the library and [editor integrations](EDITOR.md).
+  One-shot CLI scans keep no cache between invocations.
+
+To see what changed on a save, inspect `report.stats`. Work counters
+are sparse. Use `Map.get(report.stats, :checks_reused, 0)` for a count
+that can be absent.
+
+| Counters | What they measure |
+| --- | --- |
+| `source_reads`, `ast_parses` | Current input reads and source parses. Reusing a file still requires reading its bytes. |
+| `flow_files_evaluated`, `flow_files_reused` | Files with entry points evaluated again or replayed after validating their lookups. |
+| `files_checked`, `files_reused` | Files scheduled or reused in the built-in function pass. |
+| `dependencies_changed` | Files rechecked because linked evidence or a template changed while the source and rule selection stayed the same. |
+| `checks_run`, `checks_reused` | Executed and reused checks. Both count toward coverage. |
+| `fallbacks` | Projects where unreliable inputs prevented reuse in the function pass. |
+| `cache_bytes`, `evictions` | Size of the returned incremental cache and entries dropped to fit the budget. |
 
 ### Review individual findings
 
@@ -186,8 +275,8 @@ Precedence rules:
 - **CLI switches override the file.**
 - `--no-config` ignores the file for that run.
 
-The file holds settings only. Supply workspace, baseline, skip-file edits,
-version, details, save and diff actions on the command line. If the file
+The file holds settings only. Supply workspace, baseline, ETF budgets, skip-file
+edits, version, details, save and diff actions on the command line. If the file
 contains `out:`, move the destination to `--out` or pass `--no-config` to
 bypass all file settings. Unknown module names in `--ignore` or `--only`
 are errors.
@@ -232,7 +321,10 @@ Other useful flags:
 - `--strict` returns 2 for partial coverage, including unreadable inputs,
   missing requested routers, syntax errors, rule failures and analysis limits.
   Sobelow still reports available results. SARIF includes
-  diagnostics in invocation notifications.
+  diagnostics in invocation notifications. For a `variants` limit, the
+  `json-v2` diagnostic names the first `operation` that exceeded the budget
+  and the number of distinct alternatives `attempted` before grouping.
+  Its location identifies the entry point, even when the limit arose in a helper.
 - `--summary` — print file counts on stderr without changing JSON findings.
   Counts cover discovered source/template files and selected configuration
   paths. A directory that cannot be enumerated counts once as unreadable.

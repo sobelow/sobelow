@@ -3,7 +3,7 @@ defmodule Sobelow.Parse.Source do
 
   alias Sobelow.Parse.{Directives, Literals}
 
-  def ast(filepath), do: elem(load(filepath), 0)
+  def ast(filepath, storage \\ :direct), do: elem(load(filepath, storage), 0)
 
   def literals(filepath), do: elem(load(filepath), 2)
 
@@ -19,7 +19,7 @@ defmodule Sobelow.Parse.Source do
   def prepare(filepath, build) do
     result =
       Sobelow.Snapshot.fetch(:metadata, filepath, fn ->
-        {ast, warnings, _} = load(filepath)
+        {ast, warnings, _} = load(filepath, :compact)
         file = build.(ast)
         if ast == {}, do: {:failed, file}, else: {:ok, {file, warnings}}
       end)
@@ -43,11 +43,11 @@ defmodule Sobelow.Parse.Source do
     end)
   end
 
-  defp load(filepath) do
+  defp load(filepath, storage \\ :direct) do
     path = Path.expand(filepath)
     skip? = Sobelow.Scan.option(:skip)
 
-    Sobelow.Scan.fetch({:ast, path, skip?}, fn ->
+    Sobelow.Scan.fetch({:ast, path, skip?}, storage, fn ->
       case Sobelow.Scan.source(filepath) do
         {:ok, content} ->
           case Sobelow.Snapshot.fetch(:ast, filepath, fn -> parse(content, filepath, skip?) end) do
@@ -114,10 +114,18 @@ defmodule Sobelow.Parse.Source do
         {:ok, {ast, warnings, locations}}
 
       {:error, {location, _err, _token}} ->
-        message = "#{filepath}:#{format_location(location)} Could not parse source"
-        Sobelow.Scan.record(filepath, :unparseable, message)
-        :error
+        syntax_error(filepath, location)
     end
+  rescue
+    # Code.string_to_quoted raises before returning a parser error on non-UTF-8 input.
+    UnicodeConversionError ->
+      syntax_error(filepath, [])
+  end
+
+  defp syntax_error(filepath, location) do
+    message = "#{filepath}:#{format_location(location)} Could not parse source"
+    Sobelow.Scan.record(filepath, :unparseable, message, location)
+    :error
   end
 
   @doc false

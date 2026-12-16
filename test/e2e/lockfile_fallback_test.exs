@@ -58,6 +58,43 @@ defmodule Sobelow.LockfileFallbackTest do
     assert stderr == ""
   end
 
+  @tag :tmp_dir
+  test "an unusable dependency input cannot silently count as absent", %{
+    root: root,
+    lockfile: lock
+  } do
+    opts = [root: root, router: :none, only: ["Vuln"], strict: true]
+    assert {:ok, clean} = Sobelow.scan([snapshot: true] ++ opts)
+    assert clean.status == :complete
+
+    mixfile = Path.join(root, "deps/plug/mix.exs")
+    File.mkdir_p!(Path.dirname(mixfile))
+
+    for path <- [lock, mixfile] do
+      File.mkdir!(path)
+      assert {:ok, bad} = Sobelow.scan([snapshot: clean.snapshot] ++ opts)
+      assert bad.status == :partial
+      assert bad.counts.unreadable == 1
+      assert bad.exit_status == 2
+      assert [%{status: :unreadable, file: ^path}] = bad.diagnostics
+      File.rmdir!(path)
+
+      File.ln_s!("missing", path)
+      assert {:ok, dangling} = Sobelow.scan([incremental: true] ++ opts)
+      assert dangling.exit_status == 2
+      assert dangling.incremental == nil
+      assert [%{status: :unreadable, file: ^path}] = dangling.diagnostics
+      assert {:ok, ignored} = Sobelow.scan([ignore_files: [path]] ++ opts)
+      assert ignored.status == :complete
+      assert ignored.counts.ignored == 1
+      File.rm!(path)
+
+      assert {:ok, restored} = Sobelow.scan([snapshot: bad.snapshot] ++ opts)
+      assert restored.status == :complete
+      assert restored.counts == clean.counts
+    end
+  end
+
   defp scan_root(root) do
     stderr =
       ExUnit.CaptureIO.capture_io(:stderr, fn ->

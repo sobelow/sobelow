@@ -172,6 +172,25 @@ defmodule Sobelow.ScanStateTest do
     end)
   end
 
+  test "parse positions accept older line numbers and keep only numeric fields from metadata" do
+    Scan.with_scan(fn ->
+      Scan.discover(~w(legacy modern), fn _ -> false end)
+      Scan.record("legacy", :unparseable, "parse failure", 4)
+
+      Scan.record("modern", :unparseable, "parse failure",
+        line: 3,
+        column: 7,
+        token: "CANARY_PRIVATE"
+      )
+
+      assert [first, second] = Scan.report().diagnostics
+      assert first.line == 4
+      refute Map.has_key?(first, :column)
+      assert %{line: 3, column: 7} = second
+      refute inspect(second) =~ "CANARY_PRIVATE"
+    end)
+  end
+
   test "cache statistics sum hits from all preparation workers" do
     Scan.with_scan(fn ->
       assert Scan.fetch(:shared, fn -> :value end) == :value

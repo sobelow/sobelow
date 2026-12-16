@@ -32,6 +32,7 @@ defmodule Sobelow.Config do
 
   alias Sobelow.Parse
   alias Sobelow.Registry
+  alias Sobelow.Scan.Inputs
 
   @submodules Sobelow.Registry.checks(__MODULE__)
 
@@ -45,7 +46,7 @@ defmodule Sobelow.Config do
     dir_path = root <> "config/"
 
     configs =
-      case File.ls(dir_path) do
+      case Inputs.ls(dir_path) do
         {:ok, files} ->
           files
           |> Enum.filter(&(Path.extname(&1) == ".exs"))
@@ -55,6 +56,19 @@ defmodule Sobelow.Config do
           |> Enum.map(&Path.basename/1)
 
         {:error, :enoent} ->
+          # A trailing slash would follow a dangling directory link even with lstat.
+          path = Path.join(root, "config")
+
+          if Inputs.lstat(path) != {:error, :enoent} do
+            Sobelow.Scan.discover([path], &Sobelow.Scan.ignored_file?(&1, ignored_files))
+
+            Sobelow.Scan.record(
+              path,
+              :unreadable,
+              "Could not read configuration directory #{path}"
+            )
+          end
+
           []
 
         {:error, reason} ->
@@ -72,7 +86,7 @@ defmodule Sobelow.Config do
         :router -> Enum.map(router, &{mod, [relative_path(&1, root)]})
         :endpoint -> Enum.map(endpoints, &{mod, [relative_path(&1, root)]})
         :tls -> [{mod, [dir_path, configs, files]}]
-        :config -> if File.dir?(dir_path), do: [{mod, [dir_path, configs]}], else: []
+        :config -> if Inputs.dir?(dir_path), do: [{mod, [dir_path, configs]}], else: []
       end
     end)
   end
@@ -92,7 +106,7 @@ defmodule Sobelow.Config do
   end
 
   def get_configs_by_file(secret, file) do
-    if File.exists?(file) do
+    if Inputs.exists?(file) do
       get_configs(secret, file)
     else
       []
@@ -122,7 +136,8 @@ defmodule Sobelow.Config do
     end
   end
 
-  defp get_pipelines_with_skips(filepath) do
+  @doc false
+  def get_pipelines_with_skips(filepath) do
     Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.Scan.option(:skip)}, fn ->
       filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()
     end)
@@ -213,7 +228,7 @@ defmodule Sobelow.Config do
 
   @doc false
   def effective_endpoint_config(key, filepath, endpoint_module) do
-    if File.regular?(filepath) do
+    if Inputs.regular?(filepath) do
       filepath
       |> settings()
       |> Enum.find_value(:error, fn
@@ -321,7 +336,7 @@ defmodule Sobelow.Config do
 
   @doc false
   def get_endpoint_configs(key, filepath, endpoint_module) do
-    if File.regular?(filepath) do
+    if Inputs.regular?(filepath) do
       ast = Parse.ast(filepath)
 
       {_, configs} =

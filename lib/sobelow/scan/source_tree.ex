@@ -2,6 +2,7 @@ defmodule Sobelow.Scan.SourceTree do
   @moduledoc false
 
   alias Sobelow.Scan
+  alias Sobelow.Scan.Inputs
 
   # A recursive glob silently drops directories it cannot enumerate. Walk
   # once for both file types and retain the failure alongside readable inputs.
@@ -12,15 +13,20 @@ defmodule Sobelow.Scan.SourceTree do
       tasks: Scan.option(:include_mix_tasks)
     }
 
-    case File.stat(root) do
+    case Inputs.stat(root) do
       {:ok, %{type: :directory} = stat} ->
         root
         |> directory(stat, MapSet.new(), plan)
         |> Enum.sort()
         |> Enum.split_with(&String.ends_with?(&1, [".ex", ".exs"]))
 
-      {:error, :enoent} ->
-        unless options[:optional], do: Scan.warn("Source directory not found: #{root}")
+      {:error, :enoent} = missing ->
+        if Inputs.lstat(root) == missing do
+          unless options[:optional], do: Scan.warn("Source directory not found: #{root}")
+        else
+          failure(root, missing)
+        end
+
         {[], []}
 
       other ->
@@ -37,10 +43,10 @@ defmodule Sobelow.Scan.SourceTree do
     if stat.inode != 0 and MapSet.member?(ancestors, key) do
       failure(path, {:error, :eloop})
     else
-      case File.ls(path) do
+      case Inputs.ls(path) do
         {:ok, names} ->
           next = MapSet.put(ancestors, key)
-          Enum.flat_map(names, &entry(&1, path, next, plan))
+          entries(names, path, next, plan)
 
         error ->
           failure(path, error)
@@ -48,14 +54,29 @@ defmodule Sobelow.Scan.SourceTree do
     end
   end
 
-  defp entry("." <> _, _, _, _), do: []
+  # Parallelize only the metadata reads in a large directory. Recursion,
+  # cycle detection and diagnostics stay on the coordinator in input order.
+  defp entries(names, parent, ancestors, plan) do
+    names = Enum.reject(names, &String.starts_with?(&1, "."))
 
-  defp entry(name, parent, ancestors, plan) do
+    if length(names) >= 16 and (Scan.incremental?() or not is_nil(Inputs.observer())) do
+      names
+      |> Scan.map(&describe(&1, parent, plan))
+      |> Enum.flat_map(&entry(&1, ancestors, plan))
+    else
+      Enum.flat_map(names, &entry(describe(&1, parent, plan), ancestors, plan))
+    end
+  end
+
+  defp describe(name, parent, plan) do
     path = Path.join(parent, name)
+    {name, path, Inputs.entry(path, selected?(name, plan))}
+  end
 
-    case File.stat(path) do
+  defp entry({name, path, info}, ancestors, plan) do
+    case info do
       {:ok, %{type: :directory} = stat} ->
-        if !plan.tasks and name == "tasks" and Path.basename(parent) == "mix",
+        if !plan.tasks and name == "tasks" and Path.basename(Path.dirname(path)) == "mix",
           do: [],
           else: directory(path, stat, ancestors, plan)
 

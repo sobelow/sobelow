@@ -1,40 +1,88 @@
 defmodule Sobelow.Engine do
   @moduledoc false
 
-  alias Sobelow.{Baseline, Evidence}
+  alias Sobelow.{Baseline, Evidence, Incremental}
   alias Sobelow.{Finding, FunctionAnalysis, Lexical, Program, Registry, Report, Request, Scan}
   alias Sobelow.Parse.Metadata
   alias Sobelow.Program.Script
-  alias Sobelow.{ScanError, SkipFile, Workspace}
+  alias Sobelow.{RuleRunner, ScanError, SkipFile, Workspace}
+  alias Sobelow.Scan.{Cache, Inputs}
 
-  def scan(input) do
-    {request, selection} = Request.prepare!(input)
-    entries = Baseline.read!(request)
+  def scan(input, observer \\ nil) do
+    request = Request.validate!(input)
+    run(request, request.timeout_ms, observer)
+  rescue
+    error in ScanError -> {:error, error}
+  end
+
+  defp run(request, :infinity, observer), do: execute(request, observer)
+  defp run(_, 0, _), do: timeout(0)
+
+  defp run(request, ms, observer) do
+    owner = self()
+
+    task =
+      Task.async(fn ->
+        result = execute(request, observer)
+        # Keep the link while there is work to cancel. Once all workers
+        # have finished, a trapping caller needs only the monitored reply.
+        Process.unlink(owner)
+        result
+      end)
+
+    case Task.yield(task, ms) do
+      {:ok, result} ->
+        result
+
+      nil ->
+        Task.shutdown(task, :brutal_kill)
+        timeout(ms)
+    end
+  end
+
+  defp timeout(ms),
+    do: {:error, %ScanError{message: "Scan timed out", reason: :timeout_ms, value: ms}}
+
+  def cancel(%Task{} = task) do
+    Task.shutdown(task, :brutal_kill)
+    {:error, %ScanError{message: "Scan cancelled", reason: :cancelled}}
+  end
+
+  defp execute(request, observer) do
+    selection = Request.select!(request)
+    request = Incremental.prepare(request)
+    {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
     projects =
-      for {options, kind, path} <- Workspace.projects(request) do
-        Scan.with_scan(fn ->
-          Sobelow.Snapshot.with_previous(options, fn ->
-            analyze(options, kind, path, selection)
+      Inputs.track(observer, fn ->
+        for {options, kind, path} <- Workspace.projects(request) do
+          Scan.with_scan(fn ->
+            Cache.with_previous(options, fn ->
+              analyze(options, kind, path, selection)
+            end)
           end)
-        end)
-      end
+        end
+      end)
 
-    {:ok, Report.build(request, projects, entries)}
+    {:ok, Report.build(request, projects, entries, baseline_sha256)}
   rescue
     error in ScanError -> {:error, error}
   end
 
   defp analyze(request, kind, path, selection) do
     program = Program.prepare(request, kind, selection)
+    {external, by_input} = RuleRunner.plan(selection.external, program, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =
       settings(program) ++
         dependencies(program) ++
-        functions(program) ++ project_findings(program) ++ templates(program)
+        functions(program, Map.get(by_input, :function, [])) ++
+        project_findings(program) ++
+        templates(program, Map.get(by_input, :template, [])) ++
+        RuleRunner.pipelines(Map.get(by_input, :pipeline, []), program.routers, program.root)
 
-    Report.segment(program.app_name, path, results, program.rules, keys)
+    Report.segment(program.app_name, path, results, program.rules, keys, external)
   rescue
     error in ScanError ->
       if kind == :single, do: reraise(error, __STACKTRACE__)
@@ -70,21 +118,21 @@ defmodule Sobelow.Engine do
     Enum.flat_map(checks, &invoke(&1, [root], root))
   end
 
-  defp functions(%{functions: []}), do: []
+  defp functions(%{functions: []}, []), do: []
 
-  defp functions(%{files: files, functions: checks, root: root}) do
-    files
-    |> Scan.map(fn file ->
+  defp functions(%{functions: checks, root: root} = program, external) do
+    program
+    |> Incremental.functions(fn file, templates ->
       Enum.flat_map(file.scan_contexts, fn context ->
         meta =
           file
           |> Map.take([:filename, :file_path, :live_renders, :signatures])
           |> Map.merge(Map.delete(context, :functions))
-          |> Map.put(:templates, &Scan.templates/1)
+          |> Map.put(:templates, templates)
 
         Enum.map(context.functions, fn {definition, lexical} ->
           definition
-          |> function(Map.put(meta, :lexical, lexical), root, checks)
+          |> function(Map.put(meta, :lexical, lexical), root, checks, external)
           |> bundle()
         end)
       end)
@@ -115,13 +163,14 @@ defmodule Sobelow.Engine do
 
   defp unbundle(results), do: results
 
-  defp function(definition, meta, root, checks) do
+  defp function(definition, meta, root, checks, external) do
     {fun, skips} =
       case definition do
-        {fun, annotations} -> {fun, Enum.map(annotations, &Registry.lookup/1)}
+        {fun, annotations} -> {fun, annotations}
         fun -> {fun, []}
       end
 
+    bundled_skips = Enum.map(skips, &Registry.lookup/1)
     scope = Map.get(meta.signatures, Metadata.definition_key(fun))
 
     Lexical.with_context(meta.lexical, fn ->
@@ -134,10 +183,10 @@ defmodule Sobelow.Engine do
               %{finding | scope: scope} |> Evidence.grade(fun, meta) |> Script.original(meta)
             end)
 
-          if check in skips or Registry.category(check) in skips,
+          if check in bundled_skips or Registry.category(check) in bundled_skips,
             do: Enum.map(findings, &%{&1 | suppression: :inline}),
             else: findings
-        end)
+        end) ++ RuleRunner.functions(external, fun, meta, root, scope, skips)
       end)
     end)
   end
@@ -158,18 +207,19 @@ defmodule Sobelow.Engine do
 
   defp definitions?(file), do: Enum.any?(file.scan_contexts, &(&1.functions != []))
 
-  defp templates(%{templates: templates, rules: rules}) do
-    case Registry.with_input(rules, :render) do
-      [] ->
-        []
+  defp templates(%{templates: templates, rules: rules, root: root}, external) do
+    checks = Registry.with_input(rules, :render)
 
-      checks ->
-        templates
-        |> Map.values()
-        |> Scan.map(fn meta ->
-          Enum.flat_map(checks, &invoke(&1, [meta], meta.filename))
-        end)
-        |> List.flatten()
+    if checks == [] and external == [] do
+      []
+    else
+      templates
+      |> Map.values()
+      |> Scan.map(fn meta ->
+        Enum.flat_map(checks, &invoke(&1, [meta], meta.filename)) ++
+          RuleRunner.templates(external, meta, root)
+      end)
+      |> List.flatten()
     end
   end
 

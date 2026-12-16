@@ -33,7 +33,9 @@ defmodule Sobelow.Parse.Propagation do
     values
   end
 
-  def build(entries) do
+  # Most callers can consume only literal defaults. The ETF evaluator also
+  # inspects omitted expressions in the declaration's own lexical scope.
+  def build(entries, mode \\ :literal) do
     declarations =
       entries
       |> Enum.filter(&(&1.body == :declaration))
@@ -57,7 +59,8 @@ defmodule Sobelow.Parse.Propagation do
             # required parameters between them.
             selected = Enum.take(defaults, -missing)
 
-            if Enum.all?(selected, fn {:\\, _, [_, value]} -> Macro.quoted_literal?(value) end) do
+            if mode == :defer_defaults or
+                 Enum.all?(selected, fn {:\\, _, [_, value]} -> Macro.quoted_literal?(value) end) do
               call =
                 {entry, Enum.map(selected, fn {:\\, _, [_, value]} -> value end), declaration}
 

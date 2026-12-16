@@ -15,6 +15,7 @@ defmodule Sobelow.Finding do
     :fingerprint,
     :legacy_fingerprint,
     :rule,
+    :rule_id,
     :argument,
     :evidence,
     :call,
@@ -134,6 +135,9 @@ defmodule Sobelow.Finding do
   end
 
   def rule_module(finding), do: finding.rule
+
+  def rule_id(%{rule_id: id}) when is_binary(id), do: id
+  def rule_id(%{rule: rule}), do: rule.id()
 
   def fetch_fingerprint(%Sobelow.Finding{} = finding) do
     %{

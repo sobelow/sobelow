@@ -59,10 +59,33 @@ defmodule Sobelow.CutoverTest do
     assert Jason.decode!(with_router)["total_findings"] == 1
   end
 
-  test "sorted and append-only skip files suppress every marked finding", %{
-    root: root,
-    skips: path
-  } do
+  test "only explicit operator flags change ETF budgets", %{root: root, config: path} do
+    File.write!(path, "[etf_depth: 1, etf_evaluations: 1]")
+
+    warnings =
+      capture_io(:stderr, fn ->
+        auto = cli(root, ~w(--format json-v2)) |> Jason.decode!()
+        refute Map.has_key?(auto["inputs"], "etf_limits")
+      end)
+
+    assert warnings =~ "Ignoring `etf_depth`"
+    assert warnings =~ "Ignoring `etf_evaluations`"
+
+    args = ~w(--format json-v2 --no-config --etf-depth 8 --etf-evaluations 320)
+    explicit = cli(root, args) |> Jason.decode!()
+    assert %{"etf_depth" => 8, "etf_evaluations" => 320} = explicit["inputs"]["etf_limits"]
+
+    assert_raise Mix.Error, ~r/Invalid scan option etf_depth/, fn ->
+      cli(root, ~w(--no-config --etf-depth 33))
+    end
+
+    assert_raise Mix.Error, ~r/legacy engine has been removed/, fn ->
+      cli(root, ~w(--engine legacy --no-config --etf-depth 6))
+    end
+  end
+
+  test "sorted and append-only skip files suppress every marked finding",
+       %{root: root, skips: path} do
     args = ~w(--no-config --format json)
     initial = "# retained\nold-fingerprint\n"
     File.write!(path, initial)
@@ -224,7 +247,11 @@ defmodule Sobelow.CutoverTest do
        %{root: root, config: path} do
     File.write!(path, ~s([private: true, legacy_skips: true, only: ["SQL"], format: "json"]))
     assert cli(root, []) |> Jason.decode!() |> finding_modules() == ["SQL.Query"]
-    assert cli(root, ~w(--details SQL.Query)) =~ Sobelow.SQL.Query.details()
+
+    assert cli(root, ~w(--details SQL.Query)) |> Jason.decode!() |> Map.fetch!("details") ==
+             Sobelow.SQL.Query.details()
+
+    assert cli(root, ~w(--format txt --details SQL.Query)) =~ Sobelow.SQL.Query.details()
   end
 
   test "a rollback invocation fails before any action, even if a later option selects next",

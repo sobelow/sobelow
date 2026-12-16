@@ -4,6 +4,7 @@ defmodule Sobelow.Parse.Metadata do
   alias Sobelow.Parse.Calls
   alias Sobelow.Parse.Source
   alias Sobelow.Parse.TLSOptions
+  alias Sobelow.Parse.UncheckedTerms
 
   @function_kinds [:def, :defp]
 
@@ -104,6 +105,7 @@ defmodule Sobelow.Parse.Metadata do
       count: 0,
       captured_depth: 0,
       tls_options?: false,
+      decoder?: false,
       capture_limit: nil,
       fallback?: false
     }
@@ -128,7 +130,7 @@ defmodule Sobelow.Parse.Metadata do
         true -> Enum.map(0..(metadata.count - 1), &clean.(Map.fetch!(metadata.modules, &1)))
       end
 
-    {file, contexts, Map.take(metadata, [:tls_options?, :capture_limit])}
+    {file, contexts, Map.take(metadata, [:tls_options?, :decoder?, :capture_limit])}
   end
 
   @max_capture_arity Calls.max_capture_arity()
@@ -143,6 +145,7 @@ defmodule Sobelow.Parse.Metadata do
     metadata = %{
       metadata
       | file: file,
+        decoder?: metadata.decoder? or UncheckedTerms.candidate?(node),
         tls_options?: metadata.tls_options? or TLSOptions.candidate?(node)
     }
 

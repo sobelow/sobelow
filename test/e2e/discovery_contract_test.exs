@@ -65,6 +65,29 @@ defmodule Sobelow.DiscoveryContractTest do
     end
   end
 
+  test "invalid UTF-8 follows parse failure policy for each input", %{tmp_dir: dir} do
+    File.cp_r!(fixture_path("no_router"), dir)
+    File.mkdir_p!(Path.join(dir, "config"))
+    paths = ~w(lib/broken.ex lib/broken.html.eex config/prod.exs mix.lock)
+    for path <- paths, do: File.write!(Path.join(dir, path), <<254>> <> "PRIVATE_INPUT")
+    opts = [root: dir, router: :none, skip: true, incremental: true]
+    assert {:ok, partial} = Sobelow.scan(opts)
+    assert partial.status == :partial
+    assert partial.exit_status == 0
+    assert partial.incremental == nil
+    assert partial.counts.unparseable == length(paths)
+    assert length(partial.diagnostics) == length(paths)
+    assert Enum.all?(partial.diagnostics, &(&1.status == :unparseable))
+    refute Sobelow.Report.render(partial, "json-v2") =~ "PRIVATE_INPUT"
+
+    assert {:ok, strict} = Sobelow.scan([strict: true, timeout_ms: 5000] ++ opts)
+    assert strict.exit_status == 2
+    assert strict.diagnostics == partial.diagnostics
+
+    for path <- paths, do: File.rm!(Path.join(dir, path))
+    assert {:ok, %{status: :complete}} = Sobelow.scan(opts)
+  end
+
   test "an unreadable directory is counted once and cannot pass strict coverage", %{tmp_dir: dir} do
     File.cp_r!(fixture_path("basic"), dir)
     blocked = Path.join(dir, "lib/blocked")
@@ -81,6 +104,30 @@ defmodule Sobelow.DiscoveryContractTest do
     assert [%{file: ^blocked, status: :unreadable}] = report.diagnostics
   end
 
+  test "dangling directory roots count as unreadable while missing optional roots stay quiet", %{
+    tmp_dir: root
+  } do
+    File.cp!(Path.join(fixture_path("no_router"), "mix.exs"), Path.join(root, "mix.exs"))
+    File.mkdir!(Path.join(root, "lib"))
+    File.write!(Path.join(root, "lib/example.ex"), "def read(path), do: File.read(path)")
+    opts = [root: root, router: :none, strict: true, include_scripts: true]
+    assert {:ok, clean} = Sobelow.scan([snapshot: true] ++ opts)
+    assert clean.status == :complete
+    roots = for name <- ~w(web config scripts priv), do: Path.join(root, name)
+    for path <- roots, do: File.ln_s!("missing", path)
+    assert {:ok, partial} = Sobelow.scan([snapshot: clean.snapshot] ++ opts)
+    assert partial.status == :partial
+    assert partial.exit_status == 2
+    assert partial.counts.unreadable == length(roots)
+    assert Enum.map(partial.diagnostics, & &1.file) == Enum.sort(roots)
+    assert partial.findings == clean.findings
+
+    for path <- roots, do: File.rm!(path)
+    assert {:ok, restored} = Sobelow.scan([snapshot: partial.snapshot] ++ opts)
+    assert restored.status == :complete
+    assert restored.counts == clean.counts
+  end
+
   test "cycles and dangling files cannot hide readable symlinked inputs", %{tmp_dir: dir} do
     File.cp_r!(fixture_path("no_router"), dir)
     File.mkdir!(Path.join(dir, "outside"))
@@ -90,12 +137,18 @@ defmodule Sobelow.DiscoveryContractTest do
     File.ln_s!("missing", Path.join(dir, "lib/missing.ex"))
     File.ln_s!("missing", Path.join(dir, "lib/missing.txt"))
     File.write!(Path.join(dir, "lib/.hidden.ex"), "def invalid(")
+    for i <- 1..20, do: File.write!(Path.join(dir, "lib/note_#{i}.txt"), "")
     assert {:ok, report} = Sobelow.scan(root: dir, strict: true, router: :none)
     assert report.status == :partial
     assert report.counts.unreadable == 2
     assert report.counts.unparseable == 0
     assert [%{path: "lib/linked/code.ex"}] = report.findings
     assert Enum.map(report.diagnostics, &Path.basename(&1.file)) == ["cycle", "missing.ex"]
+
+    assert {:ok, current} =
+             Sobelow.scan(root: dir, strict: true, router: :none, incremental: true)
+
+    assert Map.delete(current, :stats) == Map.delete(report, :stats)
   end
 
   test "the compatibility listing helpers share source and template selection", %{tmp_dir: dir} do
@@ -129,6 +182,17 @@ defmodule Sobelow.DiscoveryContractTest do
                :unreadable,
                :unreadable
              ]
+
+      assert {:ok, current} =
+               Sobelow.scan(
+                 root: dir,
+                 strict: true,
+                 skip: true,
+                 incremental: true,
+                 timeout_ms: 5000
+               )
+
+      assert Map.delete(current, :stats) == Map.delete(report, :stats)
     end
   end
 

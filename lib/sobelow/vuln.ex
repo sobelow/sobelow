@@ -23,6 +23,7 @@ defmodule Sobelow.Vuln do
   @submodules Sobelow.Registry.checks(__MODULE__)
 
   alias Sobelow.{Finding, Scan, Utils}
+  alias Sobelow.Scan.Inputs
   use Sobelow.FindingType
 
   # Mix's `"plug": {...}` keys warn as unnecessarily quoted. As in Mix.Dep.Lock,
@@ -67,12 +68,16 @@ defmodule Sobelow.Vuln do
   end
 
   defp selected?(path) do
-    if File.regular?(path) do
-      ignored? = &Scan.ignored_file?(&1, Scan.option(:ignored_files, []))
-      Scan.discover([path], ignored?)
-      not ignored?.(path)
-    else
-      false
+    # An absent dependency is optional. Let Scan.source/1 account for
+    # unreadable files, dangling links and non-regular inputs.
+    case Inputs.lstat(path) do
+      {:error, :enoent} ->
+        false
+
+      _ ->
+        ignored? = &Scan.ignored_file?(&1, Scan.option(:ignored_files, []))
+        Scan.discover([path], ignored?)
+        not ignored?.(path)
     end
   end
 
@@ -80,8 +85,11 @@ defmodule Sobelow.Vuln do
     with {:ok, source} <- Scan.source(path),
          {:ok, {:%{}, _, _}} = result <-
            Sobelow.Snapshot.fetch(:lockfile, path, fn ->
-             case Code.string_to_quoted(source, @lockfile_parse_opts) do
-               {:ok, {:%{}, _, _}} = parsed -> parsed
+             with true <- String.valid?(source),
+                  {:ok, {:%{}, _, _}} = parsed <-
+                    Code.string_to_quoted(source, @lockfile_parse_opts) do
+               parsed
+             else
                _ -> :error
              end
            end) do
