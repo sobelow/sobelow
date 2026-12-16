@@ -5,6 +5,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   alias Sobelow.Parse.Metadata
   alias Sobelow.Parse.Propagation
   alias Sobelow.Parse.Source
+  alias Sobelow.Parse.UncheckedTerms.{Defaults, Limits, Reachability}
   alias Sobelow.Scan
   alias Sobelow.Scan.Packed
   alias Sobelow.Snapshot
@@ -22,13 +23,6 @@ defmodule Sobelow.Parse.UncheckedTerms do
   @request {__MODULE__, :request}
   @conn {__MODULE__, :conn}
   @none {__MODULE__, :none}
-  @max_depth 5
-  @max_clauses 12
-  @max_evaluations 256
-  @max_branches 256
-  @budget_key {__MODULE__, :project_budget}
-  @branch_budget_key {__MODULE__, :project_branch_budget}
-  @truncated_key {__MODULE__, :project_truncated}
 
   # The rule runs once, after file selection. Reuse the prepared contexts
   # and the cached AST. Projects without a relevant decoder need neither a
@@ -36,10 +30,17 @@ defmodule Sobelow.Parse.UncheckedTerms do
   def project_handoffs(files) do
     if Enum.any?(files, fn file -> protected(file, false, &decoder_file?/1) end) do
       entries = Enum.flat_map(files, fn file -> protected(file, [], &definitions/1) end)
-      project = Propagation.build(entries)
+      project = Propagation.build(entries, :defer_defaults)
 
-      entries
-      |> Enum.filter(&(&1.visibility == :def and &1.body != :declaration))
+      {selected, live} =
+        entries
+        |> Enum.filter(&(&1.visibility == :def and &1.body != :declaration))
+        |> Enum.flat_map(&request_entry/1)
+        |> Reachability.select(project, &unpack_entry/1)
+
+      project = Map.put(project, :live, live)
+
+      selected
       |> Enum.flat_map(fn entry ->
         Scan.protect(entry.file, __MODULE__, [], fn -> from_caller(entry, project) end)
       end)
@@ -61,7 +62,13 @@ defmodule Sobelow.Parse.UncheckedTerms do
     else
       caller = Map.take(entry, [:file, :head, :module, :name, :arity])
 
-      for use <- project_handoffs_for(entry, project) do
+      uses =
+        Limits.at(entry, not skipped, fn ->
+          {_result, uses} = evaluate(entry, entry.inputs, project, [], 0, :entry)
+          uses
+        end)
+
+      for use <- uses do
         %{use: use, caller: caller, skipped?: skipped}
       end
     end
@@ -90,10 +97,12 @@ defmodule Sobelow.Parse.UncheckedTerms do
         {fun, _} = unwrap(definition)
 
         possible_decoder?(fun) and
-          Sobelow.Lexical.with_context(scope, fn -> map_size(decoders(fun)) > 0 end)
+          Sobelow.Lexical.with_context(scope, fn -> decoder?(fun) end)
       end)
     end)
   end
+
+  def decoder?(fun), do: map_size(decoders(fun)) > 0
 
   # Check syntax before invoking scoped call resolution. This also covers
   # imports, escaped identifiers, aliases and pipes without matching comments.
@@ -109,7 +118,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp possible_decoder?(_), do: false
 
   defp definitions(file) do
-    if Scan.incremental?() do
+    if Scan.incremental?() and Scan.Cache.keep_syntax?(file.file_path) do
       # Only source-local declarations and scopes survive an edit. Rebuild
       # the project index and walk every eligible caller on every request.
       {:ok, entries} =
@@ -175,26 +184,13 @@ defmodule Sobelow.Parse.UncheckedTerms do
   # The project pass starts only at request-bearing public entry points. Its
   # facts are carried through a bounded set of literal project calls, never
   # inferred from trace rendering or from arbitrary dynamic dispatch.
-  defp project_handoffs_for(entry, project) do
+  defp request_entry(entry) do
     params = entry.params
     env = Enum.reduce(params, %{}, &seed_param(&1, &2, entry.controller?))
     env = seed_resolver_args(env, :def, params)
 
     if Enum.any?(env, fn {_key, value} -> value in [@conn, @request] end) do
-      values = Enum.map(params, &seeded_value(&1, env))
-      Process.put(@budget_key, @max_evaluations)
-      Process.put(@branch_budget_key, @max_branches)
-      Process.put(@truncated_key, MapSet.new())
-
-      try do
-        {_result, uses} = evaluate(entry, values, project, [], 0, true)
-        unless ignored?(entry.skips), do: report_truncation(entry)
-        uses
-      after
-        Process.delete(@budget_key)
-        Process.delete(@branch_budget_key)
-        Process.delete(@truncated_key)
-      end
+      [Map.put(entry, :inputs, Enum.map(params, &seeded_value(&1, env)))]
     else
       []
     end
@@ -206,34 +202,36 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp seeded_value({name, _, context}, env) when is_atom(context), do: Map.get(env, name)
   defp seeded_value(_, _), do: nil
 
-  defp evaluate(entry, values, project, stack, depth, returning?) do
-    signature = {entry.module, entry.name, entry.arity}
+  defp evaluate(entry, values, project, stack, depth, output) do
+    frame = {signature(entry), Enum.map(values, &dispatch_tag/1)}
 
     cond do
-      signature in stack ->
+      frame in stack ->
         incomplete(:recursive_call, values)
 
-      depth >= @max_depth ->
-        incomplete(:depth_limit, values)
+      depth >= Limits.bound(:etf_depth) ->
+        if tracked_values?(values), do: Limits.hit(:depth_limit, :etf_depth, depth + 1)
+        {nil, []}
 
-      Process.get(@budget_key, 0) <= 0 ->
-        incomplete(:evaluation_limit, values)
+      not Limits.available?(1) ->
+        if tracked_values?(values), do: Limits.exhausted(1)
+        {nil, []}
 
       true ->
-        evaluate_body(entry, values, project, stack, depth, returning?)
+        evaluate_body(entry, values, project, [frame | stack], depth, output)
     end
   end
 
-  defp evaluate_body(entry, values, project, stack, depth, returning?) do
+  defp evaluate_body(entry, values, project, stack, depth, output) do
     entry = unpack_entry(entry)
-    signature = {entry.module, entry.name, entry.arity}
-    Process.put(@budget_key, Process.get(@budget_key) - 1)
+    Limits.evaluate()
     fun = entry.fun
     {:ok, body} = entry.body
 
     locals = %{
       project: project,
-      stack: [signature | stack],
+      output: if(output == :entry, do: :handoff, else: output),
+      stack: stack,
       depth: depth + 1
     }
 
@@ -246,13 +244,13 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       env = checked_guard(entry.head, env)
 
-      {_env, uses, result} = walk(body, env, matches(fun), locals, entry, returning?)
+      {_env, uses, result} = walk(body, env, matches(fun), locals, entry, output == :entry)
       {result, uses}
     end)
   end
 
   defp incomplete(reason, values) do
-    if tracked_values?(values), do: mark_truncated(reason)
+    if tracked_values?(values), do: Limits.hit(reason)
     {nil, []}
   end
 
@@ -274,51 +272,24 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp tracked_value?(_), do: false
 
   defp branches_available?(count, values) do
-    if budget = Process.get(@branch_budget_key) do
-      if count > budget do
-        if tracked_values?(values), do: mark_truncated(:alternative_limit)
-        false
-      else
-        Process.put(@branch_budget_key, budget - count)
+    case Limits.branches(count) do
+      :ok ->
         true
-      end
-    else
-      true
+
+      {:error, attempted} ->
+        if tracked_values?(values), do: Limits.hit(:alternative_limit, :etf_branches, attempted)
+        false
     end
   end
 
-  defp mark_truncated(reason) do
-    if reasons = Process.get(@truncated_key),
-      do: Process.put(@truncated_key, MapSet.put(reasons, reason))
-  end
+  defp too_many?(n), do: n > Limits.bound(:etf_clauses)
 
-  defp report_truncation(entry) do
-    reasons = Process.get(@truncated_key, MapSet.new())
-
-    if MapSet.size(reasons) > 0 do
-      reasons =
-        reasons
-        |> Enum.sort()
-        |> Enum.map_join(", ", fn reason -> reason |> to_string() |> String.replace("_", " ") end)
-
-      Scan.warn(
-        "WARNING: ETF handoff analysis for #{entry.file} was incomplete (#{reasons}).",
-        :analysis_limit,
-        entry.file
-      )
-    end
-  end
+  defp alternatives_overflow(n), do: Limits.hit(:alternative_limit, :etf_clauses, n)
 
   defp project_call({name, _, _} = call, values, locals, fun)
        when is_atom(name) do
     signature = {name, length(values)}
-    key = {fun.module, name, length(values)}
-
-    module =
-      if Map.has_key?(locals.project.functions, key) or
-           MapSet.member?(locals.project.unresolved_defaults, key),
-         do: fun.module,
-         else: Sobelow.Lexical.imported_module(call, signature)
+    module = Reachability.local_owner(call, signature, fun.module, locals.project.functions)
 
     project_clauses(module, signature, values, locals, fun.module)
   end
@@ -334,8 +305,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
       end
 
     modules =
-      if length(modules) > @max_clauses do
-        if tracked_values?(values), do: mark_truncated(:alternative_limit)
+      if too_many?(length(modules)) do
+        if tracked_values?(values), do: alternatives_overflow(length(modules))
         []
       else
         modules
@@ -375,8 +346,8 @@ defmodule Sobelow.Parse.UncheckedTerms do
     options |> Enum.flat_map(&literal_modules(&1, values)) |> Enum.uniq()
   end
 
-  defp literal_modules({__MODULE__, :too_many_choices}, values) do
-    if tracked_values?(values), do: mark_truncated(:alternative_limit)
+  defp literal_modules({__MODULE__, :too_many_choices, count}, values) do
+    if tracked_values?(values), do: alternatives_overflow(count)
     []
   end
 
@@ -384,64 +355,99 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp project_clauses(module, {name, arity}, values, locals, caller)
        when is_list(module) and is_atom(name) do
-    clauses = project_definitions(locals.project, module, name, arity)
+    key = {module, name, arity}
+    clauses = Map.get(locals.project.functions, key, [])
+    count = length(clauses)
 
-    if tracked_values?(values) do
-      if MapSet.member?(locals.project.unresolved_defaults, {module, name, arity}),
-        do: mark_truncated(:nonliteral_default)
+    cond do
+      clauses == [] ->
+        nil
 
-      cond do
-        length(clauses) > @max_clauses ->
-          mark_truncated(:clause_limit)
+      terminal?(key, values, locals) ->
+        {nil, []}
 
-        clauses != [] and Process.get(@budget_key, 0) < length(clauses) ->
-          mark_truncated(:evaluation_limit)
+      too_many?(count) ->
+        if tracked_values?(values), do: Limits.hit(:clause_limit, :etf_clauses, count)
+        nil
 
-        true ->
-          :ok
-      end
-    end
+      not Limits.available?(count) ->
+        if tracked_values?(values), do: Limits.exhausted(count)
+        nil
 
-    if clauses != [] and length(clauses) <= @max_clauses and
-         Process.get(@budget_key, 0) >= length(clauses) and
-         (module == caller or Enum.all?(clauses, fn {entry, _, _} -> entry.visibility == :def end)) do
-      {results, uses} =
-        Enum.map_reduce(clauses, [], fn {entry, defaults, declaration}, uses ->
-          defaults =
-            Sobelow.Lexical.with_context(unpack_entry(declaration).scope, fn ->
-              Enum.map(defaults, &default_value/1)
-            end)
+      module == caller or Enum.all?(clauses, fn {entry, _, _} -> entry.visibility == :def end) ->
+        evaluate_clauses(clauses, values, locals)
 
-          {result, more} =
-            evaluate(
-              entry,
-              Propagation.align_arguments(declaration.params, values, defaults),
-              locals.project,
-              locals.stack,
-              locals.depth,
-              false
-            )
-
-          {result, uses ++ more}
-        end)
-
-      case results do
-        [result] -> {result, uses}
-        _ -> {alternatives(results), uses}
-      end
+      true ->
+        nil
     end
   end
 
   defp project_clauses(_, _, _, _, _), do: nil
 
-  defp project_definitions(project, module, name, arity) do
-    Map.get(project.functions, {module, name, arity}, [])
+  # At the end of a request only decoded terms can be handed off. A
+  # terminal helper without a decoder or decoded arguments cannot produce
+  # one. Never apply this shortcut to a value needed by a later operation.
+  defp terminal?(key, values, %{output: :handoff, project: project}) do
+    not Reachability.possible?(project.live, key) and Enum.all?(values, &(decoded(&1) == []))
   end
 
-  defp default_value({:__aliases__, _, _} = literal),
-    do: {:module, Sobelow.Lexical.resolved_module(literal)}
+  defp terminal?(_, _, _), do: false
 
-  defp default_value(literal), do: literal
+  defp need_value(locals), do: %{locals | output: :value}
+
+  defp evaluate_clauses(clauses, values, locals) do
+    results =
+      Enum.flat_map(clauses, fn {entry, _, _} = clause ->
+        case Defaults.arguments(clause, values, locals.project, &unpack_entry/1) do
+          {:ok, args} ->
+            if compatible?(entry, args, locals.stack) do
+              [evaluate(entry, args, locals.project, locals.stack, locals.depth, locals.output)]
+            else
+              []
+            end
+
+          :unknown ->
+            if tracked_values?(values), do: Limits.hit(:nonliteral_default)
+            []
+        end
+      end)
+
+    case results do
+      [] -> nil
+      [result] -> result
+      many -> {alternatives(Enum.map(many, &elem(&1, 0))), Enum.flat_map(many, &elem(&1, 1))}
+    end
+  end
+
+  # Use a finite dispatch state. Rewrapping the same request in larger
+  # containers must not count as progress through a recursive helper.
+  defp dispatch_tag({:parts, [tag | _]}), do: if(scalar?(tag), do: {:tag, tag})
+  defp dispatch_tag({:module, _} = module), do: module
+  defp dispatch_tag(value), do: if(scalar?(value), do: value)
+
+  defp signature(entry), do: {entry.module, entry.name, entry.arity}
+
+  # Preserve the first call's conservative union of clauses. Narrow only
+  # a recursive re-entry, where a changed tag can terminate the cycle.
+  # In particular nil also represents unknown data.
+  defp compatible?(entry, values, stack) do
+    not List.keymember?(stack, signature(entry), 0) or
+      Enum.all?(Enum.zip(entry.params, values), fn {pattern, value} ->
+        compatible_value?(pattern, value)
+      end)
+  end
+
+  defp compatible_value?({tag, _}, {:parts, [value | _]}), do: matches_tag?(tag, value)
+  defp compatible_value?({:{}, _, [tag | _]}, {:parts, [value | _]}), do: matches_tag?(tag, value)
+  defp compatible_value?(pattern, value), do: matches_tag?(pattern, value)
+
+  defp matches_tag?(pattern, value),
+    do: not scalar?(pattern) or not scalar?(value) or pattern === value
+
+  defp scalar?(value),
+    do:
+      not is_nil(value) and
+        (is_atom(value) or is_binary(value) or is_number(value))
 
   # An Absinthe resolver receives (parent, request arguments, resolution context).
   # Only a public three-argument resolver with an explicit context pattern has
@@ -504,13 +510,25 @@ defmodule Sobelow.Parse.UncheckedTerms do
        when is_list(statements) do
     last = length(statements) - 1
 
+    tail =
+      if locals.output == :handoff,
+        do: Reachability.handoff_tail(statements, fun, locals.project)
+
     statements
     |> Enum.with_index()
-    |> Enum.reduce({env, [], nil}, fn {statement, index}, {env, uses, _result} ->
-      {env, more, result} =
-        walk(statement, env, matches, locals, fun, returning? and index == last)
+    |> Enum.reduce_while({env, [], nil}, fn {statement, index}, {env, uses, _result} ->
+      # The rest of a handoff-only block cannot contribute when neither
+      # the environment nor any remaining call can supply a decoded term.
+      if index == tail and Enum.all?(env, fn {_, value} -> decoded(value) == [] end) do
+        {:halt, {env, uses, nil}}
+      else
+        context = if index == last, do: locals, else: need_value(locals)
 
-      {env, uses ++ more, result}
+        {env, more, result} =
+          walk(statement, env, matches, context, fun, returning? and index == last)
+
+        {:cont, {env, uses ++ more, result}}
+      end
     end)
   end
 
@@ -536,12 +554,12 @@ defmodule Sobelow.Parse.UncheckedTerms do
         {success_env, uses, failures} =
           Enum.reduce(clauses, {env, [], []}, fn
             {:<-, _, [pattern, expression]}, {env, uses, failures} ->
-              {env, more, result} = walk(expression, env, matches, locals, fun, false)
+              {env, more, result} = walk(expression, env, matches, need_value(locals), fun, false)
               failures = if irrefutable?(pattern), do: failures, else: [result | failures]
               {checked_guard(pattern, bind(pattern, result, env)), uses ++ more, failures}
 
             clause, {env, uses, failures} ->
-              {env, more, _} = walk(clause, env, matches, locals, fun, false)
+              {env, more, _} = walk(clause, env, matches, need_value(locals), fun, false)
               {env, uses ++ more, failures}
           end)
 
@@ -552,11 +570,11 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
         paths = length(failures) * max(length(else_clauses), 1)
 
-        if paths > @max_clauses or
+        if too_many?(paths) or
              not branches_available?(paths, failures ++ Map.values(env)) do
-          if paths > @max_clauses and
+          if too_many?(paths) and
                (tracked_values?(failures) or tracked_values?(Map.values(env))),
-             do: mark_truncated(:alternative_limit)
+             do: alternatives_overflow(paths)
 
           {env, uses ++ success_uses, result}
         else
@@ -585,14 +603,14 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp walk({:case, _, [expression, options]}, env, matches, locals, fun, returning?)
        when is_list(options) do
-    {env, uses, result} = walk(expression, env, matches, locals, fun, false)
+    {env, uses, result} = walk(expression, env, matches, need_value(locals), fun, false)
     clauses = clauses(options, :do)
 
-    if length(clauses) > @max_clauses or
+    if too_many?(length(clauses)) or
          not branches_available?(length(clauses), [result | Map.values(env)]) do
-      if length(clauses) > @max_clauses and
+      if too_many?(length(clauses)) and
            (tracked_value?(result) or tracked_values?(Map.values(env))),
-         do: mark_truncated(:alternative_limit)
+         do: alternatives_overflow(length(clauses))
 
       {env, uses, nil}
     else
@@ -607,7 +625,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp walk({:if, _, [condition, options]}, env, matches, locals, fun, returning?)
        when is_list(options) do
-    {env, uses, _result} = walk(condition, env, matches, locals, fun, false)
+    {env, uses, _result} = walk(condition, env, matches, need_value(locals), fun, false)
     checked = checked_condition(condition, env)
 
     if branches_available?(2, Map.values(env)) do
@@ -653,13 +671,15 @@ defmodule Sobelow.Parse.UncheckedTerms do
       end)
       |> Enum.uniq()
 
+    limit = Limits.bound(:etf_clauses)
+
     case choices do
       [single] ->
         single
 
-      many when length(many) > @max_clauses ->
-        if tracked_values?(many), do: mark_truncated(:alternative_limit)
-        {__MODULE__, :too_many_choices}
+      many when length(many) > limit ->
+        if tracked_values?(many), do: alternatives_overflow(length(many))
+        {__MODULE__, :too_many_choices, length(many)}
 
       many ->
         {:alternatives, many}
@@ -873,7 +893,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
     do: parts(items, env, matches, locals, fun)
 
   defp value({:|>, _, [input, call]}, env, matches, locals, fun) do
-    {piped, uses} = value(input, env, matches, locals, fun)
+    {piped, uses} = value(input, env, matches, need_value(locals), fun)
     {result, more} = call_value(call, env, matches, locals, fun, piped)
     {result, uses ++ more}
   end
@@ -924,7 +944,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp call_value({_, _, args} = call, env, matches, locals, fun, piped)
        when is_list(args) or is_nil(args) do
-    {{:parts, values}, uses} = parts(args || [], env, matches, locals, fun)
+    {{:parts, values}, uses} = parts(args || [], env, matches, need_value(locals), fun)
     values = if piped == @none, do: values, else: [piped | values]
     source = List.first(values)
 

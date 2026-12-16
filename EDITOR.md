@@ -101,6 +101,7 @@ For the standalone server, pass the equivalent JSON object as
 | `incremental` | Reuse caller evidence and function results after checking current dependencies. Defaults to false. |
 | `max_cache_bytes` | Limit the returned incremental cache per root. Requires `incremental: true`. Zero retains nothing. |
 | `timeout_ms` | Stop a scan after this many milliseconds and show a coverage warning. Zero expires immediately. |
+| `etf_depth`, `etf_clauses`, `etf_evaluations`, `etf_branches` | Set the [per-entry analysis limits](AGENT_INTEGRATION.md#analysis-limits) for the cross-file ETF check. Match the CI settings. |
 
 To try incremental analysis with a 64 MiB cache per root and a ten-second
 deadline, put this entry in the Mix project options.

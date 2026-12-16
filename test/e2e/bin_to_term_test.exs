@@ -983,18 +983,19 @@ defmodule SobelowTest.E2E.BinToTermTest do
            end)
   end
 
-  test "nonliteral default dispatch warns when its omitted value cannot be evaluated" do
-    temp_fixture_file("basic", "lib/unknown_default_decoder.ex", """
-    defmodule UnknownDefaultDecoder do
-      def decode(body, module \\\\ choose_decoder())
-      def decode(body, module), do: module.decode(body)
-      defp choose_decoder(), do: ChosenDecoder
-    end
+  test "a default helper returning a literal module resolves without executing it" do
+    path =
+      temp_fixture_file("basic", "lib/unknown_default_decoder.ex", """
+      defmodule UnknownDefaultDecoder do
+        def decode(body, module \\\\ choose_decoder())
+        def decode(body, module), do: module.decode(body)
+        defp choose_decoder(), do: ChosenDecoder
+      end
 
-    defmodule ChosenDecoder do
-      def decode(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
-    end
-    """)
+      defmodule ChosenDecoder do
+        def decode(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
+      end
+      """)
 
     temp_fixture_file("basic", "lib/unknown_default_parser.ex", """
     defmodule UnknownDefaultParser do
@@ -1002,9 +1003,21 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    {stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
+    refute stderr =~ "nonliteral default"
+
+    assert [%{"file" => ^path, "line" => 8}] =
+             stdout |> Jason.decode!() |> findings_for("Misc.BinToTerm")
+
+    File.write!(
+      path,
+      String.replace(File.read!(path), "do: ChosenDecoder", "do: runtime_config()")
+    )
+
+    {unknown, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
     assert stderr =~ "unknown_default_parser.ex"
     assert stderr =~ "nonliteral default"
+    assert [] == unknown |> Jason.decode!() |> findings_for("Misc.BinToTerm")
   end
 
   test "guards on encoded aliases cannot validate a later decoded aggregate" do

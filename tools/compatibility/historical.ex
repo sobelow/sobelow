@@ -44,20 +44,60 @@ defmodule Historical do
     output = if out in [nil, ""], do: output(format, rendered)
     fallback = if out in [nil, ""], do: output(format, stdout)
 
+    current = rows(results)
+    previous = rows(legacy)
+
     data =
       Jason.encode!(%{
         key: key,
         status: status,
-        rows: rows(results),
+        rows: current,
         output: output,
-        legacy: digest({Enum.sort(rows(legacy)), fallback}),
+        legacy: digest({Enum.sort(previous), fallback}),
+        default_with_trace: output == fallback and default_with_trace?(current, previous),
+        resolved_default: if(is_nil(observation), do: resolved_default(key, stdout)),
         promoted: if(is_nil(observation), do: promoted(key, stdout))
       })
 
     File.write!(System.fetch_env!("HISTORY_FILE"), data <> "\n", [:append])
   end
 
-  # Derive the single permitted JSON change from the frozen report, never
+  # Match the site, both hashes and the grade across engines. Only the
+  # default engine attaches the new evidence path to this finding.
+  defp default_with_trace?([[id, :high, trace]], [[id, :high, nil]]), do: not is_nil(trace)
+  defp default_with_trace?(_, _), do: false
+
+  # The frozen report for this call was empty. Derive the full expected
+  # JSON for both current engines without using the candidate's results.
+  defp resolved_default(
+         [
+           "SobelowTest.E2E.BinToTermTest",
+           "test nonliteral default dispatch warns when its omitted value cannot be evaluated",
+           0,
+           "basic",
+           "json"
+         ],
+         stdout
+       ) do
+    original = Jason.decode!(stdout)
+    %{"total_findings" => 0, "findings" => %{"high_confidence" => []}} = original
+
+    row = %{
+      "type" => "Misc.BinToTerm: Unsafe `binary_to_term`",
+      "file" => "test/fixtures/apps/basic/lib/unknown_default_decoder.ex",
+      "line" => 8,
+      "variable" => "request input; unchecked handoff at line 2"
+    }
+
+    original
+    |> put_in(["findings", "high_confidence"], [row])
+    |> Map.put("total_findings", 1)
+    |> digest()
+  end
+
+  defp resolved_default(_, _), do: nil
+
+  # Derive the permitted confidence change from the frozen report, never
   # from the candidate. Preserve every field except the confidence group.
   defp promoted(
          ["Sobelow.TraceCorpusTest", "test controller_input " <> _, 0, "trace_corpus", "json"],

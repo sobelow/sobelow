@@ -84,6 +84,12 @@ jobs:
           MIX_ENV=prod mix escript.build
           bash test/escript_smoke.sh
 
+      - name: Replay agent reviews and Phoenix repairs without a model
+        if: ${{ matrix.checkFormatAndWarnings }}
+        run: |
+          python3 -B -m test.integration.agent.review_smoke
+          python3 -B -m test.integration.agent.phoenix_smoke
+
       - name: Check the Hex package in stock ElixirLS
         if: ${{ matrix.checkFormatAndWarnings }}
         run: bash test/elixir_ls_smoke.sh

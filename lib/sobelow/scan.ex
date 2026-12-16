@@ -1,6 +1,7 @@
 defmodule Sobelow.Scan do
   @moduledoc false
 
+  alias Sobelow.Parse.UncheckedTerms.Limits
   alias Sobelow.Scan.{Inputs, Packed}
 
   @key {__MODULE__, :table}
@@ -77,6 +78,7 @@ defmodule Sobelow.Scan do
   def configure_request(request, project \\ %{}) do
     env = %{
       engine: :next,
+      etf_limits: Map.take(request, Limits.keys()),
       snapshot: request.snapshot != false or request.incremental != false,
       incremental: request.incremental != false and request.rule_packs == [],
       root: request.root,

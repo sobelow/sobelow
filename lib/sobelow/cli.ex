@@ -2,6 +2,7 @@ defmodule Sobelow.CLI do
   @moduledoc false
 
   alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
+  alias Sobelow.Parse.UncheckedTerms.Limits
 
   def run(settings, opts, conf_file, snapshot, explicit_out) do
     validate_actions!(opts)
@@ -91,7 +92,7 @@ defmodule Sobelow.CLI do
       raise ScanError, "Invalid --ignore module: #{Enum.join(unknown, ", ")}"
     end
 
-    %Request{
+    request = %Request{
       root: settings.root,
       baseline: opts[:baseline],
       workspace: Keyword.get(opts, :workspace, false),
@@ -106,6 +107,8 @@ defmodule Sobelow.CLI do
       threshold: settings.threshold,
       router: router(settings.router)
     }
+
+    struct!(request, Keyword.take(opts, Limits.keys()))
   end
 
   def scan(settings, opts) do

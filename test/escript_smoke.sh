@@ -6,6 +6,9 @@ trap 'rm -rf "$scan_tmp"' EXIT
 
 python3 -B -m test.integration.agent.smoke
 python3 -B -m test.integration.agent.assistant_smoke
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
+  tools/compatibility/qualify.exs --root test/fixtures/apps/quality > "$scan_tmp/qualification.jsonl"
+grep -q '"decision":"pass"' "$scan_tmp/qualification.jsonl"
 MIX_ENV=prod mix hex.build --output "$scan_tmp/package.tar" > "$scan_tmp/hex.log"
 tar -xOf "$scan_tmp/package.tar" contents.tar.gz > "$scan_tmp/contents.tar.gz"
 tar -tzf "$scan_tmp/contents.tar.gz" > "$scan_tmp/contents.txt"
@@ -185,15 +188,40 @@ cp "$scan_tmp/stdout" "$scan_tmp/project.json"
 expect_status 1 "${project[@]}" --engine legacy --format json
 cmp "$scan_tmp/project.json" "$scan_tmp/stdout"
 
+# Explicit ETF budgets apply to the isolated engine only. A hit is
+# incomplete coverage even when the checked helper is in another file.
+expect_status 2 "${project[@]}" --strict --format json-v2 --etf-depth 1
+grep -q '"reason": "depth_limit"' "$scan_tmp/stdout"
+grep -q '"limit": "etf_depth"' "$scan_tmp/stdout"
+grep -q '"attempted": 2' "$scan_tmp/stdout"
+expect_status 1 "${project[@]}" --strict --format json-v2 --etf-depth 2
+grep -q '"status": "complete"' "$scan_tmp/stdout"
+grep -q '"etf_depth": 2' "$scan_tmp/stdout"
+expect_status 1 "${project[@]}" --etf-depth 0
+grep -q 'Invalid scan option etf_depth' "$scan_tmp/stderr"
+expect_status 1 "${project[@]}" --engine legacy --etf-depth 2
+grep -q 'Use --engine next' "$scan_tmp/stderr"
+
 cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
 defmodule Another do
   def action(conn), do: continue(conn.params["cursor"])
   defp continue(input), do: continue(input)
 end
 EX
+expect_status 1 "${project[@]}" --strict --format json-v2
+grep -q '"status": "complete"' "$scan_tmp/stdout"
+
+cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
+defmodule Recursive do
+  def action(conn), do: step(conn.params["cursor"])
+  defp step(input) when is_binary(input), do: Reader.decode(input)
+  defp step(input), do: step(input)
+end
+EX
 expect_status 2 "${project[@]}" --strict --format json-v2
 grep -q '"status": "partial"' "$scan_tmp/stdout"
 grep -q '"status": "analysis_limit"' "$scan_tmp/stdout"
+grep -q '"reason": "recursive_call"' "$scan_tmp/stdout"
 grep -q '"rule_id": "SBLW014"' "$scan_tmp/stdout"
 
 # Only explicit v2 baseline creation may write the review file.

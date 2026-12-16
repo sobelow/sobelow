@@ -14,7 +14,7 @@ defmodule Sobelow.AgentTest do
         name: "Custom.Sample",
         id: "Custom/sample",
         description: String.duplicate("X", 1200),
-        help: "Check paths. " <> String.duplicate("⅘", 1500),
+        help: "Check path. " <> String.duplicate("⅘", 1500),
         inputs: [:function]
       }
     end
@@ -80,6 +80,7 @@ defmodule Sobelow.AgentTest do
     assert page.advisory and page.decision == :needs_review
     assert :path_added in page.reasons and :path_lost in page.reasons
     assert page.ci_exit == 1
+    assert page.ci_reason == :finding_threshold_met
     assert [first] = page.changes
     assert first.kind == :changed and :path_added in first.reasons
     assert first.rule_id == "SBLW019"
@@ -437,10 +438,16 @@ defmodule Sobelow.AgentTest do
     {rule, _} = call(custom, "rule", %{"rule" => "Custom/sample"})
     assert rule.guidance == :pack and rule.truncated
     assert byte_size(rule.description) == 1024
-    assert byte_size(rule.remediation) <= 1024
+    assert byte_size(rule.remediation) == 1023
     assert String.valid?(rule.remediation)
     assert {^rule, _} = call(custom, "rule", %{"rule" => "Custom.Sample"})
     error(session, "sobelow_rule", %{"rule" => "Custom.Sample"}, :unknown_rule)
+
+    session = Agent.new(task, max_cache_bytes: 1_000_000)
+    {_, next} = call(session, "scan")
+    {_, again} = call(next, "scan")
+    assert again.cache == nil
+    refute Map.has_key?(Agent.stats(again), :unchanged_inputs)
   end
 
   test "guidance points at checked arguments with matching clean controls", %{

@@ -3,6 +3,7 @@ defmodule Sobelow.Agent.CLI do
 
   alias Sobelow.Agent
   alias Sobelow.Agent.MCP
+  alias Sobelow.Parse.UncheckedTerms.Limits
   alias Sobelow.Verification
   alias Sobelow.Verification.Result
 
@@ -19,13 +20,15 @@ defmodule Sobelow.Agent.CLI do
     no_router: :boolean,
     exit: :string,
     new_finding_threshold: :string,
+    max_cache_bytes: :integer,
     timeout_ms: :integer
   ]
   @statuses %{pass: 0, needs_review: 1, inconclusive: 2}
 
   def config(binary, [client | argv]) do
     case options(argv) do
-      {:ok, opts} ->
+      {:ok, opts, budget} ->
+        opts = if budget > 0, do: Keyword.put(opts, :max_cache_bytes, budget), else: opts
         Agent.Config.generate(client, binary, opts)
 
       _ ->
@@ -37,9 +40,9 @@ defmodule Sobelow.Agent.CLI do
 
   # No project option merging. The operator alone supplies startup settings.
   def run(mode, argv, input, output) do
-    with {:ok, opts} <- options(argv),
+    with {:ok, opts, budget} <- options(argv),
          {:ok, task} <- Verification.start(opts) do
-      session = Agent.new(task)
+      session = Agent.new(task, max_cache_bytes: budget)
       if mode == "--agent", do: write(output, started(session))
       loop(input, output, mode, session, :new)
     else
@@ -47,7 +50,7 @@ defmodule Sobelow.Agent.CLI do
         if mode == "--agent" do
           write(output, Map.put(Agent.failure(result), :event, :start))
         else
-          IO.puts(:stderr, Jason.encode!(Verification.summary(result)))
+          IO.puts(:stderr, Jason.encode!(Agent.failure(result)))
         end
 
         2
@@ -55,7 +58,7 @@ defmodule Sobelow.Agent.CLI do
   end
 
   defp options(argv) do
-    case OptionParser.parse(argv, strict: @switches) do
+    case OptionParser.parse(argv, strict: @switches ++ Limits.switches()) do
       {opts, [], []} ->
         settings =
           Enum.map(opts, fn
@@ -65,7 +68,10 @@ defmodule Sobelow.Agent.CLI do
             option -> option
           end)
 
-        {:ok, settings}
+        case Keyword.pop(settings, :max_cache_bytes, 0) do
+          {budget, settings} when budget >= 0 -> {:ok, settings, budget}
+          _ -> {:error, Result.inconclusive(:invalid_options)}
+        end
 
       _ ->
         {:error, Result.inconclusive(:invalid_options)}
@@ -84,7 +90,8 @@ defmodule Sobelow.Agent.CLI do
       ok: true,
       start: session.start.ref,
       coverage: :complete,
-      ci_exit: session.start.data.ci_exit
+      ci_exit: session.start.data.ci_exit,
+      ci_reason: Result.ci_reason(session.start.data.ci_exit)
     }
   end
 
@@ -129,7 +136,14 @@ defmodule Sobelow.Agent.CLI do
 
   defp finish("--agent", output, session) do
     result = Verification.finish(session.task)
-    write(output, Map.put(Verification.summary(result), :event, :finish))
+    summary = Verification.summary(result)
+
+    completion =
+      if result.decision == :inconclusive,
+        do: Map.merge(summary, Agent.View.diagnostics(result.diagnostics)),
+        else: summary
+
+    write(output, Map.put(completion, :event, :finish))
     Map.fetch!(@statuses, result.decision)
   end
 

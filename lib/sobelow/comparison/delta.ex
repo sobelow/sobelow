@@ -30,6 +30,25 @@ defmodule Sobelow.Comparison.Delta do
       before: side(before),
       after: side(current)
     }
+    |> trace_change(before, current)
+  end
+
+  defp trace_change(change, left, right) do
+    if :path_changed in change.reasons do
+      first =
+        Enum.zip(left.step_keys, right.step_keys)
+        |> Enum.find(fn {before, current} -> before != current end)
+
+      step =
+        case first do
+          {{path, step, _}, {path, step, _}} -> %{path: path, step: step}
+          _ -> nil
+        end
+
+      Map.put(change, :first_changed_step, step)
+    else
+      change
+    end
   end
 
   defp side(nil), do: nil

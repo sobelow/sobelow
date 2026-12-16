@@ -19,12 +19,18 @@ defmodule Sobelow.Verification.Capture do
   ]
 
   def scan(request) do
+    with {:ok, capture, _, _} <- feedback(request), do: {:ok, capture}
+  end
+
+  def feedback(request) do
     day = request.as_of || Date.utc_today()
 
     with {:ok, %{type: :directory}} <- File.lstat(request.root),
          {:ok, {:ok, report}, manifest} <-
            Inputs.capture(request.root, &Engine.scan(%{request | as_of: day}, &1)) do
-      prepare(request, report, manifest, day)
+      with {:ok, capture} <- prepare(request, report, manifest, day) do
+        {:ok, capture, report.incremental, report.stats}
+      end
     else
       {:ok, {:error, error}, _} ->
         failure(error.reason)
@@ -74,7 +80,31 @@ defmodule Sobelow.Verification.Capture do
 
   defp diagnostic(item, root) do
     file = if item.file, do: Identity.relative(item.file, root)
-    %{status: item.status, file: file, line: item[:line], column: item[:column]}
+    site = %{status: item.status, file: file, line: item[:line], column: item[:column]}
+
+    case item do
+      %{status: :analysis_limit, rule_id: "SBLW014", reason: reason}
+      when reason in [:recursive_call, :nonliteral_default] ->
+        Map.merge(site, %{rule_id: "SBLW014", reason: reason})
+
+      %{status: :analysis_limit, limit: kind, value: n} when is_atom(kind) and is_integer(n) ->
+        details = Map.merge(site, %{limit: kind, value: n})
+
+        details =
+          if is_integer(item[:attempted]),
+            do: Map.put(details, :attempted, item.attempted),
+            else: details
+
+        if item[:rule_id] == "SBLW014" and
+             item[:reason] in [:depth_limit, :clause_limit, :evaluation_limit, :alternative_limit] do
+          Map.merge(details, %{rule_id: "SBLW014", reason: item.reason})
+        else
+          details
+        end
+
+      _ ->
+        site
+    end
   end
 
   def current?(request, scan) do

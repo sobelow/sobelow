@@ -56,7 +56,13 @@ defmodule Sobelow.Incremental do
         [
           __MODULE__,
           Registry,
-          Sobelow.Parse.Flow.Eval | Enum.flat_map(Registry.categories(), &Registry.checks/1)
+          Sobelow.Parse.Flow.Eval,
+          Sobelow.Parse.Propagation,
+          Sobelow.Parse.UncheckedTerms,
+          Sobelow.Parse.UncheckedTerms.Defaults,
+          Sobelow.Parse.UncheckedTerms.Limits,
+          Sobelow.Parse.UncheckedTerms.Reachability
+          | Enum.flat_map(Registry.categories(), &Registry.checks/1)
         ]
 
     hash(Enum.map(modules, &{&1, &1.module_info(:md5)}))

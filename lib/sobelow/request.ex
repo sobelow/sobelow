@@ -21,6 +21,10 @@ defmodule Sobelow.Request do
   report in place of `true`. These modes are mutually exclusive.
   With `incremental`, `max_cache_bytes` limits the returned cache. For
   any scan, `timeout_ms` limits analysis time. Both default to `:infinity`.
+  The cross-file ETF check bounds work per request entry with
+  `etf_depth` (5, max 32), `etf_clauses` (12, max 64),
+  `etf_evaluations` and `etf_branches` (256 each, max 4096).
+  Each accepts a positive integer. Reaching a bound leaves coverage partial.
   Pass trusted, precompiled `Sobelow.RulePack` modules in `rule_packs`.
 
       request = %Sobelow.Request{root: ".", only: ["Traversal"], exit: :high}
@@ -28,7 +32,11 @@ defmodule Sobelow.Request do
       report.exit_status
   """
 
+  alias Sobelow.Parse.UncheckedTerms.Limits
   alias Sobelow.{Registry, ScanError}
+
+  @budgets Limits.keys()
+  @defaults Limits.defaults()
 
   defstruct root: ".",
             baseline: nil,
@@ -37,6 +45,10 @@ defmodule Sobelow.Request do
             incremental: false,
             max_cache_bytes: :infinity,
             timeout_ms: :infinity,
+            etf_depth: @defaults.etf_depth,
+            etf_clauses: @defaults.etf_clauses,
+            etf_evaluations: @defaults.etf_evaluations,
+            etf_branches: @defaults.etf_branches,
             as_of: nil,
             only: [],
             ignore: [],
@@ -123,6 +135,7 @@ defmodule Sobelow.Request do
     do: value == :infinity or (is_integer(value) and value >= 0)
 
   defp valid?(:timeout_ms, value), do: value == :infinity or value in 0..4_294_967_295
+  defp valid?(key, value) when key in @budgets, do: Limits.valid?(key, value)
 
   defp valid?(:as_of, value), do: is_nil(value) or match?(%Date{}, value)
   defp valid?(:baseline, value), do: is_nil(value) or path?(value)

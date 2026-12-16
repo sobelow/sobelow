@@ -109,7 +109,13 @@ defmodule Sobelow.Agent.CLITest do
     end
   end
 
-  test "client budgets allow for a large initial scan" do
+  test "client config round-trips bounded reuse and analysis limits" do
+    options = ["lmx", "--max-cache-bytes", "1000000", "--etf-depth", "6" | opts()]
+    assert {:ok, text} = CLI.config("sobelow", options)
+    ["--mcp" | args] = Jason.decode!(text)["mcpServers"]["sobelow"]["args"]
+    assert "--max-cache-bytes" in args and "1000000" in args
+    assert "--etf-depth" in args and "6" in args
+    assert {0, [%{"result" => _}]} = run([initialize()], args, "--mcp")
     assert {:ok, large} = CLI.config("sobelow", ["lmx", "--timeout-ms", "800000" | opts()])
     server = Jason.decode!(large)["mcpServers"]["sobelow"]
     assert server["startup_timeout"] == 815_000 and server["tool_timeout"] == 815_000
@@ -118,19 +124,67 @@ defmodule Sobelow.Agent.CLITest do
   test "the host checks completion even without a single tool call" do
     assert {0, [start, finish]} = run([], opts())
     assert %{"event" => "start", "ok" => true, "ci_exit" => 1, "coverage" => "complete"} = start
+    assert start["ci_reason"] == "finding_threshold_met"
+    refute Map.has_key?(finish, "diagnostic_sites")
 
     assert %{
              "event" => "finish",
              "decision" => "pass",
              "ci_exit" => 1,
+             "ci_reason" => "finding_threshold_met",
              "counts" => %{"unchanged" => 15}
            } = finish
+  end
+
+  test "only the host can set analysis budgets and a failed start exposes bounded sites", %{
+    tmp_dir: root
+  } do
+    File.cp_r!(fixture_path("no_router"), root)
+
+    calls =
+      Enum.map_join(1..7, "\n", fn n ->
+        ~s|  def read#{n}(conn), do: unpack(conn.params["PRIVATE"])|
+      end)
+
+    File.write!(Path.join(root, "lib/entry.ex"), """
+    defmodule Entry do
+    #{calls}
+      defp unpack(bytes), do: Plug.Crypto.non_executable_binary_to_term(bytes, [:safe])
+    end
+    """)
+
+    args = ["--root", root, "--no-router", "--only", "Misc.BinToTerm"]
+    limited = args ++ ~w(--etf-depth 1)
+    assert {2, [failure]} = run([], limited)
+    assert failure["analysis_limits"] == %{"depth_limit" => 7}
+    assert failure["diagnostics_truncated"] and length(failure["diagnostic_sites"]) == 5
+
+    for site <- failure["diagnostic_sites"] do
+      assert %{
+               "code" => "analysis_limit",
+               "rule_id" => "SBLW014",
+               "reason" => "depth_limit",
+               "limit" => "etf_depth",
+               "value" => 1,
+               "attempted" => 2,
+               "location" => %{"file" => "lib/entry.ex", "line" => line, "column" => 7}
+             } = site
+
+      assert line in 2..8
+    end
+
+    stderr = capture_io(:stderr, fn -> assert {2, []} = run([], limited, "--mcp") end)
+    assert Jason.decode!(stderr) == Map.delete(failure, "event")
+    assert {2, [%{"ok" => false}]} = run([], args ++ ~w(--etf-branches 0))
+    allowed = args ++ ~w(--etf-depth 2 --etf-clauses 12 --etf-evaluations 2 --etf-branches 256)
+    call = %{name: "sobelow_scan", arguments: %{etf_depth: 1}}
+    assert {0, [_, %{"ok" => false}, %{"decision" => "pass"}]} = run([call], allowed)
   end
 
   test "trusted startup settings are separate from requests" do
     settings =
       opts() ++
-        ~w(--only Traversal,SQL --ignore SQL.Query --no-router --no-skip --new-finding-threshold medium --timeout-ms 30000)
+        ~w(--only Traversal,SQL --ignore SQL.Query --no-router --no-skip --new-finding-threshold medium --timeout-ms 30000 --max-cache-bytes 1000000)
 
     assert {0, [start, scan, changes, verify, _]} =
              run(
@@ -149,12 +203,53 @@ defmodule Sobelow.Agent.CLITest do
     assert verify["decision"] == "pass" and verify["advisory"]
   end
 
+  test "an input error or incomplete final scan blocks the host", %{tmp_dir: root} do
+    File.cp_r!(fixture_path("no_router"), root)
+    parent = self()
+    opts = ["--root", root, "--no-router", "--etf-depth", "1"]
+
+    for reply <- [{:error, :eio}, :eof] do
+      {:ok, output} = StringIO.open("", encoding: :latin1)
+      task = Task.async(fn -> CLI.run("--agent", opts, parent, output) end)
+      assert_receive {:io_request, pid, ref, _}, 5000
+
+      if reply == :eof do
+        File.write!(Path.join(root, "lib/entry.ex"), """
+        defmodule Entry do
+          def read(conn), do: unpack(conn.params["PRIVATE"])
+          defp unpack(data), do: Plug.Crypto.non_executable_binary_to_term(data, [:safe])
+        end
+        """)
+      end
+
+      send(pid, {:io_reply, ref, reply})
+      assert Task.await(task) == 2
+      {:ok, {_, text}} = StringIO.close(output)
+      refute text =~ "PRIVATE"
+      [start | rest] = text |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+      assert start["event"] == "start" and start["ok"]
+
+      if reply == :eof do
+        assert [
+                 %{
+                   "event" => "finish",
+                   "decision" => "inconclusive",
+                   "diagnostic_sites" => [%{"reason" => "depth_limit", "attempted" => 2}]
+                 }
+               ] = rest
+      else
+        assert rest == []
+      end
+    end
+  end
+
   test "missing root, invalid options and incomplete starts block the task", %{tmp_dir: dir} do
     for args <- [
           [],
           opts() ++ ["--unknown"],
           opts() ++ ~w(--exit PRIVATE),
           opts() ++ ~w(--new-finding-threshold PRIVATE),
+          opts() ++ ["--max-cache-bytes=-1"],
           ["--root", dir]
         ] do
       assert {2, [%{"event" => "start", "ok" => false, "decision" => "inconclusive"}]} =

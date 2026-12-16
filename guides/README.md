@@ -18,6 +18,8 @@ test matrix, compatibility floor and contribution conventions, see
 | Configure editor diagnostics | [Editor guide](../EDITOR.md) |
 | Verify a coding task | [Agent integration](../AGENT_INTEGRATION.md) |
 | Launch a CLI assistant with automatic verification | [Connect an assistant](../AGENT_INTEGRATION.md#connect-an-assistant) and [runner source](../examples/agent/runner.py) |
+| Check feedback and fresh verification on a project | [Project qualification](../tools/compatibility/README.md#qualify-a-project) |
+| Compare local models on synthetic edits | [Agent evaluation](../tools/evaluation/README.md) |
 
 ## Where new files belong
 

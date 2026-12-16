@@ -21,7 +21,7 @@ defmodule Sobelow.Verification do
   """
 
   alias Sobelow.{Comparison, Request}
-  alias Sobelow.Verification.{Capture, Result}
+  alias Sobelow.Verification.{Capture, Feedback, Result}
 
   @derive {Inspect, only: []}
   defstruct [:request, :initial, :threshold, :binding]
@@ -74,11 +74,17 @@ defmodule Sobelow.Verification do
   end
 
   @doc """
-  Run a zero-arity task between mandatory scans. On a successful start
-  returns `{:ok, value, result}`. If the callback raises, the final scan
-  still runs and the exception propagates. A failed start skips the callback.
+  Run a host callback between mandatory scans. A one-argument callback
+  receives the task so that interactive tools can share the same start.
+  A zero-argument callback works for tasks without tools.
+
+  Returns `{:ok, value, result}` on a successful start. Check the callback's
+  value separately from the scan decision. If the callback raises, the final
+  scan still runs and the exception propagates. A failed start skips the callback.
   """
-  def run(opts, work) when is_function(work, 0) do
+  def run(opts, work) when is_function(work, 0), do: run(opts, fn _ -> work.() end)
+
+  def run(opts, work) when is_function(work, 1) do
     with {:ok, task} <- start(opts) do
       value = invoke(work, task)
       {:ok, value, finish(task)}
@@ -86,7 +92,7 @@ defmodule Sobelow.Verification do
   end
 
   defp invoke(work, task) do
-    work.()
+    work.(task)
   catch
     kind, reason ->
       finish(task)
@@ -102,11 +108,22 @@ defmodule Sobelow.Verification do
   end
 
   @doc false
-  def refresh(%__MODULE__{binding: {_, opts, policy}, request: opts, threshold: policy}) do
-    Capture.scan(opts)
+  def refresh(task) do
+    with {:ok, request} <- settings_for(task), do: Capture.scan(request)
   end
 
-  def refresh(_), do: error(:policy_changed)
+  # Only the read-only feedback loop can supply a previous incremental cache.
+  @doc false
+  def feedback(task, cache, limit) do
+    with {:ok, request} <- settings_for(task) do
+      Feedback.scan(request, elem(task.binding, 0), cache, limit)
+    end
+  end
+
+  defp settings_for(%__MODULE__{binding: {_, opts, policy}, request: opts, threshold: policy}),
+    do: {:ok, opts}
+
+  defp settings_for(_), do: error(:policy_changed)
 
   @doc false
   def evaluate(task, current) do
@@ -167,10 +184,13 @@ defmodule Sobelow.Verification do
   Call at the point of use if the host retained a completion result.
   """
   def confirm(
-        %__MODULE__{binding: {ref, request, threshold}, request: request, threshold: threshold},
-        %Result{proof: {{ref, request, threshold}, scan}} = result
+        %__MODULE__{binding: {ref, request, threshold}, request: request, threshold: threshold} =
+          task,
+        %Result{proof: {{ref, request, threshold}, scan}}
       ) do
-    if Capture.current?(request, scan), do: result, else: Result.inconclusive(:stale_scan)
+    if Capture.current?(request, scan),
+      do: evaluate(task, scan),
+      else: Result.inconclusive(:stale_scan)
   end
 
   def confirm(_, %Result{decision: :inconclusive} = result), do: result

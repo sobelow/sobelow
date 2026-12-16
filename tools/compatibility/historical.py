@@ -17,9 +17,9 @@ BASE = "e1b5b89aeec1450c29b5530e3cbe9938dec4d395"
 MAIN = "a83fb57cc61427adb2fd904e8a0f445c248d5e53"
 
 
-def instrument(root, engine):
-    # Insert test hooks only in the archived harness. Keep the original
-    # assertions, with two small, explicit adaptations for repeatability.
+def instrument(root, engine, revision):
+    # Instrument disposable copies only. Every adaptation must match the
+    # pinned test exactly, including the candidate-only assertions below.
     def replace(file, old, new):
         path = root / "test" / file
         text = path.read_text()
@@ -45,6 +45,17 @@ def instrument(root, engine):
     assert Sobelow.FindingLog.log() == original
     assert output == cli_scan(root, ["--engine", "legacy"])''')
 
+        if revision == MAIN:
+            # The new scanner resolves a helper returning a literal module.
+            # Assert the new site here and check both full reports in compare().
+            replace("e2e/bin_to_term_test.exs",
+                    '    {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])\n'
+                    '    assert stderr =~ "unknown_default_parser.ex"\n'
+                    '    assert stderr =~ "nonliteral default"',
+                    '    {stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])\n'
+                    '    refute stderr =~ "nonliteral default"\n'
+                    '    assert [%{"line" => 8}] = stdout |> Jason.decode!() |> findings_for("Misc.BinToTerm")')
+
 
 def capture(work, engine, revision):
     root = work / "scanner"
@@ -57,7 +68,7 @@ def capture(work, engine, revision):
         for name in ("mix.exs", "mix.lock"):
             shutil.copyfile(REPO / name, root / name)
 
-    instrument(root, engine)
+    instrument(root, engine, revision)
     output = work / (engine + ".jsonl")
     env = dict(os.environ, MIX_ENV="test", MIX_DEPS_PATH=str(REPO / "deps"),
                MIX_BUILD_PATH=str(root / "_build/test"),
@@ -82,17 +93,24 @@ def compare(before, after, revision):
     for key, old in before.items():
         new = after[key]
         left, right = old["rows"], new["rows"]
-        if Counter(r[0] for r in left) != Counter(r[0] for r in right):
-            raise ValueError(f"occurrences or fingerprints changed: {key}")
         traces = Counter((ident, trace) for ident, _, trace in left if trace)
-        if traces - Counter((ident, trace) for ident, _, trace in right):
-            raise ValueError(f"lost trace: {key}")
-        if revision == MAIN and old["legacy"] != new["legacy"]:
-            raise ValueError(f"fallback behavior changed: {key}")
-        if old["output"] != new["output"]:
-            if revision != MAIN or not old["promoted"] or new["output"] != old["promoted"]:
-                raise ValueError(f"{key[-1]} output changed: {key}")
-            totals["json_promotions"] += 1
+        if revision == MAIN and old["resolved_default"]:
+            if (left or len(right) != 1 or right[0][1] != "high" or not right[0][2]
+                    or new["status"] != "complete" or not new["default_with_trace"]
+                    or new["output"] != old["resolved_default"]):
+                raise ValueError(f"unexpected default dispatch result: {key}")
+            totals["resolved_defaults"] += 1
+        else:
+            if Counter(r[0] for r in left) != Counter(r[0] for r in right):
+                raise ValueError(f"occurrences or fingerprints changed: {key}")
+            if traces - Counter((ident, trace) for ident, _, trace in right):
+                raise ValueError(f"lost trace: {key}")
+            if revision == MAIN and old["legacy"] != new["legacy"]:
+                raise ValueError(f"fallback behavior changed: {key}")
+            if old["output"] != new["output"]:
+                if revision != MAIN or not old["promoted"] or new["output"] != old["promoted"]:
+                    raise ValueError(f"{key[-1]} output changed: {key}")
+                totals["json_promotions"] += 1
         totals["calls"] += 1
         totals["occurrences"] += len(left)
         totals["traces"] += sum(traces.values())
@@ -109,7 +127,7 @@ def compare(before, after, revision):
     print(json.dumps({"observations": totals, "grades": changes}, indent=2, sort_keys=True))
     if revision == MAIN:
         expected = dict(calls=564, occurrences=3623, traces=116, json=378,
-                        complete=542, partial=20, empty=2, json_promotions=1)
+                        complete=543, partial=19, empty=2, json_promotions=1, resolved_defaults=1)
     else:
         expected = dict(calls=483, occurrences=3495, traces=109, json=316,
                         complete=473, partial=8, empty=2)

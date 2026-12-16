@@ -124,17 +124,27 @@ defmodule Sobelow.Comparison do
 
   defp row(finding, suppression, reviews, root) do
     id = finding.semantic_id
+    {context, paths} = Identity.review_evidence(finding, root)
 
     %{
       id: id,
       rule_id: Finding.rule_id(finding),
       argument: finding.argument,
       location: site(finding.path, finding.vuln_line_no, finding.vuln_col_no),
-      context: Identity.review_context(finding, root),
+      context: context,
+      step_keys: step_keys(paths),
       paths: Enum.map(finding.code_flows, &path(&1, root)),
       suppression: suppression,
       review: Map.get(reviews, id, :unreviewed)
     }
+  end
+
+  # The same file and line may now pass a different field. Keep private
+  # equality keys for the steps, never the source-derived trace messages.
+  defp step_keys(paths) do
+    for {path, i} <- Enum.with_index(paths, 1), {step, j} <- Enum.with_index(path, 1) do
+      {i, j, :crypto.hash(:sha256, :erlang.term_to_binary(step, minor_version: 1))}
+    end
   end
 
   defp path(steps, root) do

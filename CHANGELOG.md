@@ -7,6 +7,27 @@
     for the new paths under `tools/`, `examples/` and `test/integration/`.
     The scanner benchmark now starts at `bench/scanner/scan.exs`.
 
+  * Scope cross-file `Misc.BinToTerm` analysis to request entries that
+    can reach a relevant decoder. Follow terminating literal recursion
+    and resolve simple constant defaults without invoking project code.
+    This can surface new handoffs and remove unrelated coverage warnings.
+    JSON v2 limit diagnostics identify the entry, reason and numeric
+    bound when available. The isolated engine accepts per-entry ETF
+    budgets. Existing limits and historical fingerprint inputs are unchanged.
+
+  * Allow unselected links to regular files within the verification root.
+    Retargeting a link invalidates a saved decision. Linked source inputs
+    and directories still block verification.
+
+  * Add saved-file feedback with `Sobelow.Agent.Watch`. Agent sessions
+    can opt into bounded incremental reuse with `max_cache_bytes`.
+    Repeated requests can reuse a result after revalidating the input
+    contents, directory listings, links and review settings.
+    Under cache pressure, feedback can keep validated check results
+    without repeatedly packing syntax that did not fit.
+    Path changes identify the first differing step when possible.
+    Task start and completion checks always run fresh analysis.
+
   * Ship an opt-in Sobelow skill for UsageRules. The escript provides a
     local task runner protocol (`--agent`) and an optional read-only
     MCP server (`--mcp`). Both require an operator-selected root.

@@ -11,7 +11,7 @@ defmodule Sobelow.Agent.Config do
     opts = opts |> Keyword.put_new(:exit, :high) |> Keyword.put_new(:timeout_ms, 30_000)
     command = Path.expand(binary)
 
-    with {:ok, request, _} <- Verification.settings(opts),
+    with {:ok, request, _} <- Verification.settings(Keyword.delete(opts, :max_cache_bytes)),
          {:ok, %{type: :directory}} <- File.lstat(request.root) do
       Request.select!(request)
       settings = Keyword.put(opts, :root, request.root)
