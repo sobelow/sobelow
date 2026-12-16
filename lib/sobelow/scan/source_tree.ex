@@ -20,8 +20,13 @@ defmodule Sobelow.Scan.SourceTree do
         |> Enum.sort()
         |> Enum.split_with(&String.ends_with?(&1, [".ex", ".exs"]))
 
-      {:error, :enoent} ->
-        unless options[:optional], do: Scan.warn("Source directory not found: #{root}")
+      {:error, :enoent} = missing ->
+        if Inputs.lstat(root) == missing do
+          unless options[:optional], do: Scan.warn("Source directory not found: #{root}")
+        else
+          failure(root, missing)
+        end
+
         {[], []}
 
       other ->

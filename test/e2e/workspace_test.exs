@@ -169,6 +169,28 @@ defmodule Sobelow.WorkspaceTest do
     assert %{"status" => "partial"} = Report.render(report, "json-v2") |> Jason.decode!()
   end
 
+  test "invalid UTF-8 in a child descriptor leaves siblings available and can recover", %{
+    root: root
+  } do
+    path = Path.join(root, "apps/alpha/mix.exs")
+    good = File.read!(path)
+    opts = [root: root, workspace: true, strict: true]
+    assert {:ok, first} = Sobelow.scan([snapshot: true] ++ opts)
+
+    File.write!(path, <<254>> <> "PRIVATE_DESCRIPTOR")
+    assert {:ok, partial} = Sobelow.scan([snapshot: first.snapshot] ++ opts)
+    assert partial.status == :partial
+    assert partial.exit_status == 2
+    assert Enum.map(partial.projects, & &1.status) == [:complete, :failed, :complete]
+    assert [%{file: ^path, status: :analysis_error}] = partial.diagnostics
+    assert Enum.any?(partial.findings, &(&1.path == "apps/beta/lib/shared.ex"))
+    refute Report.render(partial, "json-v2") =~ "PRIVATE_DESCRIPTOR"
+
+    File.write!(path, good)
+    assert {:ok, restored} = Sobelow.scan([snapshot: partial.snapshot] ++ opts)
+    assert Report.render(restored, "json-v2") == Report.render(first, "json-v2")
+  end
+
   test "an explicit workspace must contain at least one child", %{root: root} do
     assert {:error, %ScanError{}} =
              Sobelow.scan(root: Path.join(root, "apps/alpha"), workspace: true)

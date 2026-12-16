@@ -116,6 +116,11 @@ defmodule Sobelow.Parse.Source do
         syntax_error(filepath, location, err, token)
         :error
     end
+  rescue
+    # Code.string_to_quoted raises before returning a parser error on non-UTF-8 input.
+    UnicodeConversionError ->
+      syntax_error(filepath, [], "Invalid UTF-8 source", "")
+      :error
   end
 
   defp syntax_error(filepath, location, err, token) do
