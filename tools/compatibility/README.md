@@ -10,6 +10,35 @@ For rule authoring, confidence, evidence and review compatibility, see
 input on three revisions and compares the work required to register a
 check that reports a trace.
 
+## Qualify a project
+
+Run the [local check](qualify.exs) from the trusted scanner checkout, once
+per Mix root. Stop writers until it exits. Use `--workspace` for a conventional
+umbrella. The script never builds or edits the target.
+
+```sh
+MIX_ENV=prod mix escript.build
+elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin \
+  tools/compatibility/qualify.exs --root test/fixtures/apps/quality \
+  --max-cache-bytes 16777216 --timeout-ms 120000
+```
+
+It requires a complete starting scan, compares cold and warm feedback
+with that start, runs a fresh final check and confirms freshness. Exit 0
+requires matching comparison results and CI decisions, a cache within
+budget and a passing host decision. Exit 2 blocks qualification. Review
+coverage, diagnostic counts, checks reused, evictions and elapsed time.
+Zero reused checks means the run did not demonstrate a cache hit.
+`vm_bytes` samples BEAM memory after a phase. Use a process monitor for
+peak resident memory. The cache defaults to 16 MiB in this experiment.
+
+Repeat with `--max-cache-bytes 0` for fresh feedback or with explicit
+[analysis limits](../../AGENT_INTEGRATION.md#analysis-limits) to evaluate
+a budget on the same tree. Keep the measurements private. The script
+prints aggregate JSON lines and omits paths, source and finding records.
+Use the [integration tests](../../test/integration/README.md#offline-replay)
+to check edits on disposable inputs.
+
 ## Replay the historical fixtures
 
 Use a trusted checkout with both reference commits in its history, Git,
@@ -34,7 +63,11 @@ stdout, editor output lines, quiet output and GitHub annotations.
 The `--main` replay also compares the fallback's sorted rows, confidence,
 traces and captured output digests to that independent build. For the
 default engine, the recorder derives one expected confidence-group change
-from the merged controller fixture. Every other JSON field must agree.
+from the merged controller fixture. Both current engines also resolve
+a literal module returned by a default helper. The recorder checks that
+single new finding against the expected file, line, variable, grade and
+rule. The two engines must agree on the site and both fingerprints.
+The default engine also supplies a trace. Every other JSON field must agree.
 Text and SARIF can include new evidence and changed grades. See the
 [reviewed differences](../../guides/COMPARISON.md#historical-fixtures) and packaged
 checks for those formats. The fixtures are synthetic. This command does

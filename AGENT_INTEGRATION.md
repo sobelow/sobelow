@@ -15,13 +15,15 @@ project's files as data and ignores its `.sobelow-conf`.
 opts = [root: root, strict: true, exit: :high, timeout_ms: 30_000]
 
 case Sobelow.Verification.run(opts, fn -> run_task.() end) do
-  {:ok, value, %{decision: :pass}} -> {:completed, value}
-  {:ok, _, result} -> {:blocked, Sobelow.Verification.summary(result)}
+  {:ok, {:ok, value}, %{decision: :pass}} -> {:completed, value}
+  {:ok, {:ok, _}, result} -> {:blocked, Sobelow.Verification.summary(result)}
+  {:ok, _, result} -> {:task_failed, Sobelow.Verification.summary(result)}
   {:error, result} -> {:blocked, Sobelow.Verification.summary(result)}
 end
 ```
 
-A failed start prevents the callback from running. A raised exception still
+Here `run_task` returns `{:ok, value}` on success. A failed start prevents
+the callback from running. A raised exception still
 triggers a final scan and then propagates. Handle a failed task or host
 process independently. Require a valid decision before completing a task.
 No network, model or server is required.
@@ -32,10 +34,11 @@ No network, model or server is required.
 | `needs_review` | Inspect the changes. A new path, a lower grade, a lost trace, a new suppression or a missing ID all need judgment. |
 | `inconclusive` | Check coverage and the reason. Correct bad inputs or restore the original policy and scanner. Retry from the same starting state. |
 
-`ci_exit` retains the scanner's independent decision. An unchanged high
-finding can produce `pass` with CI exit 1. A new low finding can require
-review even with CI exit 0. Confidence describes evidence for the checked
-argument. It does not measure impact.
+`ci_exit` retains the scanner's independent decision. Read `ci_reason`
+alongside it. An unchanged high finding can produce `pass` with CI exit 1
+and `finding_threshold_met`, even if there are also unrelated warnings.
+A new low finding can require review even with CI exit 0. Confidence
+describes evidence for the checked argument. It does not measure impact.
 
 For separate lifecycle events, call `Sobelow.Verification.start(opts)` before
 edits. Keep the returned task in private host memory. Even uncommitted
@@ -63,7 +66,11 @@ escalate. Starting over on the edited tree loses the comparison.
   baseline bytes, review date, directory entries, missing inputs and hashes
   of file contents. Changes between the two scans are expected. Changes
   during a scan or after the final scan invalidate the affected result.
-  Verification rejects linked inputs and paths outside the authorized root.
+  Verification rejects linked inputs, linked directories and paths outside
+  the authorized root. During source discovery an unselected name may link
+  directly to a regular file inside the root. Sobelow checks its target and
+  records the link without reading the contents. Selecting that name as a
+  source or explicitly reading it still blocks verification.
   Ordinary library and CLI scans keep their existing linked-source behavior.
 - Only files and directories consulted for this scan are covered. Freeze
   writes during each check and at handoff. Filesystem checks cannot provide
@@ -97,6 +104,42 @@ less information about suppressions and retain their own validation rules.
 Keep full reports, review notes, source, cache state and comparison data
 local. Use `Sobelow.Verification.summary/1` for a bounded decision without
 paths or trace messages.
+
+## Analysis limits
+
+When the action is `review_analysis_limits`, check the local report and
+involve a developer. The summary counts limits across the scan. An
+inconclusive tool or runner response includes up to five diagnostic sites
+and marks truncation. The full JSON v2 report includes all sites.
+
+For the cross-file Erlang external term format (ETF) check, `SBLW014`,
+the location identifies the request entry where coverage was lost.
+`reason` describes the cause. For a numeric bound, `limit` names the
+setting, `value` gives the configured bound and `attempted` records
+the first overrun at that entry. A repeated recursive state or an
+unresolved default has no numeric bound. Increasing a number cannot
+resolve a runtime choice.
+
+| Library option | CLI option | Per entry | Default | Maximum |
+| --- | --- | --- | ---: | ---: |
+| `etf_depth` | `--etf-depth` | Active definitions including the entry | 5 | 32 |
+| `etf_clauses` | `--etf-clauses` | Clauses or alternatives at one decision | 12 | 64 |
+| `etf_evaluations` | `--etf-evaluations` | Definition evaluations | 256 | 4096 |
+| `etf_branches` | `--etf-branches` | Branch expansions | 256 | 4096 |
+
+These positive integer settings apply to the isolated engine. The host
+sets them before a task. Changing one makes reports incompatible. For a
+different budget, restore the starting tree and repeat both checks.
+Measure coverage and resource use together. Deeper calls can exhaust the
+evaluation or branch budget. An incomplete scan always blocks automatic
+completion, even if some findings are available.
+
+In local library scans, `report.stats` can include `etf_entries` and
+`etf_candidates`. They count the request entries considered and those
+with a possible route to the decoder. An `etf_fallbacks` count means
+the preselection could not establish reachability and Sobelow checked
+all the entries for that project. Each scan rebuilds these links from
+the selected files, including scans that reuse cached function checks.
 
 ## Read-only tools
 
@@ -153,6 +196,12 @@ can help you design a regression test. The current result remains
 inconclusive until coverage is restored and a fresh check succeeds.
 An invalid task start has no saved report.
 
+For `path_changed`, look at `first_changed_step` when available. Its
+one-based `path` and `step` match the explanation. An expression can
+change at the same location while the visible steps still look identical.
+Inspect the local edit to determine which input changed. A null step
+means that no first difference could be aligned between the two paths.
+
 List responses default to 10 entries. Set `limit` from 1 through 25. When
 `truncated` is true, follow a non-null `next_offset` as `offset` and use
 the same scan references. Page a verification with `sobelow_changes`
@@ -185,6 +234,81 @@ Use `sobelow --no-config --details SBLW019` for the full local
 documentation. Add `--format json` for a structured result. Both the Mix
 task and the escript exit 1 and report `unknown_rule` for an unknown
 identifier in JSON mode.
+
+## Continuous feedback
+
+For native hosts, bind the editor or task runner's saved-file events to
+`Sobelow.Agent.Watch`. It checks the full scope so an unchanged helper can
+appear in the result. It does not install a filesystem watcher.
+
+```elixir
+opts = [root: root, exit: :high, timeout_ms: 30_000]
+
+Sobelow.Verification.run(opts, fn task ->
+  host = self()
+  publish = fn reply -> send(host, {:sobelow, reply}) end
+  watch = Sobelow.Agent.Watch.open(task, publish, max_cache_bytes: 16 * 1024 * 1024)
+
+  try do
+    # The host calls on_save after persisting edits, renames or deletions.
+    on_save = fn -> Sobelow.Agent.Watch.refresh(watch) end
+    run_interactive_task.(on_save, watch)
+  after
+    Sobelow.Agent.Watch.close(watch)
+  end
+end)
+```
+
+Check the returned task value and decision as in the automatic verification
+example. Invalidate displayed feedback on each edit. The callback receives the
+initial `sobelow_changes` and the latest completed revision. The scheduler
+shared with the editor runs one worker and keeps at most one pending
+refresh. When an edit supersedes work, the worker discards the reply.
+Keep callbacks short. Call `Sobelow.Agent.Watch.call(watch, name, args)`
+from the host to investigate a result. On `busy` or `stale_scan`, wait
+for the latest feedback and use its references. On a worker failure,
+refresh to rebuild the session. A failed task still blocks completion.
+
+Set `max_cache_bytes` on `Sobelow.Agent.new/2` or
+`Sobelow.Agent.Watch.open/3` to a positive integer to opt into
+incremental feedback. The equivalent escript option
+is `--max-cache-bytes N`. The default is zero. Each session keeps at most
+one cache for new `sobelow_scan` and `sobelow_changes` calls. This limit
+applies to the cache's external term size. Allow additional memory for
+the workspace, the four summarized scans and in-flight analysis.
+`Sobelow.Agent.stats/1` gives the host counters for the last successful
+feedback scan. Release old session values. Close a workspace to stop
+its worker and drop the cache.
+
+Measure edits and repeated questions separately. A larger cache can add
+work on every edit even when it saves most checks. For a host that asks
+only once after each save, start with the default. Try a small budget
+when multiple tools need the same saved revision.
+
+With reuse enabled, Sobelow can keep one compressed feedback result in
+up to a quarter of the same budget. The remaining space holds incremental
+entries for edits. Before reusing a result, Sobelow rechecks the task,
+scanner build, date, baseline, directory listings, links, missing inputs
+and file contents. It checks the most recently changed inputs first
+so another edit to the same file can invalidate a result early.
+A matching timestamp or size alone is insufficient.
+The host sees `unchanged_inputs: 1` and `checks_run: 0` on a hit. The tool
+still issues new references. If the result is too large, Sobelow keeps
+only incremental entries. Sessions with external rule packs rescan
+because packs may depend on inputs outside the workspace.
+
+When a file's checks fit but its syntax was evicted, the next edit
+rebuilds that syntax for analysis without packing it for storage again.
+The host counter `checks_only_files` counts those files in the preceding
+cache. The check results still require matching source and dependencies.
+New files and files with retained syntax remain eligible for full reuse.
+
+The cache can contain source. Never send it to a client or store it on
+disk. Task start, `sobelow_verify` and the final check always scan afresh.
+See the [agent benchmarks](https://github.com/sobelow/sobelow/blob/main/bench/agent/README.md)
+for timings and memory use. The [integration checks](https://github.com/sobelow/sobelow/blob/main/test/integration/README.md)
+run without a model. The [optional model trials](https://github.com/sobelow/sobelow/blob/main/tools/evaluation/README.md)
+measure the assistant's decisions and repairs separately.
 
 ## CLI runner
 
@@ -229,10 +353,12 @@ Both escript modes take `--root PATH`. Optional operator settings include
 `--workspace`, `--only` or `--ignore` with comma-separated names,
 `--include-scripts`, `--include-mix-tasks`, `--router` or `--no-router`,
 `--no-skip`, `--baseline` with an absolute path, `--exit`,
-`--new-finding-threshold` and `--timeout-ms`. Place the mode first.
-The Python runner passes the same settings to the host and assistant
-tools. It defaults to a 30,000 ms scan timeout. For a large project,
-set `--timeout-ms` before `--` to allow more time.
+`--new-finding-threshold`, `--timeout-ms` and the [ETF settings](#analysis-limits).
+Place the mode first. The Python runner accepts these operator settings
+before `--` and passes the same policy to the host and assistant tools.
+It defaults to a 30,000 ms scan timeout. Set `--timeout-ms` before `--`
+to allow more time for a large project. Use `--max-cache-bytes` to
+enable bounded feedback in the assistant's MCP session.
 These entry points ignore project configuration and never start Mix.
 
 ## Connect an assistant
@@ -247,6 +373,18 @@ if the client never calls a tool. Pass the client's arguments after
 python3 -B examples/agent/runner.py --assistant lmx --root /work/app -- 'Review the saved changes'
 python3 -B examples/agent/runner.py --assistant codex --root /work/app -- 'Check the new controller'
 python3 -B examples/agent/runner.py --assistant claude --root /work/app -- 'Review the changed routes'
+```
+
+Allow for both startup scans and the independent final scan when
+choosing a task deadline. For a large project, first run the
+[local qualification script](https://github.com/sobelow/sobelow/blob/main/tools/compatibility/README.md#qualify-a-project).
+Measure a cold scan with the normal development workload present.
+Set the per-scan timeout before starting the task. This example gives
+each scan two minutes and enables a 16 MiB feedback cache.
+
+```sh
+python3 -B examples/agent/runner.py --assistant lmx --root /work/app \
+  --timeout-ms 120000 --max-cache-bytes 16777216 -- 'Review the saved changes'
 ```
 
 The runner uses a temporary MCP file for `lmx run` and

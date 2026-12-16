@@ -2,8 +2,10 @@ defmodule Sobelow.Editor.Diagnostics do
   @moduledoc false
 
   alias Sobelow.{Identity, Incremental, Report, ScanError, Snapshot}
+  alias Sobelow.Parse.UncheckedTerms.Limits
 
-  @options ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts
+  @options Limits.keys() ++
+             ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts
     workspace baseline router incremental max_cache_bytes timeout_ms)a
 
   @keys Map.new(@options, &{Atom.to_string(&1), &1})
@@ -91,7 +93,7 @@ defmodule Sobelow.Editor.Diagnostics do
           report.root,
           d.file,
           d[:line],
-          "Coverage is #{report.status}. #{message}",
+          "Coverage is #{report.status}. #{coverage_message(d, message)}",
           d[:column]
         )
       end
@@ -102,6 +104,12 @@ defmodule Sobelow.Editor.Diagnostics do
       warnings
     end
   end
+
+  defp coverage_message(%{status: :analysis_limit, rule_id: id, reason: _} = item, _) do
+    "#{id} stopped at this entry (#{Limits.describe(item)})."
+  end
+
+  defp coverage_message(_, message), do: message
 
   defp warning(root, file, line, message, column \\ nil) do
     %{

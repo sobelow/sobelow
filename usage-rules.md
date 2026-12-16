@@ -18,11 +18,16 @@ Add it as a dev/test dependency so `mix sobelow` is available:
 
 ## Coding agents
 
-Opt into the [Sobelow skill](usage-rules/skills/sobelow/SKILL.md) with
+Opt into the [Sobelow skill](https://github.com/sobelow/sobelow/blob/main/usage-rules/skills/sobelow/SKILL.md) with
 `usage_rules: [skills: [package_skills: [:sobelow]]]` in the project and
 run `mix usage_rules.sync` in a trusted development checkout. Follow the
 [integration guide](AGENT_INTEGRATION.md) to bind verification to the task.
 The skill and MCP server are optional. The host always checks completion.
+
+Treat `analysis_limit` as incomplete coverage. For `SBLW014` inspect the
+reported request entry, reason and any attempted count. See
+[analysis limits](AGENT_INTEGRATION.md#analysis-limits) before changing
+an operator setting. Compare both trees under the same settings.
 
 ## Editor diagnostics
 
@@ -277,7 +282,7 @@ Precedence rules:
 - **CLI switches override the file.**
 - `--no-config` ignores the file for that run.
 
-The file holds settings only. Supply the engine, workspace, baseline,
+The file holds settings only. Supply the engine, workspace, baseline, ETF budgets,
 skip-file edits, version, details, save and diff actions on the command
 line. The default also requires any report path on the command line.
 If a legacy file contains `out:`, move the destination to `--out` or

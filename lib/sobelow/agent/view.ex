@@ -1,6 +1,8 @@
 defmodule Sobelow.Agent.View do
   @moduledoc false
 
+  alias Sobelow.Verification.Result
+
   # Select fields explicitly. Never serialize reports, call AST, diagnostic
   # messages, review annotations, trace expressions or digests to a client.
   def scan(entry, args) do
@@ -13,6 +15,7 @@ defmodule Sobelow.Agent.View do
       coverage: :complete,
       files: entry.data.coverage,
       ci_exit: entry.data.ci_exit,
+      ci_reason: Result.ci_reason(entry.data.ci_exit),
       unsuppressed: length(visible),
       suppressed: length(rows) - length(visible),
       by_confidence: Enum.frequencies_by(visible, & &1.context["confidence"]),
@@ -82,6 +85,7 @@ defmodule Sobelow.Agent.View do
       to: right.ref,
       coverage: :complete,
       ci_exit: diff.ci_exit.after,
+      ci_reason: Result.ci_reason(diff.ci_exit.after),
       counts: diff.counts,
       changes: Enum.map(items, &change(&1, left, right))
     }
@@ -101,7 +105,18 @@ defmodule Sobelow.Agent.View do
       before: side(row.before, left.refs[row.id]),
       after: side(row.after, right.refs[row.id])
     }
+    |> path_note(row)
   end
+
+  defp path_note(result, %{first_changed_step: step}) do
+    Map.merge(result, %{
+      first_changed_step: step,
+      note:
+        "Path content changed. Matching locations can hide a different input. Inspect the caller edit locally. Source expressions are omitted."
+    })
+  end
+
+  defp path_note(result, _), do: result
 
   defp side(nil, _), do: nil
 
@@ -117,11 +132,21 @@ defmodule Sobelow.Agent.View do
   end
 
   def diagnostics(items) do
+    {blocking, other} =
+      Enum.split_with(
+        items,
+        &(&1.status in [:analysis_limit, :analysis_error, :unreadable, :unparseable])
+      )
+
     %{
-      diagnostic_sites:
-        for(item <- Enum.take(items, 5), do: %{code: item.status, location: location(item)}),
+      diagnostic_sites: for(item <- Enum.take(blocking ++ other, 5), do: diagnostic(item)),
       diagnostics_truncated: length(items) > 5
     }
+  end
+
+  defp diagnostic(item) do
+    details = Map.take(item, [:rule_id, :reason, :limit, :value, :attempted])
+    Map.merge(%{code: item.status, location: location(item)}, details)
   end
 
   defp location(%{file: file} = site) do

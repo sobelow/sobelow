@@ -50,7 +50,7 @@ switching policy or rewriting skips while investigating a difference.
 
 | Check | Required result |
 | --- | --- |
-| [Merged main](COMPARISON.md#merged-main) | Across 564 completed scans, all 3,623 occurrences keep both skip hashes and all 116 existing traces survive. Of 378 JSON stdout reports, one changes. The controller path to the shared reader raises its confidence from low to high. The two URL paths keep their grades. |
+| [Merged main](COMPARISON.md#merged-main) | The [current replay](COMPARISON.md#current-replay) retains all 3,623 original occurrences, both skip hashes and all 116 existing traces across 564 scans. Two of 378 JSON reports change. The controller path raises one grade from low to high. Both engines resolve one more decoder through a literal default. |
 | [Project findings](../test/e2e/project_check_test.exs) | One finding per decoder, with unskipped callers retained. Moving a caller keeps a review. Adding a caller reopens it. A partial analysis preserves completed findings and exits 2 under `--strict`. |
 | [Historical fixtures](COMPARISON.md#historical-fixtures) | Across 483 completed fixture scans, all 3,495 occurrences retain their locations and both skip hashes. Confidence changed on 27. The current shared harness compares both branch engines on every fixture invocation. |
 | [Packaged commands](../test/integration/cutover.exs) | All 47 occurrences from the frozen all-rules fixture with literal dependency versions keep their SARIF results, including locations and fingerprints. Both branch engines report one additional `Config.Headers` at `lib/router.ex:4`. The default retains the five original traces and adds 13. |

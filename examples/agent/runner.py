@@ -13,6 +13,7 @@ from pathlib import Path
 BINARY = Path(__file__).resolve().parents[2] / "sobelow"
 STATUS = {"pass": 0, "needs_review": 1, "inconclusive": 2}
 ASSISTANTS = ("lmx", "claude", "codex")
+BUDGETS = ("etf-depth", "etf-clauses", "etf-evaluations", "etf-branches")
 FLAGS = ("workspace", "include-scripts", "include-mix-tasks", "no-router", "no-skip")
 VALUES = ("baseline", "only", "ignore", "router", "new-finding-threshold")
 
@@ -81,7 +82,7 @@ def run(root, command, timeout_ms=30000, assistant=None, exit_level="high", **se
     for name in FLAGS:
         if settings.pop(name.replace("-", "_"), False):
             options.append("--" + name)
-    for name in VALUES:
+    for name in (*VALUES, *BUDGETS, "max-cache-bytes"):
         value = settings.pop(name.replace("-", "_"), None)
         if value is not None:
             options.extend(["--" + name, str(value)])
@@ -124,6 +125,8 @@ def main():
     for name in VALUES:
         parser.add_argument("--" + name)
     parser.add_argument("--timeout-ms", type=int, default=30000)
+    for name in (*BUDGETS, "max-cache-bytes"):
+        parser.add_argument("--" + name, type=int)
     parser.add_argument("command", nargs="+")
     args = vars(parser.parse_args())
     args["root"] = args["root"].absolute()

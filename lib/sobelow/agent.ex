@@ -10,6 +10,11 @@ defmodule Sobelow.Agent do
   Keep the returned session private and pass it to the next call. Only the
   reply is suitable for a tool client. The starting scan and three recent
   scans are available for follow-up. Drop the session to release all state.
+  For repeated feedback, set a positive `:max_cache_bytes` on the session
+  to keep an incremental cache and, when it fits, one complete observation
+  in private host memory. Reuse requires revalidating all observed inputs.
+  The default is 0.
+  This bounds the retained cache's external term size, not peak memory.
   Verification requests are advisory. The host must still call
   `Sobelow.Verification.finish/1` on the task.
   """
@@ -21,11 +26,20 @@ defmodule Sobelow.Agent do
   alias Sobelow.Verification.Result
 
   @derive {Inspect, only: []}
-  defstruct [:task, :start, recent: []]
+  defstruct [:task, :start, :cache, :max_cache_bytes, recent: [], stats: %{}]
   @opaque t :: %__MODULE__{}
 
   @doc "Create a local session bound to a verified task start."
-  def new(%Verification{} = task), do: %__MODULE__{task: task, start: entry(task.initial)}
+  def new(task, options \\ [])
+  def new(task, []), do: new(task, max_cache_bytes: 0)
+
+  def new(%Verification{} = task, max_cache_bytes: limit) when is_integer(limit) and limit >= 0,
+    do: %__MODULE__{task: task, start: entry(task.initial), max_cache_bytes: limit}
+
+  def new(_, _), do: raise(ArgumentError, "expected a task and a non-negative max_cache_bytes")
+
+  @doc "Host-only statistics for the last successful feedback scan."
+  def stats(%__MODULE__{stats: stats}), do: stats
 
   @doc "Tool names, descriptions and JSON Schema inputs shared by all adapters."
   defdelegate tools(), to: Tools, as: :list
@@ -178,9 +192,10 @@ defmodule Sobelow.Agent do
   defp target(_, _), do: {:ok, nil, nil}
 
   defp resolve(session, nil) do
-    with {:ok, current} <- Verification.refresh(session.task) do
+    with {:ok, current, cache, stats} <-
+           Verification.feedback(session.task, session.cache, session.max_cache_bytes) do
       scan = entry(current)
-      {:ok, scan, retain(session, scan)}
+      {:ok, scan, retain(%{session | cache: cache, stats: stats}, scan)}
     end
   end
 

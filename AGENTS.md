@@ -32,7 +32,9 @@ lib/
     request.ex, report.ex   Validated library input, coverage and CI decisions
     comparison.ex           Versioned evidence and suppression changes
     verification.ex         Host-owned task start, final check and handoff
+    agent.ex, agent/        Shared tools, bounded views, stdio hosts and edit hooks
     scan/inputs.ex          Track reads and absent inputs during verification
+    scan/scheduler.ex       Coalesce saved-file scans for editors and agents
     engine.ex, program.ex   Isolated orchestration, prepared files and rule inputs
     registry.ex             Canonical categories, aliases, inputs and argument indices
     workspace.ex            Conventional umbrella child discovery
@@ -254,13 +256,38 @@ corresponding cache dependency or a full evaluation. Bump the incremental
 schema when the cache contract changes. Test an edit and its reversal against
 fresh scans. Keep results before historical skips and review decisions.
 
-## Fingerprints and skips
+The cross-file ETF check rebuilds reachability from the eligible definitions
+on every scan. Keep its call edges consistent with the value evaluator,
+including pipes, imports, variable receivers and omitted arguments. Only
+skip terminal work when neither the arguments and bindings in scope nor
+the remaining code can supply a decoded value. Preserve input
+transformations used by downstream calls.
+Test limit diagnostics under both the default and explicit budgets.
+
+## Agent integrations
 
 Route scanner filesystem lookups through `Sobelow.Scan.Inputs` and source
 reads through `Scan.source/1`. Verification records lookups, including misses,
 to reject stale results. Keep agent responses allowlisted and test that
 neither trace expressions nor private review text escape. A task start
 captures existing findings without approving them.
+Every registered check needs a remediation, a limitation and a behavior
+test in `Sobelow.Agent.Guidance`. Keep this text independent of source
+expressions, suppressions and project-specific review data.
+Source discovery may inspect a direct, in-root link for an unselected
+regular file. Selected sources, explicit reads and directories still use
+the full path checks. Test both permission to start and handoff freshness.
+
+Use the optional agent cache only for feedback. Keep task boundaries and
+`sobelow_verify` fresh. Run `python3 -B -m test.integration.agent.smoke` after building
+the production escript to replay the same edits through each adapter.
+Run `python3 -B -m test.integration.agent.assistant_smoke` for client
+configurations. The newest Elixir job also runs the [review and Phoenix
+checks](test/integration/README.md#offline-replay). The optional
+[model trials](tools/evaluation/README.md) use synthetic fixtures only.
+A model is never required for CI.
+
+## Fingerprints and skips
 
 `Finding.fingerprint/1` is `:erlang.phash2([type, vuln_source, filename, vuln_line_no])`.
 It is what `.sobelow-skips` entries match on.

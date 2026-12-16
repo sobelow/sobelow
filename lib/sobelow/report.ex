@@ -15,6 +15,7 @@ defmodule Sobelow.Report do
   """
 
   alias Sobelow.{Baseline, Comparison, Identity, Scan}
+  alias Sobelow.Parse.UncheckedTerms.Limits
   alias Sobelow.Scan.Cache
 
   defstruct [
@@ -116,15 +117,16 @@ defmodule Sobelow.Report do
       root: request.root,
       baseline: baseline,
       comparison: Comparison.metadata(request, segments, findings, suppressed),
-      inputs: %{
-        baseline_sha256: baseline_sha256,
-        include_scripts: request.include_scripts,
-        include_mix_tasks: request.include_mix_tasks,
-        workspace: request.workspace,
-        skip: request.skip,
-        file_exclusions: length(request.ignore_files),
-        router: router_input(request.router, request.root)
-      },
+      inputs:
+        Limits.inputs(request, %{
+          baseline_sha256: baseline_sha256,
+          include_scripts: request.include_scripts,
+          include_mix_tasks: request.include_mix_tasks,
+          workspace: request.workspace,
+          skip: request.skip,
+          file_exclusions: length(request.ignore_files),
+          router: router_input(request.router, request.root)
+        }),
       snapshot: Sobelow.Snapshot.collect(request, segments),
       rules: rules ++ Enum.map(external, & &1.module),
       rule_ids: rule_ids,

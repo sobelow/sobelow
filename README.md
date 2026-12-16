@@ -111,6 +111,13 @@ the same five read-only operations. To [configure an assistant](AGENT_INTEGRATIO
 run `sobelow --mcp-config CLIENT --root PATH` with `lmx`, `codex`, `claude`
 or `vscode`. The Hex package also includes a
 [UsageRules skill](AGENT_INTEGRATION.md#install-the-skill).
+Use `Sobelow.Agent.Watch` to refresh feedback after saves. Incremental
+reuse is opt-in and limited to feedback.
+
+An incomplete scan blocks verification. See [analysis limits](AGENT_INTEGRATION.md#analysis-limits)
+for the request location, reason and per-entry budgets used by the
+cross-file ETF check. Run the [local qualification check](https://github.com/sobelow/sobelow/blob/main/tools/compatibility/README.md#qualify-a-project)
+to compare fresh and repeated feedback on a stable checkout.
 
 ## Scan engines and migration
 
@@ -216,6 +223,11 @@ can use absolute paths.
 
   * `--include-scripts` - Also scan `.exs` under `lib/`, and source files under
   `scripts/` and `priv/`.
+
+  * `--etf-depth`, `--etf-clauses`, `--etf-evaluations`, `--etf-branches` -
+  Set the [analysis limits](AGENT_INTEGRATION.md#analysis-limits) for
+  `Misc.BinToTerm` per request entry. Supply positive integers on the
+  command line with the default engine.
 
   * `--details` or `-d` - Get documentation by category, check name
   or rule ID, e.g. `Traversal.FileModule` or `SBLW019`.

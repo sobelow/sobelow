@@ -3,6 +3,7 @@ defmodule Mix.Tasks.Sobelow do
 
   alias Sobelow.Agent.CLI, as: AgentCLI
   alias Sobelow.Editor.Server
+  alias Sobelow.Parse.UncheckedTerms.Limits
 
   @moduledoc """
   Sobelow is a static analysis tool for discovering
@@ -38,6 +39,8 @@ defmodule Mix.Tasks.Sobelow do
   * `--ignore-files` - Ignore files
   * `--include-mix-tasks` - Scan files under `lib/mix/tasks`
   * `--include-scripts` - Scan `.exs` files and the `scripts/` and `priv/` directories
+  * `--etf-depth`, `--etf-clauses`, `--etf-evaluations`, `--etf-branches` -
+    Set per-entry budgets for the ETF project check (next, positive integers).
   * `--details -d` - Get details by check name, category or SBLW rule ID.
     Use `--format json` or `--format json-v2` for a machine-readable result.
   * `--all-details` - Get all module details
@@ -132,7 +135,7 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @next_options [
+  @review_options [
     :workspace,
     :baseline,
     :write_baseline,
@@ -140,6 +143,7 @@ defmodule Mix.Tasks.Sobelow do
     :baseline_reason,
     :baseline_expires
   ]
+  @next_options @review_options ++ Limits.keys()
   @cli_only_actions @next_options ++
                       [
                         :engine,
@@ -202,7 +206,8 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   defp dispatch(argv) do
-    {opts, args, invalid} = OptionParser.parse(argv, aliases: @aliases, strict: @switches)
+    {opts, args, invalid} =
+      OptionParser.parse(argv, aliases: @aliases, strict: @switches ++ Limits.switches())
 
     # A bare `--exit` has always meant `--exit low`. OptionParser reports a
     # missing string value as invalid, so retain that one legacy spelling.
@@ -244,7 +249,7 @@ defmodule Mix.Tasks.Sobelow do
       Sobelow.CLI.run(settings, opts, conf_file, snapshot, explicit_out)
     else
       if legacy_v2_scan?(settings, opts) or Keyword.take(opts, @next_options) != [] do
-        fail("Use --engine next for workspaces, v2 reporting and baselines.")
+        fail("Use --engine next for workspaces, v2 reporting and baselines, or ETF budgets.")
       end
 
       Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)

@@ -144,6 +144,7 @@ defmodule Sobelow.VerificationTest do
 
     result = Verification.finish(task)
     assert result.decision == :needs_review
+    assert Verification.confirm(task, %{result | decision: :pass}) == result
     assert [item] = changes(result.comparison)
     assert item.kind == :newly_suppressed
     assert item.after.suppression == :inline
@@ -229,6 +230,11 @@ defmodule Sobelow.VerificationTest do
     assert Verification.confirm(task, result) == result
     {:ok, other} = Verification.start(opts)
     assert Verification.confirm(other, result).reasons == [:wrong_task]
+
+    assert Verification.evaluate(task, %{other.initial | build: :different}).reasons == [
+             :build_changed
+           ]
+
     assert Verification.finish(%{task | threshold: :high}).reasons == [:policy_changed]
 
     assert Verification.finish(%{task | request: %{task.request | skip: false}}).reasons == [
@@ -406,6 +412,104 @@ defmodule Sobelow.VerificationTest do
     File.mkdir_p!(Path.join(root, ".sobelow-skips"))
     assert {:error, %{reasons: [:unreadable_input]}} = Verification.start(opts)
     assert Inputs.observer() == nil
+  end
+
+  test "a non-source link may only name a regular file within the root", %{
+    opts: opts,
+    root: root,
+    tmp_dir: dir
+  } do
+    lib = Path.join(root, "lib")
+    link = Path.join(lib, "notes.txt")
+    doc = Path.join(root, "notes.txt")
+    alt = Path.join(lib, "intro.txt")
+    File.write!(doc, "PRIVATE")
+    File.write!(alt, "PRIVATE")
+    File.ln_s!("../notes.txt", link)
+    {:ok, task} = Verification.start(opts)
+    result = Verification.finish(task)
+    assert result.decision == :pass
+    assert Verification.confirm(task, result) == result
+    File.write!(doc, "new unrelated text")
+    assert Verification.confirm(task, result) == result
+
+    File.rm!(link)
+    File.ln_s!("intro.txt", link)
+    assert Verification.confirm(task, result).reasons == [:stale_scan]
+    {:ok, local} = Verification.start(opts)
+    final = Verification.finish(local)
+    File.rm!(alt)
+    File.mkdir!(alt)
+    assert Verification.confirm(local, final).reasons == [:stale_scan]
+    assert {:error, %{reasons: [:outside_workspace]}} = Verification.start(opts)
+    File.rm!(link)
+
+    outside = Path.join(dir, "outside.txt")
+    File.write!(outside, "PRIVATE")
+    File.ln_s!(doc, Path.join(lib, "alias.txt"))
+
+    for destination <- [
+          outside,
+          "absent.txt",
+          "alias.txt",
+          "alias.txt/../notes.txt",
+          "../../project/notes.txt",
+          "../notes.txt/",
+          "../notes.txt/."
+        ] do
+      File.ln_s!(destination, link)
+      assert {:error, %{reasons: [:outside_workspace]}} = Verification.start(opts)
+      File.rm!(link)
+    end
+  end
+
+  test "freshness checks coalesce a successful stat and read but retain missing inputs",
+       %{root: root, controller: file} do
+    dir = Path.dirname(file)
+    missing = Path.join(root, "optional.ex")
+
+    assert {:ok, :ok, manifest} =
+             Inputs.capture(root, fn watch ->
+               Inputs.track(watch, fn ->
+                 assert Inputs.dir?(dir)
+                 assert {:ok, _} = Inputs.ls(dir)
+                 assert {:ok, _} = Inputs.lstat(file)
+                 assert Inputs.regular?(file)
+                 assert {:ok, _} = Inputs.read_file(file)
+                 refute Inputs.exists?(missing)
+                 :ok
+               end)
+             end)
+
+    assert length(manifest) == 3
+    assert Inputs.current?(root, manifest)
+    File.write!(missing, "")
+    refute Inputs.current?(root, manifest)
+    File.rm!(missing)
+    File.write!(file, "updated")
+    refute Inputs.current?(root, manifest)
+
+    assert {:ok, true, root_manifest} =
+             Inputs.capture(root, fn watch -> Inputs.track(watch, fn -> Inputs.dir?(root) end) end)
+
+    assert Inputs.current?(root, root_manifest)
+  end
+
+  test "the actual selection controls link handling, including scripts and explicit reads", %{
+    root: root
+  } do
+    file = Path.join(root, "lib/example.exs")
+    File.ln_s!("store.ex", file)
+    assert {:ok, _} = Verification.start(root: root)
+
+    assert {:error, %{reasons: [:outside_workspace]}} =
+             Verification.start(root: root, include_scripts: true)
+
+    assert {:error, %{reasons: [:outside_workspace]}} =
+             Verification.start(root: root, router: file)
+
+    File.rename!(file, Path.join(root, "lib/example.ex"))
+    assert {:error, %{reasons: [:outside_workspace]}} = Verification.start(root: root)
   end
 
   test "umbrella membership, skip files and empty shared root are included", %{tmp_dir: dir} do

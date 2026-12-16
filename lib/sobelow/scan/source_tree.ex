@@ -54,18 +54,18 @@ defmodule Sobelow.Scan.SourceTree do
   defp entries(names, parent, ancestors, plan) do
     names = Enum.reject(names, &String.starts_with?(&1, "."))
 
-    if Scan.incremental?() and length(names) >= 16 do
+    if length(names) >= 16 and (Scan.incremental?() or not is_nil(Inputs.observer())) do
       names
-      |> Scan.map(&describe(&1, parent))
+      |> Scan.map(&describe(&1, parent, plan))
       |> Enum.flat_map(&entry(&1, ancestors, plan))
     else
-      Enum.flat_map(names, &entry(describe(&1, parent), ancestors, plan))
+      Enum.flat_map(names, &entry(describe(&1, parent, plan), ancestors, plan))
     end
   end
 
-  defp describe(name, parent) do
+  defp describe(name, parent, plan) do
     path = Path.join(parent, name)
-    {name, path, Inputs.stat(path)}
+    {name, path, Inputs.entry(path, selected?(name, plan))}
   end
 
   defp entry({name, path, info}, ancestors, plan) do

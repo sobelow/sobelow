@@ -64,7 +64,7 @@ defmodule Sobelow.Snapshot do
 
   @doc false
   def fetch(kind, path, fun) do
-    if Scan.next?() and Scan.env(:snapshot) do
+    if Scan.next?() and Scan.env(:snapshot) and Cache.keep_syntax?(path) do
       case digest(path) do
         hash when is_binary(hash) -> reuse({kind, Path.expand(path)}, hash, fun)
         _ -> fun.()

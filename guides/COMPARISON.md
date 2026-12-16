@@ -28,9 +28,9 @@ production input was part of this comparison.
 
 ## Merged main
 
-Run `python3 tools/compatibility/historical.py --main` for the [independent comparison](../tools/compatibility/historical.py)
-against `a83fb57`. Both builds passed the 363 end-to-end tests from that
-commit. The replay uses the two harness adaptations described below. Calls
+This table records the comparison of `562e671` against `a83fb57`.
+Both builds passed the 363 end-to-end tests from the latter commit
+with the two harness adaptations described below. Calls
 include repeated scans of a fixture with different output or policy options.
 
 | Comparison | Result |
@@ -41,6 +41,23 @@ include repeated scans of a fixture with different output or policy options.
 | Confidence | 24 moved to high, three from high to medium and three from high to low. |
 | JSON | 377 of 378 stdout reports agreed in full. The one difference moved the controller input case from low to high. The replay derives that expected report from the frozen JSON and compares every field. |
 | Fallback | The sorted occurrences, grades, traces and compared output digests all agreed with the independent merged build. The output comparison covers decoded JSON, sorted editor lines, GitHub annotations and quiet output. |
+
+### Current replay
+
+Run `python3 tools/compatibility/historical.py --main` to compare the
+[working tree](../tools/compatibility/historical.py) against `a83fb57`.
+The [default helper case](../test/e2e/bin_to_term_test.exs) now resolves
+a literal module. In the disposable candidate copy the test expects a
+finding in the decoder on line 8 and checks that the warning has cleared.
+The original build still has to produce the warning.
+
+Across the 564 calls, the default engine now returns 543 complete, 19
+partial and two empty reports. Both engines retain all 3,623 original
+occurrences and add this one finding. The default engine preserves all
+116 traces and adds a trace for the new site. The replay checks two
+changed JSON reports for the default engine and one for the fallback.
+It derives the expected reports from the frozen inputs and checks every
+other compared field as before.
 
 The [project check tests](../test/e2e/project_check_test.exs) also change
 the caller of an unchanged decoder. They cover added and skipped callers,
