@@ -22,11 +22,12 @@ defmodule SobelowTest.E2E.SecurityAdversarialTest do
     end
     """)
 
-    report = scan("basic", only: ["RCE.Compile", "DOS.ModuleConcat"])
+    {analysis, output, _} = scan_result("basic", only: ["RCE.Compile", "DOS.ModuleConcat"])
+    report = Jason.decode!(output)
     assert locations(report, "RCE.Compile") == [{5, "high"}, {6, "medium"}, {8, "high"}]
     assert locations(report, "DOS.ModuleConcat") == [{7, "high"}]
 
-    sources = Sobelow.FindingLog.log().high |> Enum.map(fn {_, f, _} -> f.vuln_source end)
+    sources = for f <- analysis.findings, f.confidence == :high, do: f.vuln_source
     assert Enum.any?(sources, &match?({:compile_string, _, nil}, &1))
     assert Enum.any?(sources, &match?({:concat, _, nil}, &1))
 

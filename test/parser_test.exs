@@ -4,12 +4,6 @@ defmodule SobelowTest.ParserTest do
 
   @metafile %{filename: "test.ex", controller?: true}
 
-  setup do
-    Application.put_env(:sobelow, :format, "txt")
-
-    :ok
-  end
-
   @tag :tmp_dir
   test "an unreadable source is skipped with a warning", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "gone.ex")
@@ -28,29 +22,21 @@ defmodule SobelowTest.ParserTest do
 
     {_, ast} = Code.string_to_quoted(func)
 
-    run_test = fn ->
-      CodeModule.run(ast, @metafile)
+    findings = CodeModule.findings(ast, @metafile)
 
-      # Findings are printed once the scan finishes rather than as they are
-      # logged, so that a parallel scan still reports in a stable order.
-      Sobelow.FindingLog.print_txt()
-    end
-
-    assert capture_io(run_test) =~ "Code Execution in `Code.eval_string` - Medium Confidence"
+    assert render_findings(findings, "txt") =~
+             "Code Execution in `Code.eval_string` - Medium Confidence"
   end
 
   describe "get_pipelines_with_skips/1" do
-    setup do
-      Application.put_env(:sobelow, :skip, true)
-      on_exit(fn -> Application.put_env(:sobelow, :skip, false) end)
-    end
+    defp pipeline_names(source, skip \\ true) do
+      with_scan([skip: skip], fn ->
+        {:ok, ast} = Code.string_to_quoted(source)
 
-    defp pipeline_names(source) do
-      {:ok, ast} = Code.string_to_quoted(source)
-
-      ast
-      |> Sobelow.Parse.get_pipelines_with_skips()
-      |> Enum.map(fn {{:pipeline, _, [name | _]}, skips} -> {name, skips} end)
+        ast
+        |> Sobelow.Parse.get_pipelines_with_skips()
+        |> Enum.map(fn {{:pipeline, _, [name | _]}, skips} -> {name, skips} end)
+      end)
     end
 
     test "collects pipelines in source order" do
@@ -144,8 +130,6 @@ defmodule SobelowTest.ParserTest do
     end
 
     test "returns no skips when the skip flag is disabled" do
-      Application.put_env(:sobelow, :skip, false)
-
       source = """
       defmodule R do
         @sobelow_skip ["Config.CSRF"]
@@ -155,30 +139,27 @@ defmodule SobelowTest.ParserTest do
       end
       """
 
-      assert [browser: []] = pipeline_names(source)
+      assert [browser: []] = pipeline_names(source, false)
     end
   end
 
   # `get_meta_funs/1` drops the `@sobelow_skip` attributes that a pipeline has
-  # already consumed, so `Sobelow.combine_skips/2` cannot also bind them to the
+  # already consumed, so `Sobelow.Parse.Metadata.function_skips/1` cannot also bind them to the
   # next function. A correctly placed function-level skip can never be consumed:
   # the statement directly after the attribute is either a `pipeline` or a `def`,
   # and only the former consumes it.
   describe "get_meta_funs/1 and pipeline skips" do
-    setup do
-      Application.put_env(:sobelow, :skip, true)
-      on_exit(fn -> Application.put_env(:sobelow, :skip, false) end)
-    end
-
     defp def_fun_summary(source) do
-      {:ok, ast} = Code.string_to_quoted(source)
+      with_scan([skip: true], fn ->
+        {:ok, ast} = Code.string_to_quoted(source)
 
-      ast
-      |> Sobelow.Parse.get_meta_funs()
-      |> Map.fetch!(:def_funs)
-      |> Enum.map(fn
-        {:@, _, [{:sobelow_skip, _, [skips]}]} -> {:skip_attr, skips}
-        {kind, _, [{name, _, _} | _]} -> {kind, name}
+        ast
+        |> Sobelow.Parse.get_meta_funs()
+        |> Map.fetch!(:def_funs)
+        |> Enum.map(fn
+          {:@, _, [{:sobelow_skip, _, [skips]}]} -> {:skip_attr, skips}
+          {kind, _, [{name, _, _} | _]} -> {kind, name}
+        end)
       end)
     end
 

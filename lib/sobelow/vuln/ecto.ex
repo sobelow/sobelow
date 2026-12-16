@@ -18,8 +18,6 @@ defmodule Sobelow.Vuln.Ecto do
 
   @vuln_vsn ["2.2.0"]
 
-  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(root) do
     with {file, version} <- Vuln.dependency_version(root, "ecto"),

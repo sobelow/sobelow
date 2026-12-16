@@ -39,11 +39,13 @@ cmp "$scan_tmp/details" "$scan_tmp/stdout"
 expect_status 1 --no-config --details SBLW999999
 grep -q 'valid module was not selected' "$scan_tmp/stderr"
 
-for engine in next legacy; do
-  expect_status 1 --private --no-config --engine "$engine" --format json-v2 --details PRIVATE
+for mode in default next; do
+  flags=(--private --no-config)
+  if [ "$mode" = next ]; then flags+=(--engine next); fi
+  expect_status 1 "${flags[@]}" --format json-v2 --details PRIVATE
   test ! -s "$scan_tmp/stderr"
   python3 -c 'import json,sys; assert json.load(sys.stdin) == {"ok":False,"error":"unknown_rule","schema_version":1}' < "$scan_tmp/stdout"
-  if mix sobelow --private --no-config --engine "$engine" --format json --details PRIVATE >"$scan_tmp/mix-details"; then
+  if mix sobelow "${flags[@]}" --format json --details PRIVATE >"$scan_tmp/mix-details"; then
     echo "Mix accepted an unknown rule" >&2
     exit 1
   else
@@ -118,7 +120,7 @@ rm "$scan_tmp/app/lib/basic_web/templates/page/broken.html.eex"
 printf 'defmodule BrokenInline do\n def show(body), do: ~H"{raw(@body)"\nend\n' > "$scan_tmp/app/lib/broken_inline.ex"
 expect_status 2 --private --root "$scan_tmp/app" --strict
 grep -q 'broken_inline.ex' "$scan_tmp/stderr"
-expect_status 2 --engine next --root "$scan_tmp/app" --strict --format json
+expect_status 2 --root "$scan_tmp/app" --strict --format json
 grep -q 'broken_inline.ex' "$scan_tmp/stderr"
 grep -q '"total_findings"' "$scan_tmp/stdout"
 rm "$scan_tmp/app/lib/broken_inline.ex"
@@ -132,7 +134,7 @@ expect_status 0 --private --root "$scan_tmp/baseline-only" --clear-skip
 printf '[invalid(\n' > "$scan_tmp/app/.sobelow-conf"
 expect_status 1 --private --root "$scan_tmp/app"
 grep -q 'configuration file' "$scan_tmp/stderr"
-# Exercise the default and explicit fallback in separate VMs.
+# The compatibility spelling and the default must agree across entry points.
 expect_status 0 --root test/fixtures/apps/basic --format json-v2
 cp "$scan_tmp/stdout" "$scan_tmp/default.json"
 expect_status 0 --engine next --root test/fixtures/apps/basic --format json-v2
@@ -145,15 +147,16 @@ elixir -pa _build/prod/lib/jason/ebin -e '
 ' "$scan_tmp/default.json" "$scan_tmp/stdout" "$scan_tmp/mix.json"
 expect_status 0 --root test/fixtures/apps/basic --format json-v2 --diff "$scan_tmp/mix.json"
 test ! -s "$scan_tmp/stdout"
-expect_status 0 --engine legacy --private --root test/fixtures/apps/basic --format json
+expect_status 1 --engine legacy --root test/fixtures/apps/basic --format json
+grep -q 'legacy engine has been removed' "$scan_tmp/stderr"
+test ! -s "$scan_tmp/stdout"
+expect_status 0 --root test/fixtures/apps/basic --format json
 grep -q '"total_findings": 10' "$scan_tmp/stdout"
-expect_status 0 --engine next --root test/fixtures/apps/basic --format json
-grep -q '"total_findings": 10' "$scan_tmp/stdout"
-expect_status 1 --engine next --root test/fixtures/apps/basic --exit high --format sarif
+expect_status 1 --root test/fixtures/apps/basic --exit high --format sarif
 grep -q '"codeFlows"' "$scan_tmp/stdout"
-expect_status 1 --engine next --root test/fixtures/apps/basic --only XSS.Raw --exit --format quiet
-expect_status 1 --engine next --root test/fixtures/apps/basic --only Misc.FilePath
-expect_status 2 --engine next --root test/fixtures/apps/no_router --only Config.CSRF --no-router
+expect_status 1 --root test/fixtures/apps/basic --only XSS.Raw --exit --format quiet
+expect_status 1 --root test/fixtures/apps/basic --only Misc.FilePath
+expect_status 2 --root test/fixtures/apps/no_router --only Config.CSRF --no-router
 grep -q 'empty' "$scan_tmp/stderr"
 
 cp -R test/fixtures/apps/no_router "$scan_tmp/threshold"
@@ -161,15 +164,7 @@ printf 'defmodule Paths do\n def read(p), do: File.read(p)\nend\n' > "$scan_tmp/
 expect_status 1 --root "$scan_tmp/threshold" --no-router --threshold high --exit low --format json
 grep -q '"total_findings": 0' "$scan_tmp/stdout"
 
-for engine in legacy next; do
-  expected=0
-  if [ "$engine" = next ]; then expected=1; fi
-  expect_status "$expected" --private --engine "$engine" --root "$scan_tmp/threshold" \
-    --no-router --threshold high --exit low --format json
-  grep -q '"total_findings": 0' "$scan_tmp/stdout"
-done
-
-# Project checks must run on the default command and its fallback.
+# The project pass must run in the packaged scanner.
 cp -R test/fixtures/apps/no_router "$scan_tmp/project"
 cat > "$scan_tmp/project/lib/reader.ex" <<'EX'
 defmodule Reader do
@@ -184,12 +179,8 @@ EX
 project=(--private --no-config --no-router --root "$scan_tmp/project" --only Misc.BinToTerm --exit high)
 expect_status 1 "${project[@]}" --format json
 grep -q 'unchecked handoff' "$scan_tmp/stdout"
-cp "$scan_tmp/stdout" "$scan_tmp/project.json"
-expect_status 1 "${project[@]}" --engine legacy --format json
-cmp "$scan_tmp/project.json" "$scan_tmp/stdout"
 
-# Explicit ETF budgets apply to the isolated engine only. A hit is
-# incomplete coverage even when the checked helper is in another file.
+# Hitting an explicit ETF budget means incomplete coverage even when the checked helper is in another file.
 expect_status 2 "${project[@]}" --strict --format json-v2 --etf-depth 1
 grep -q '"reason": "depth_limit"' "$scan_tmp/stdout"
 grep -q '"limit": "etf_depth"' "$scan_tmp/stdout"
@@ -200,7 +191,7 @@ grep -q '"etf_depth": 2' "$scan_tmp/stdout"
 expect_status 1 "${project[@]}" --etf-depth 0
 grep -q 'Invalid scan option etf_depth' "$scan_tmp/stderr"
 expect_status 1 "${project[@]}" --engine legacy --etf-depth 2
-grep -q 'Use --engine next' "$scan_tmp/stderr"
+grep -q 'legacy engine has been removed' "$scan_tmp/stderr"
 
 cat >> "$scan_tmp/project/lib/caller.ex" <<'EX'
 defmodule Another do
@@ -228,8 +219,6 @@ grep -q '"rule_id": "SBLW014"' "$scan_tmp/stdout"
 mkdir -p "$scan_tmp/workspace/apps"
 cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/one"
 cp -R test/fixtures/apps/basic "$scan_tmp/workspace/apps/two"
-expect_status 1 --private --engine legacy --workspace --root "$scan_tmp/workspace"
-grep -q 'Use --engine next' "$scan_tmp/stderr"
 workspace=(--no-config --workspace --root "$scan_tmp/workspace" --format json-v2)
 expect_status 0 "${workspace[@]}" --write-baseline reviewed.json --baseline-owner team --baseline-reason checked
 grep -q '"unsuppressed": 20' "$scan_tmp/stdout"
@@ -242,36 +231,24 @@ grep -q '"suppressed": 20' "$scan_tmp/stdout"
 grep -q '"unsuppressed": 0' "$scan_tmp/stdout"
 cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
 
-# The comparison driver runs real executables and must report missing
-# reference output separately from a measured difference.
+# A missing or identical reference must never count as a successful comparison.
 compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin tools/compatibility/compare.exs)
-"${compare[@]}" --fail-on-change test/fixtures/apps/basic > "$scan_tmp/comparison"
-grep -q '"changed": false' "$scan_tmp/comparison"
-comparison_status=0
-"${compare[@]}" --fail-on-change --threshold high --exit low "$scan_tmp/threshold" \
-  > "$scan_tmp/comparison" 2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 1
-grep -q '"changed": true' "$scan_tmp/comparison"
-printf 'def missing(' > "$scan_tmp/threshold/lib/broken.ex"
-comparison_status=0
-"${compare[@]}" "$scan_tmp/threshold" > "$scan_tmp/comparison" \
-  2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 2
-grep -q '"reference_coverage"' "$scan_tmp/comparison"
-grep -q '"status": "partial"' "$scan_tmp/comparison"
-grep -q '"unparseable": 1' "$scan_tmp/comparison"
-comparison_status=0
-"${compare[@]}" --strict "$scan_tmp/threshold" > "$scan_tmp/comparison" \
-  2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 2
-grep -q '"status": "unavailable"' "$scan_tmp/comparison"
-grep -q '"candidate_status": "partial"' "$scan_tmp/comparison"
+for mode in absent identical; do
+  flags=(--fail-on-change)
+  if [ "$mode" = identical ]; then flags+=(--reference ./sobelow); fi
+  comparison_status=0
+  "${compare[@]}" "${flags[@]}" test/fixtures/apps/basic > "$scan_tmp/comparison" \
+    2> "$scan_tmp/diagnostics" || comparison_status=$?
+  test "$comparison_status" -eq 2
+  grep -q 'independent --reference' "$scan_tmp/diagnostics"
+  test ! -s "$scan_tmp/comparison"
+done
 
 # Consume only exported documents with Jason on the code path. The four
 # newly observed paths come first. A partial queue would mislead reviewers.
 review_fixture="$PWD/test/fixtures/compatibility/65303a5_reviews.json"
 cp -R test/fixtures/apps/quality "$scan_tmp/quality"
-reviewed=(--engine next --no-config --no-router --private --root "$scan_tmp/quality" \
+reviewed=(--no-config --no-router --private --root "$scan_tmp/quality" \
   --baseline "$review_fixture" --exit high --format json-v2)
 queue=(elixir -pa _build/prod/lib/jason/ebin tools/review/review.exs "$review_fixture" "$scan_tmp/stdout")
 expect_status 1 "${reviewed[@]}"
@@ -338,7 +315,7 @@ grep -q 'unparseable at .*lib/broken.ex' "$scan_tmp/review.md"
 elixir -pa _build/prod/lib/jason/ebin test/integration/cutover.exs ./sobelow
 
 # Build a disposable scanner with three extra checks. Keep its registrations
-# out of the shipped build and run both engines against the same project.
+# out of the shipped build and compare the two executables.
 elixir -pa _build/prod/lib/jason/ebin test/integration/extensions.exs
 elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs ./sobelow
 elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs --filters ./sobelow

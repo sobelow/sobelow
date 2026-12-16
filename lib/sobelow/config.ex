@@ -39,16 +39,9 @@ defmodule Sobelow.Config do
   use Sobelow.FindingType
   @skip_files ["dev.exs", "test.exs", "dev.secret.exs", "test.secret.exs"]
 
-  def fetch(root, router, endpoints, files \\ []) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules)
-    |> inputs(root, router, endpoints, files)
-    |> Enum.each(fn {mod, args} -> apply(mod, :run, args) end)
-  end
-
   @doc false
   def inputs(allowed, root, router, endpoints, files) do
-    ignored_files = Sobelow.get_env(:ignored_files) || []
+    ignored_files = Sobelow.Scan.option(:ignored_files, [])
 
     dir_path = root <> "config/"
 
@@ -145,7 +138,7 @@ defmodule Sobelow.Config do
 
   @doc false
   def get_pipelines_with_skips(filepath) do
-    Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
+    Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.Scan.option(:skip)}, fn ->
       filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()
     end)
   end
@@ -154,7 +147,7 @@ defmodule Sobelow.Config do
   # parent module (`Config`), which suppresses every Config check on that
   # pipeline. This mirrors `-i Config`, which drops the whole Config group.
   defp skipped?(skips, check_mod) do
-    Sobelow.get_env(:skip) &&
+    Sobelow.Scan.option(:skip) &&
       Enum.any?(skips, fn skip ->
         mod = Sobelow.get_mod(skip)
         mod == check_mod || mod == __MODULE__
@@ -248,7 +241,7 @@ defmodule Sobelow.Config do
   end
 
   defp settings(filepath) do
-    Sobelow.Scan.fetch({:settings, Path.expand(filepath), Sobelow.get_env(:app_name)}, fn ->
+    Sobelow.Scan.fetch({:settings, Path.expand(filepath), Sobelow.Scan.option(:app_name)}, fn ->
       filepath |> Parse.ast() |> effective_configs(%{}, false)
     end)
   end
@@ -396,7 +389,7 @@ defmodule Sobelow.Config do
   defp extract_app_configs(ast, acc, _key), do: {ast, acc}
 
   defp scanned_app?(app) do
-    case Sobelow.get_env(:app_name) do
+    case Sobelow.Scan.option(:app_name) do
       nil -> true
       name -> is_atom(app) and Atom.to_string(app) == name
     end

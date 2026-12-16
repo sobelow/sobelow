@@ -224,7 +224,7 @@ defmodule Sobelow.Parse.Metadata do
   def definition_key(_), do: nil
 
   def function_skips(ast) do
-    if Sobelow.get_env(:skip) do
+    if Sobelow.Scan.option(:skip) do
       {_, skips} =
         Macro.prewalk(ast, %{}, fn
           {:__block__, _, statements} = node, skips ->
@@ -270,7 +270,7 @@ defmodule Sobelow.Parse.Metadata do
   # `Source.ast/1` only rewrites skip comments into attributes under `--skip`, so
   # without it there is nothing to associate and the walk can be skipped entirely.
   defp skip_associations(ast) do
-    if Sobelow.get_env(:skip) do
+    if Sobelow.Scan.option(:skip) do
       {_, acc} = Macro.prewalk(ast, [], &collect_skip_associations/2)
       acc
     else
@@ -340,7 +340,7 @@ defmodule Sobelow.Parse.Metadata do
   defp matching_spec?(_, _), do: false
 
   def get_meta_funs({:@, _, [{:sobelow_skip, _, _}]} = ast, acc) do
-    if Sobelow.get_env(:skip) do
+    if Sobelow.Scan.option(:skip) do
       {ast, Map.update!(acc, :def_funs, &[ast | &1])}
     else
       {ast, acc}

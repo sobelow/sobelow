@@ -6,9 +6,6 @@ defmodule Sobelow do
   @v Mix.Project.config()[:version]
   @submodules Sobelow.Registry.categories()
 
-  alias Sobelow.Finding
-  alias Sobelow.FindingLog
-  alias Sobelow.Fingerprint
   alias Sobelow.IO, as: MixIO
 
   @doc """
@@ -37,10 +34,6 @@ defmodule Sobelow do
   @spec cancel(Task.t()) :: {:error, Sobelow.ScanError.t()}
   defdelegate cancel(task), to: Sobelow.Engine
 
-  def run do
-    Sobelow.Scanner.run(@submodules, @v)
-  end
-
   @doc false
   def exit_status(exit_on, %{high: high, medium: medium, low: low}) do
     case exit_on do
@@ -50,8 +43,6 @@ defmodule Sobelow do
       _ -> 0
     end
   end
-
-  def details, do: details(get_env(:details))
 
   @doc false
   def details(name) do
@@ -63,38 +54,6 @@ defmodule Sobelow do
     else
       apply(mod, :details, []) |> IO.puts()
     end
-  end
-
-  # `nil` means "print the default metadata block". A list means "print exactly
-  # these headers", and an empty list therefore means "print none" — which is
-  # what findings like `Config.HSTS` want, since they have no function, line, or
-  # variable to report.
-  def log_finding(finding, custom_metadata \\ nil)
-
-  def log_finding(%Finding{} = finding, custom_metadata)
-      when is_nil(custom_metadata) or is_list(custom_metadata) do
-    do_log_finding(finding.type, finding, custom_metadata)
-  end
-
-  def log_finding(details, %Finding{} = finding) do
-    do_log_finding(details, finding, nil)
-  end
-
-  defp do_log_finding(details, %Finding{} = finding, custom_metadata) do
-    if loggable?(finding, finding.confidence) do
-      Fingerprint.put(finding.fingerprint)
-      FindingLog.add({details, finding, custom_metadata}, finding.confidence)
-    end
-  end
-
-  def loggable?(%Finding{} = finding, severity) do
-    skipped? =
-      get_env(:skip) &&
-        ((finding.legacy_fingerprint &&
-            Sobelow.Scan.ignored_fingerprint?(finding.legacy_fingerprint)) ||
-           (finding.fingerprint && Sobelow.Scan.ignored_fingerprint?(finding.fingerprint)))
-
-    !skipped? && meets_threshold?(severity)
   end
 
   def all_details do
@@ -112,13 +71,6 @@ defmodule Sobelow do
   def finding_modules do
     @submodules
     |> Enum.flat_map(&apply(&1, :finding_modules, []))
-  end
-
-  def save_config(conf_file), do: save_config(conf_file, MixIO.read_file(conf_file))
-
-  @doc false
-  def save_config(conf_file, snapshot) do
-    save_config(conf_file, snapshot, Map.new(Application.get_all_env(:sobelow)))
   end
 
   @doc false
@@ -171,64 +123,11 @@ defmodule Sobelow do
     end
   end
 
-  def meets_threshold?(severity) do
-    threshold =
-      case get_env(:threshold) do
-        :high -> [:high]
-        :medium -> [:high, :medium]
-        _ -> [:high, :medium, :low]
-      end
-
-    severity in threshold
-  end
-
-  def format do
-    case get_env(:format) do
-      "sarif" -> "json"
-      format -> format
-    end
-  end
-
-  def output_format do
-    get_env(:format)
-  end
-
-  @doc false
-  def code_flows? do
-    Sobelow.Scan.next?() or output_format() == "sarif" or
-      (output_format() == "txt" and get_env(:verbose) == true)
-  end
-
-  def get_env(key), do: Sobelow.Scan.env(key)
-
-  @doc false
-  defdelegate version_check_file(), to: Sobelow.VersionCheck
-
-  @doc false
-  defdelegate last_version_check(config), to: Sobelow.VersionCheck
-
-  @doc false
-  defdelegate parse_remote_version(body), to: Sobelow.VersionCheck
-
   @doc """
   Look up a category, check or historical alias by name. Returns `nil` for
   an unknown name. Use `rules/0` to enumerate active checks.
   """
   defdelegate get_mod(name), to: Sobelow.Registry, as: :lookup
-
-  def get_ignored do
-    Sobelow.Scan.ignored(&ignored_modules/0)
-  end
-
-  @doc false
-  # Every module a scan should skip. `--only` is applied by ignoring whatever it
-  # does not select, so categories and checks keep a single filtering path.
-  def ignored_modules, do: Sobelow.Registry.ignored(get_env(:only) || [], get_env(:ignored) || [])
-
-  @doc false
-  def allowed_checks(category, submodules, skips \\ []) do
-    Sobelow.Scan.allowed_checks(category, fn -> submodules -- get_ignored() end) -- skips
-  end
 
   def vuln?({vars, _, _}) do
     not Enum.empty?(vars)

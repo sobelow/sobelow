@@ -23,25 +23,9 @@ defmodule Sobelow.XSS do
 
       $ mix sobelow -i XSS
   """
-  alias Sobelow.{Program, Registry}
   @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
-
-  def get_vulns(fun, meta_file, web_root, skip_mods \\ []) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules, skip_mods)
-    |> Enum.each(fn check ->
-      apply(check, :run, Program.function_arguments(check, fun, meta_file, web_root))
-    end)
-  end
-
-  def get_template_vulns(meta_file) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules)
-    |> Registry.with_input(:render)
-    |> Enum.each(& &1.run(meta_file))
-  end
 
   def details do
     @moduledoc

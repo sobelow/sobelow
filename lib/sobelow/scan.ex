@@ -6,29 +6,6 @@ defmodule Sobelow.Scan do
 
   @key {__MODULE__, :table}
   @options_key {__MODULE__, :options}
-  @lock_key {__MODULE__, :exclusive}
-
-  # The CLI environment and the named collectors are shared within this VM.
-  # Workers participate in their owner's scan, never in the top-level lock.
-  def exclusive(fun) do
-    if Process.get(@lock_key) do
-      fun.()
-    else
-      :global.trans(
-        {@lock_key, self()},
-        fn ->
-          Process.put(@lock_key, true)
-
-          try do
-            fun.()
-          after
-            Process.delete(@lock_key)
-          end
-        end,
-        [node()]
-      )
-    end
-  end
 
   def with_scan(fun) do
     table = :ets.new(__MODULE__, [:set, :public, read_concurrency: true, write_concurrency: true])
@@ -66,60 +43,45 @@ defmodule Sobelow.Scan do
     end
   end
 
-  def configure(categories, overrides \\ %{}, ignored_checks \\ []) do
-    env = Map.merge(Map.new(Application.get_all_env(:sobelow)), overrides)
-    ignored = Enum.uniq(Sobelow.ignored_modules() ++ ignored_checks)
-    {_, ignored_fingerprints} = Sobelow.Fingerprint.value()
-
-    :ets.insert(current(), Enum.map(ignored_fingerprints, &{{:ignored_fingerprint, &1}, true}))
-    bind(categories, env, ignored)
-  end
-
-  def configure_request(request, project \\ %{}) do
-    env = %{
-      engine: :next,
+  def configure_request(request) do
+    put_options(%{
       etf_limits: Map.take(request, Limits.keys()),
       snapshot: request.snapshot != false or request.incremental != false,
       incremental: request.incremental != false and request.rule_packs == [],
       root: request.root,
-      app_name: Map.get(project, :app_name),
-      shared_root: Map.get(project, :shared_root),
+      normalized_root: Sobelow.Utils.normalize_path(request.root),
       ignored_files: Enum.map(request.ignore_files, &Path.expand(&1, request.root)),
       skip: request.skip,
       include_scripts: request.include_scripts,
       include_mix_tasks: request.include_mix_tasks,
-      router: request.router,
-      # Strictness is evaluated after all diagnostics have been collected.
-      strict: false
-    }
-
-    ignored = Sobelow.Registry.ignored(request.only, request.ignore)
-    bind(Sobelow.Registry.categories(), env, ignored ++ Map.get(project, :ignored_checks, []))
+      router: request.router
+    })
   end
 
-  defp bind(categories, env, ignored) do
-    checks =
-      Map.new(categories, fn category -> {category, category.finding_modules() -- ignored} end)
+  def bind_project(project) do
+    Process.get(@options_key)
+    |> Map.merge(Map.take(project, [:app_name, :shared_root]))
+    |> put_options()
 
-    options = %{
-      env: env,
-      ignored: ignored,
-      checks: checks,
-      root: Sobelow.Utils.normalize_path(Map.get(env, :root, ""))
-    }
+    :ets.insert(
+      current(),
+      Enum.map(project.templates, fn {path, data} -> {{:template, path}, data} end)
+    )
+  end
 
+  defp put_options(options) do
     :ets.insert(current(), {:options, options})
     Process.put(@options_key, options)
     :ok
   end
 
-  def next?, do: match?(%{env: %{engine: :next}}, Process.get(@options_key))
+  # Standalone parsing helpers have no request and never inherit CLI state.
+  def option(key, default \\ nil), do: Map.get(Process.get(@options_key) || %{}, key, default)
 
-  def incremental?,
-    do: match?(%{env: %{engine: :next, incremental: true}}, Process.get(@options_key))
+  def incremental?, do: option(:incremental, false)
 
   def warn(message, status \\ :warning, file \\ nil) do
-    if next?() do
+    if active?() do
       diagnostic = %{file: file, status: status, message: String.trim(message)}
       diagnostic(diagnostic)
     else
@@ -135,20 +97,12 @@ defmodule Sobelow.Scan do
     fun.()
   rescue
     error ->
-      if next?() do
-        warn("#{stage} failed (#{inspect(error.__struct__)})", :analysis_error, file)
-        fallback
-      else
-        reraise error, __STACKTRACE__
-      end
+      warn("#{stage} failed (#{inspect(error.__struct__)})", :analysis_error, file)
+      fallback
   end
 
   def checked, do: increment(:checks_run)
   def increment(key, amount \\ 1), do: if(table = current(), do: count(table, key, amount))
-
-  def index_templates(templates) do
-    :ets.insert(current(), Enum.map(templates, fn {path, data} -> {{:template, path}, data} end))
-  end
 
   def templates(paths) do
     for path <- paths,
@@ -157,45 +111,10 @@ defmodule Sobelow.Scan do
         do: {path, data}
   end
 
-  def env(key) do
-    case Process.get(@options_key) do
-      %{env: env} -> Map.get(env, key)
-      _ -> Application.get_env(:sobelow, key)
-    end
-  end
-
-  def ignored(fallback) do
-    case Process.get(@options_key) do
-      %{ignored: ignored} -> ignored
-      _ -> fallback.()
-    end
-  end
-
-  def allowed_checks(category, fallback) do
-    case Process.get(@options_key) do
-      %{checks: checks} -> Map.get_lazy(checks, category, fallback)
-      _ -> fallback.()
-    end
-  end
-
-  def ignored_fingerprint?(fingerprint) do
-    case Process.get(@options_key) do
-      options when is_map(options) -> :ets.member(current(), {:ignored_fingerprint, fingerprint})
-      _ -> Sobelow.Fingerprint.member?(fingerprint)
-    end
-  end
-
-  def normalized_root do
-    case Process.get(@options_key) do
-      %{root: root} -> root
-      _ -> Sobelow.Utils.get_root() |> Sobelow.Utils.normalize_path()
-    end
-  end
-
   def relative_filename(filename) do
     fetch({:relative_filename, filename}, fn ->
-      normalized_root()
-      |> (&String.replace_prefix(filename, &1, "")).()
+      filename
+      |> String.replace_prefix(option(:normalized_root, ""), "")
       |> Sobelow.Utils.normalize_path()
     end)
   end
@@ -252,7 +171,7 @@ defmodule Sobelow.Scan do
   # Only pack the source inputs retained after parallel discovery. Config
   # checks repeatedly read the same terms and benefit from direct access.
   defp cache_row(key, value, :compact) do
-    if next?(), do: {{:cache, key}, :packed, Packed.new(value)}, else: {{:cache, key}, value}
+    {{:cache, key}, :packed, Packed.new(value)}
   end
 
   defp cache_row(key, value, :direct), do: {{:cache, key}, value}
@@ -335,29 +254,6 @@ defmodule Sobelow.Scan do
       |> Enum.sort_by(&{&1.file, &1.status, &1.message})
 
     %{counts: Map.put(counts, :discovered, length(files)), diagnostics: diagnostics}
-  end
-
-  def print_summary(enabled?) do
-    %{counts: counts, diagnostics: diagnostics} = report()
-
-    Enum.each(diagnostics, fn
-      %{status: :unparseable, message: message} ->
-        IO.puts(:stderr, "WARNING: #{message}; skipping it.")
-
-      _ ->
-        :ok
-    end)
-
-    if enabled? do
-      fields =
-        Enum.map_join(
-          [:discovered, :scanned, :ignored, :unreadable, :unparseable, :pending, :unselected],
-          ", ",
-          fn key -> "#{key}: #{counts[key]}" end
-        )
-
-      IO.puts(:stderr, "Scan summary: " <> fields)
-    end
   end
 
   def stats do

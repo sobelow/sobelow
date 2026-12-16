@@ -19,8 +19,6 @@ defmodule Sobelow.Config.CSWH do
   use Sobelow.Finding
   alias Sobelow.Config
 
-  def run(endpoint), do: findings(endpoint) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(endpoint) do
     ast = Parse.ast(endpoint)
@@ -68,7 +66,8 @@ defmodule Sobelow.Config.CSWH do
 
   defp endpoint_origin(module) do
     if module do
-      roots = [Sobelow.get_env(:shared_root), Sobelow.Utils.get_root()] |> Enum.reject(&is_nil/1)
+      roots =
+        [Sobelow.Scan.option(:shared_root), Sobelow.Utils.get_root()] |> Enum.reject(&is_nil/1)
 
       values =
         for(
@@ -76,7 +75,7 @@ defmodule Sobelow.Config.CSWH do
           name <- ["config.exs", "prod.exs", "runtime.exs"],
           do: Path.join([root, "config", name])
         )
-        |> Enum.reject(&Sobelow.Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files) || []))
+        |> Enum.reject(&Sobelow.Scan.ignored_file?(&1, Sobelow.Scan.option(:ignored_files, [])))
         |> Enum.flat_map(fn path ->
           case Config.effective_endpoint_config(
                  :check_origin,

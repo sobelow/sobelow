@@ -57,20 +57,16 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp from_caller(entry, project) do
     skipped = ignored?(entry.skips)
 
-    if skipped and not Scan.next?() do
-      []
-    else
-      caller = Map.take(entry, [:file, :head, :module, :name, :arity])
+    caller = Map.take(entry, [:file, :head, :module, :name, :arity])
 
-      uses =
-        Limits.at(entry, not skipped, fn ->
-          {_result, uses} = evaluate(entry, entry.inputs, project, [], 0, :entry)
-          uses
-        end)
+    uses =
+      Limits.at(entry, not skipped, fn ->
+        {_result, uses} = evaluate(entry, entry.inputs, project, [], 0, :entry)
+        uses
+      end)
 
-      for use <- uses do
-        %{use: use, caller: caller, skipped?: skipped}
-      end
+    for use <- uses do
+      %{use: use, caller: caller, skipped?: skipped}
     end
   end
 
@@ -128,7 +124,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
       entries
     else
-      local_entries(file, if(Scan.next?(), do: :next, else: :legacy))
+      local_entries(file, :fresh)
     end
   end
 
@@ -139,7 +135,6 @@ defmodule Sobelow.Parse.UncheckedTerms do
     %{entry | fun: nil, body: body, scope: nil}
   end
 
-  defp pack_entry(entry, :legacy), do: entry
   defp pack_entry(entry, _), do: %{entry | scope: Packed.new(entry.scope)}
 
   defp unpack_entry(%{body: %Packed{} = packed} = entry) do
@@ -150,25 +145,18 @@ defmodule Sobelow.Parse.UncheckedTerms do
   defp unpack_entry(entry), do: %{entry | scope: Packed.read(entry.scope)}
 
   defp local_entries(file, mode) do
-    next? = mode != :legacy
-
-    # Reuse discovery's full module scopes on the next engine. Only open a
-    # scope when evaluating its definition or default arguments.
+    # Reuse the full module scopes prepared during discovery.
     contexts =
       for context <- file.scan_contexts, {definition, scope} <- context.functions, into: %{} do
         {fun, skips} = unwrap(definition)
         key = Metadata.definition_key(fun)
         info = %{controller?: context.controller?, skips: skips, signature: file.signatures[key]}
-        {key, if(next?, do: Map.put(info, :scope, scope || %{}), else: info)}
+        {key, Map.put(info, :scope, scope || %{})}
       end
 
     ast = Source.ast(file.file_path, :compact)
 
-    # The fallback uses local scopes and needs a full-module lexical pass.
-    entries =
-      if next?,
-        do: Propagation.entries(ast, file.filename, %{}),
-        else: Propagation.entries(ast, file.filename)
+    entries = Propagation.entries(ast, file.filename, %{})
 
     Enum.flat_map(entries, fn entry ->
       case Map.fetch(contexts, Metadata.definition_key(entry.fun)) do

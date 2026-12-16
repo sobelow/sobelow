@@ -20,8 +20,6 @@ defmodule Sobelow.Config.HTTPS do
 
   use Sobelow.Finding
 
-  def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(dir_path, configs) do
     path = dir_path <> "prod.exs"

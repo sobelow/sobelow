@@ -32,8 +32,6 @@ defmodule Sobelow.Config.CSRFRoute do
 
   @state_changing_methods [:post, :put, :patch, :delete]
 
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))

@@ -61,6 +61,18 @@ defmodule Sobelow.SnapshotTest do
     end
   end
 
+  test "a snapshot from v0.20.0 is discarded even for unchanged inputs", %{
+    root: root
+  } do
+    initial = compare([root: root], true)
+    old = %{initial.snapshot | version: {5, System.version(), System.otp_release()}}
+    rebuilt = compare([root: root], old)
+    assert Map.get(rebuilt.stats, :snapshot_hits, 0) == 0
+    assert rebuilt.stats.ast_parses == initial.stats.ast_parses
+    assert rebuilt.snapshot.version != old.version
+    assert compare([root: root], rebuilt.snapshot).stats.snapshot_hits > 0
+  end
+
   test "same size and mtime edits relink an untouched file and deleted inputs disappear", %{
     root: root
   } do

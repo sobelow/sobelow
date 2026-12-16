@@ -15,7 +15,7 @@ defmodule Sobelow.Snapshot do
   alias Sobelow.Scan.{Cache, Packed}
 
   # Bump the schema when the shape or meaning of a local artifact changes.
-  @version {5, System.version(), System.otp_release()}
+  @version {6, System.version(), System.otp_release()}
   @derive {Inspect, only: [:version]}
   defstruct version: @version, projects: %{}
   @opaque t :: %__MODULE__{}
@@ -64,7 +64,7 @@ defmodule Sobelow.Snapshot do
 
   @doc false
   def fetch(kind, path, fun) do
-    if Scan.next?() and Scan.env(:snapshot) and Cache.keep_syntax?(path) do
+    if Scan.option(:snapshot, false) and Cache.keep_syntax?(path) do
       case digest(path) do
         hash when is_binary(hash) -> reuse({kind, Path.expand(path)}, hash, fun)
         _ -> fun.()

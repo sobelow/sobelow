@@ -4,20 +4,21 @@ defmodule Sobelow.ContextBehaviorTest do
 
   test "scan helpers fall back outside a scan and detach restores the active snapshot" do
     assert Scan.stats() == %{}
-    Sobelow.Fingerprint.put_ignore("ignored")
-    assert Scan.ignored_fingerprint?("ignored")
-    assert Scan.allowed_checks(:unknown, fn -> [:fallback] end) == [:fallback]
+    assert Scan.option(:root) == nil
     assert Scan.map([], fn _ -> flunk("unexpected call") end) == []
     assert Scan.map([1], &(&1 + 1)) == [2]
     assert Scan.map([1, 2], &(&1 + 1)) == [2, 3]
 
-    Scan.with_scan(fn ->
-      Scan.configure([Sobelow.XSS])
-      assert Scan.ignored(fn -> flunk("snapshot was not used") end) == []
+    with_scan([root: "outer"], fn ->
       table = Scan.current()
-      Scan.attach(nil, fn -> refute Scan.active?() end)
+
+      Scan.attach(nil, fn ->
+        refute Scan.active?()
+        refute Scan.option(:root)
+      end)
+
       assert Scan.current() == table
-      assert Scan.allowed_checks(:unknown, fn -> [:fallback] end) == [:fallback]
+      assert Scan.option(:root) == "outer"
     end)
   end
 

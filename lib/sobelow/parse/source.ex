@@ -45,7 +45,7 @@ defmodule Sobelow.Parse.Source do
 
   defp load(filepath, storage \\ :direct) do
     path = Path.expand(filepath)
-    skip? = Sobelow.get_env(:skip)
+    skip? = Sobelow.Scan.option(:skip)
 
     Sobelow.Scan.fetch({:ast, path, skip?}, storage, fn ->
       case Sobelow.Scan.source(filepath) do
@@ -72,7 +72,7 @@ defmodule Sobelow.Parse.Source do
       "Could not read #{filepath}: #{:file.format_error(reason)}"
     )
 
-    unless Sobelow.Scan.next?(),
+    unless Sobelow.Scan.active?(),
       do:
         IO.puts(
           :stderr,
@@ -84,12 +84,13 @@ defmodule Sobelow.Parse.Source do
 
   defp parse(content, filepath, skip?) do
     Sobelow.Scan.increment(:ast_parses)
-    opts = [columns: true, file: filepath]
 
-    opts =
-      if Sobelow.Scan.next?(),
-        do: [emit_warnings: false, warn_on_unnecessary_quotes: false] ++ opts,
-        else: opts
+    opts = [
+      columns: true,
+      file: filepath,
+      emit_warnings: false,
+      warn_on_unnecessary_quotes: false
+    ]
 
     parse =
       if skip? && String.contains?(content, "sobelow_skip"),
@@ -112,28 +113,19 @@ defmodule Sobelow.Parse.Source do
       {:ok, ast, warnings} ->
         {:ok, {ast, warnings, locations}}
 
-      {:error, {location, err, token}} ->
-        syntax_error(filepath, location, err, token)
-        :error
+      {:error, {location, _err, _token}} ->
+        syntax_error(filepath, location)
     end
   rescue
     # Code.string_to_quoted raises before returning a parser error on non-UTF-8 input.
     UnicodeConversionError ->
-      syntax_error(filepath, [], "Invalid UTF-8 source", "")
-      :error
+      syntax_error(filepath, [])
   end
 
-  defp syntax_error(filepath, location, err, token) do
-    detail = if Sobelow.Scan.next?(), do: "Could not parse source", else: format_error(err, token)
-    message = "#{filepath}:#{format_location(location)} #{detail}"
+  defp syntax_error(filepath, location) do
+    message = "#{filepath}:#{format_location(location)} Could not parse source"
     Sobelow.Scan.record(filepath, :unparseable, message, location)
-
-    if Sobelow.get_env(:strict) do
-      IO.puts(:stderr, message)
-      System.halt(2)
-    else
-      {}
-    end
+    :error
   end
 
   @doc false

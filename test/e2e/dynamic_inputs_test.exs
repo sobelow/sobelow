@@ -53,7 +53,7 @@ defmodule Sobelow.DynamicInputsTest do
     end
   end
 
-  test "mixed files keep each implementation exactly once in both engines and honor inline skips" do
+  test "CLI and library count each implementation once and honor inline skips" do
     temp_fixture_file("no_router", "lib/mixed.ex", """
     defmodule Outer do
       def read(p), do: File.read(p)
@@ -75,10 +75,10 @@ defmodule Sobelow.DynamicInputsTest do
 
     for skip <- [false, true] do
       opts = [router: :none, only: ["Traversal.FileModule"], skip: skip]
-      legacy = scan("no_router", opts) |> findings_for("Traversal.FileModule")
+      cli = scan("no_router", opts) |> findings_for("Traversal.FileModule")
       {:ok, report} = Sobelow.scan([root: fixture_path("no_router")] ++ opts)
       expected = if skip, do: [2, 15], else: [2, 11, 15]
-      assert Enum.sort(Enum.map(legacy, & &1["line"])) == expected
+      assert Enum.sort(Enum.map(cli, & &1["line"])) == expected
       assert Enum.map(report.findings, & &1.vuln_line_no) == expected
       assert length(report.suppressed) == 3 - length(expected)
       assert report.status == :complete

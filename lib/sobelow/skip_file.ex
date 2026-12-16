@@ -2,9 +2,6 @@ defmodule Sobelow.SkipFile do
   @moduledoc false
   @skips ".sobelow-skips"
 
-  alias Sobelow.Finding
-  alias Sobelow.FindingLog
-  alias Sobelow.Fingerprint
   alias Sobelow.Scan.Inputs
 
   def clear(project_root) do
@@ -42,63 +39,26 @@ defmodule Sobelow.SkipFile do
     end
   end
 
-  def load(project_root) do
-    cfile = Path.join(project_root, @skips)
-
-    case read_skips(cfile) do
-      {:ok, lines} ->
-        Enum.each(lines, fn line ->
-          if fingerprint = entry_fingerprint(line), do: Fingerprint.put_ignore(fingerprint)
-        end)
-
-      {:error, reason} ->
-        IO.puts(:stderr, read_error(cfile, reason) <> "; continuing without saved skips.")
-    end
-  end
-
-  def mark_all(project_root) do
-    cfile = Path.join(project_root, @skips)
-
-    case Fingerprint.new_skips() do
-      [] ->
-        nil
-
-      new_fingerprints ->
-        findings =
-          FindingLog.log()
-          |> Map.values()
-          |> List.flatten()
-          |> Map.new(fn {_details, finding, _} -> {finding.fingerprint, finding} end)
-
-        skip_entries = Enum.map(new_fingerprints, &skip_entry(&1, Map.get(findings, &1)))
-        write_skips(cfile, skip_entries, Sobelow.get_env(:legacy_skips))
-    end
-  end
-
-  # The isolated engine already selected the visible findings and resolved
-  # their relative paths. It has no process-global fingerprint collector.
   def mark_all(_root, [], _append?), do: :ok
 
   def mark_all(root, findings, append?) do
     entries =
       findings
       |> Enum.uniq_by(& &1.fingerprint)
-      |> Enum.map(&skip_entry(&1.fingerprint, &1))
+      |> Enum.map(&skip_entry/1)
 
     write_skips(Path.join(root, @skips), entries, append?)
   end
 
-  defp skip_entry(fingerprint, %Finding{} = finding) do
-    filename = finding.path || Sobelow.Scan.relative_filename(finding.filename)
+  defp skip_entry(finding) do
+    filename = finding.path
 
     if String.contains?(filename, [",", "\n", "\r"]) do
-      fingerprint
+      finding.fingerprint
     else
-      "#{finding.type},#{filename}:#{finding.vuln_line_no},#{fingerprint}"
+      "#{finding.type},#{filename}:#{finding.vuln_line_no},#{finding.fingerprint}"
     end
   end
-
-  defp skip_entry(fingerprint, nil), do: fingerprint
 
   defp write_skips(cfile, entries, append?) do
     Sobelow.SafeWrite.transaction!(cfile, fn ->

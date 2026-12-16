@@ -6,10 +6,9 @@ defmodule Sobelow.Parse.Flow.Index do
 
   # Keep the project-wide index off the evaluator's heap while it creates
   # short-lived branch values. Packed definitions share their binaries with
-  # the prepared files. Legacy definitions contain full ASTs that ETS would
-  # copy, so keep those in the original map.
+  # the prepared files. Standalone calls can use a plain map.
   def with_functions(files, run) do
-    if Scan.next?() do
+    if Scan.active?() do
       table = :ets.new(__MODULE__, [:private])
 
       try do

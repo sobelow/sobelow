@@ -137,7 +137,7 @@ defmodule Sobelow.SkipsFileTest do
     File.write!(path, "# keep this review history\nDEADBEEF\n")
     File.chmod!(path, 0o200)
     on_exit(fn -> File.chmod(path, 0o600) end)
-    assert_raise Sobelow.ScanError, ~r/Could not read/, fn -> mark_skips("basic") end
+    assert_raise Mix.Error, ~r/Could not read/, fn -> mark_skips("basic") end
     File.chmod!(path, 0o600)
     assert File.read!(path) == "# keep this review history\nDEADBEEF\n"
   end

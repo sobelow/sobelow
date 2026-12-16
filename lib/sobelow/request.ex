@@ -112,17 +112,12 @@ defmodule Sobelow.Request do
     external = Sobelow.RulePack.Registry.register!(request.rule_packs)
     validate_names!(request, external)
     selected_external = Sobelow.RulePack.Registry.select(external, request.only, request.ignore)
-    ignored = Registry.ignored(request.only, request.ignore)
+    selected = Registry.selection(request.only, request.ignore)
 
-    selected =
-      for category <- Registry.categories() -- ignored,
-          check <- Registry.checks(category) -- ignored,
-          do: check
-
-    if selected == [] and selected_external == [],
+    if selected.rules == [] and selected_external == [],
       do: raise(ScanError, "Scan options select no active checks")
 
-    selected_external
+    Map.put(selected, :external, selected_external)
   end
 
   defp valid?(:snapshot, value),

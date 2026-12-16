@@ -24,7 +24,7 @@ defmodule Sobelow.Parse.UncheckedTerms.Limits do
   end
 
   def at(entry, warn?, work) do
-    limits = if Scan.next?(), do: Scan.env(:etf_limits), else: @defaults
+    limits = Scan.option(:etf_limits, @defaults)
     previous = Process.put(@state, %{limits: limits, evaluations: 0, branches: 0, hits: %{}})
 
     try do
@@ -87,20 +87,16 @@ defmodule Sobelow.Parse.UncheckedTerms.Limits do
       message =
         "WARNING: ETF handoff analysis for #{location} was incomplete (#{describe(details)})."
 
-      if Scan.next?() do
-        Scan.diagnostic(
-          Map.merge(details, %{
-            status: :analysis_limit,
-            rule_id: BinToTerm.id(),
-            file: entry.file,
-            line: line,
-            column: column,
-            message: message
-          })
-        )
-      else
-        Scan.warn(message, :analysis_limit, entry.file)
-      end
+      Scan.diagnostic(
+        Map.merge(details, %{
+          status: :analysis_limit,
+          rule_id: BinToTerm.id(),
+          file: entry.file,
+          line: line,
+          column: column,
+          message: message
+        })
+      )
     end
   end
 

@@ -28,11 +28,11 @@ defmodule Sobelow.Render do
         Structured.json(report, visible, @version)
 
       "json" ->
-        Machine.json(log(visible, &Fields.json/1), @version)
+        Machine.json(visible, @version)
 
       "sarif" ->
         Machine.sarif(
-          log(visible),
+          visible,
           @version,
           root,
           report.diagnostics,
@@ -42,7 +42,7 @@ defmodule Sobelow.Render do
 
       "github" ->
         base = Keyword.get_lazy(options, :github_workspace, &File.cwd!/0)
-        Machine.github(log(visible), report.root, Path.expand(base))
+        Machine.github(visible, report.root, Path.expand(base))
 
       _ ->
         raise ArgumentError, "Unknown report format #{inspect(format)}"
@@ -51,9 +51,4 @@ defmodule Sobelow.Render do
 
   defp lines([], _), do: nil
   defp lines(findings, render), do: Enum.map_join(findings, "\n", render)
-
-  defp log(findings, details \\ fn _ -> nil end) do
-    groups = Enum.group_by(findings, & &1.confidence, &{details.(&1), &1, nil})
-    Map.merge(%{high: [], medium: [], low: []}, groups)
-  end
 end

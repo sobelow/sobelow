@@ -1,47 +1,6 @@
 defmodule Sobelow.Print do
   @moduledoc false
-  alias Sobelow.{Finding, Parse}
-  alias Sobelow.Render.Fields
-
-  def add_findings(findings, rule \\ nil) do
-    # The legacy collector predates the structured evidence basis.
-    Enum.each(findings, fn finding ->
-      add_finding(%{finding | rule: rule || finding.rule, evidence: nil})
-    end)
-  end
-
-  def add_finding(%Finding{suppression: :inline}), do: :ok
-
-  def add_finding(%Finding{} = finding) do
-    finding = Finding.fetch_fingerprint(finding)
-
-    case Sobelow.format() do
-      "json" ->
-        log_json_finding(finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, Fields.headers(finding))
-
-      "compact" ->
-        log_compact_finding(finding)
-
-      "flycheck" ->
-        log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
-  end
-
-  def do_print_finding_metadata(%Finding{} = finding) do
-    do_print_custom_finding_metadata(finding, nil)
-  end
-
-  def do_print_custom_finding_metadata(%Finding{} = finding, headers) do
-    finding
-    |> text(headers, Sobelow.Scan.normalized_root(), Sobelow.get_env(:verbose))
-    |> IO.puts()
-  end
+  alias Sobelow.Parse
 
   def text(finding, headers, root, verbose) do
     metadata = headers || default_headers(finding)
@@ -83,21 +42,6 @@ defmodule Sobelow.Print do
 
   def flycheck(finding), do: "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
 
-  def log_compact_finding(%Finding{} = finding), do: log_line(finding, &compact/1)
-  def log_flycheck_finding(%Finding{} = finding), do: log_line(finding, &flycheck/1)
-
-  defp log_line(finding, render) do
-    Sobelow.log_finding(finding)
-
-    if Sobelow.loggable?(finding, finding.confidence) do
-      IO.puts(render.(finding))
-    end
-  end
-
-  def log_json_finding(%Finding{} = finding) do
-    Sobelow.log_finding(Fields.json(finding), finding)
-  end
-
   def finding_header(type, severity) do
     {color, confidence} = finding_confidence(severity)
     color <> type <> " - #{confidence} Confidence" <> IO.ANSI.reset()
@@ -113,19 +57,6 @@ defmodule Sobelow.Print do
 
   def finding_line(finding) do
     "Line: #{Parse.get_fun_line(finding)}"
-  end
-
-  def maybe_print_finding_fun_metadata("", _), do: nil
-
-  def maybe_print_finding_fun_metadata(fun_name, line_no),
-    do: print_finding_fun_metadata(fun_name, line_no)
-
-  def print_finding_fun_metadata({:unquote, _, _} = fun_name, line_no) do
-    print_finding_fun_metadata(Macro.to_string(fun_name), line_no)
-  end
-
-  def print_finding_fun_metadata(fun_name, line_no) do
-    finding_fun_metadata(fun_name, line_no) |> IO.puts()
   end
 
   def finding_fun_metadata({_, _, _} = name, line_no),
@@ -153,12 +84,6 @@ defmodule Sobelow.Print do
 
   def finding_break do
     "\n-----------------------------------------------\n"
-  end
-
-  def maybe_print_code(fun, finding, flows \\ []) do
-    if Sobelow.get_env(:verbose) do
-      Enum.each(code_lines(fun, finding, flows, Sobelow.Scan.normalized_root()), &IO.puts/1)
-    end
   end
 
   defp code_lines(fun, finding, flows, root) do
@@ -212,10 +137,6 @@ defmodule Sobelow.Print do
       Enum.member?(sevs, :medium) -> :medium
       true -> :low
     end
-  end
-
-  def print_code(fun, find) do
-    if code = snippet(fun, find), do: IO.puts(code)
   end
 
   defp snippet(nil, nil), do: nil

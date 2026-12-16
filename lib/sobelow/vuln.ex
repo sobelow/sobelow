@@ -22,7 +22,7 @@ defmodule Sobelow.Vuln do
   """
   @submodules Sobelow.Registry.checks(__MODULE__)
 
-  alias Sobelow.{Finding, Print, Scan, Utils}
+  alias Sobelow.{Finding, Scan, Utils}
   alias Sobelow.Scan.Inputs
   use Sobelow.FindingType
 
@@ -30,14 +30,6 @@ defmodule Sobelow.Vuln do
   # Elixir 1.12-1.15 silence that with `warn_on_unnecessary_quotes` and 1.16+
   # only with `emit_warnings`; the tokenizer ignores options it doesn't know.
   @lockfile_parse_opts [emit_warnings: false, warn_on_unnecessary_quotes: false]
-
-  def get_vulns(root) do
-    allowed = Sobelow.allowed_checks(__MODULE__, @submodules)
-
-    Enum.each(allowed, fn mod ->
-      apply(mod, :run, [root])
-    end)
-  end
 
   @doc false
   # Read only literal version metadata. Projects often have a committed lockfile
@@ -76,20 +68,16 @@ defmodule Sobelow.Vuln do
   end
 
   defp selected?(path) do
-    if Scan.next?() do
-      # An absent dependency is optional. Let Scan.source/1 account for
-      # unreadable files, dangling links and non-regular inputs.
-      case Inputs.lstat(path) do
-        {:error, :enoent} ->
-          false
+    # An absent dependency is optional. Let Scan.source/1 account for
+    # unreadable files, dangling links and non-regular inputs.
+    case Inputs.lstat(path) do
+      {:error, :enoent} ->
+        false
 
-        _ ->
-          ignored? = &Scan.ignored_file?(&1, Sobelow.get_env(:ignored_files))
-          Scan.discover([path], ignored?)
-          not ignored?.(path)
-      end
-    else
-      Inputs.regular?(path)
+      _ ->
+        ignored? = &Scan.ignored_file?(&1, Scan.option(:ignored_files, []))
+        Scan.discover([path], ignored?)
+        not ignored?.(path)
     end
   end
 
@@ -120,10 +108,6 @@ defmodule Sobelow.Vuln do
   defp lock_entry?({name, _}, package) when is_binary(name), do: name == package
   defp lock_entry?({name, _}, package) when is_atom(name), do: Atom.to_string(name) == package
   defp lock_entry?(_entry, _package), do: false
-
-  def print_finding(file, vsn, package, detail, cve \\ "TBA", mod) do
-    finding(file, vsn, package, detail, cve, mod) |> Print.add_finding()
-  end
 
   @doc false
   def finding(file, vsn, package, detail, cve, mod) do

@@ -1,154 +1,105 @@
-# Compiled only inside the two disposable copies in historical.py.
-defmodule Historical do
+defmodule Sobelow.Benchmark.Replay do
   @moduledoc false
 
-  def start(context) do
-    Process.put(__MODULE__, {context.module, context.test, 0})
-  end
+  alias Sobelow.{Report, Request}
 
-  # Capture on the same bytes before the fallback can write a skip file.
-  # Only the branch exports the library functions. Resolve them at runtime.
-  def prepare(fixture) do
-    {module, test, index} = Process.get(__MODULE__)
-    Process.put(__MODULE__, {module, test, index + 1})
-    settings = Map.new(Application.get_all_env(:sobelow))
+  # Run before a fixture writes skips, restores a source or changes directory.
+  # The candidate VM sees the exact same paths and bytes as the pinned build.
+  def compare!(request, reference) do
+    expected = contracts(reference)
+    # JSON would otherwise turn both the atom :none and the path "none" into
+    # the same string. A boolean cannot be a valid router path.
+    options = Map.from_struct(request)
+    options = if request.router == :none, do: %{options | router: false}, else: options
 
-    observation =
-      if System.fetch_env!("HISTORY_ENGINE") == "next" do
-        request = apply(Sobelow.CLI, :request, [settings, []])
-        {:ok, report} = apply(Sobelow, :scan, [request])
-        results = apply(Sobelow.Report, :visible, [report])
+    args =
+      [
+        "--erl",
+        "+S 2:2",
+        "-pa",
+        System.fetch_env!("REPLAY_BUILD") <> "/lib/*/ebin",
+        "-r",
+        System.fetch_env!("REPLAY_HELPER"),
+        "-e",
+        "Sobelow.Benchmark.Replay.candidate()",
+        "--",
+        Jason.encode!(options)
+      ]
 
-        options = [
-          verbose: settings.verbose,
-          github_workspace: System.get_env("GITHUB_WORKSPACE") || File.cwd!()
-        ]
+    {output, 0} = System.cmd("elixir", args)
+    actual = Jason.decode!(output)
 
-        rendered = apply(Sobelow.Report, :render, [report, settings.format, options])
+    if actual != expected do
+      keys = Enum.uniq(Map.keys(expected) ++ Map.keys(actual))
+      fields = for key <- keys, actual[key] != expected[key], do: key
+      raise "Contracts changed in #{request.root}: #{inspect(fields)}"
+    end
 
-        if Enum.any?(report.diagnostics, &(&1.status == :analysis_error)),
-          do: raise("unexpected analysis failure in #{inspect(test)}")
-
-        {report.status, results, rendered || ""}
-      end
-
-    {[inspect(module), to_string(test), index, fixture, settings.format], settings.out,
-     observation}
-  end
-
-  # An expected write error never reaches this hook in either build.
-  def record({key, out, observation}, stdout) do
-    legacy = original()
-    {status, results, rendered} = observation || {:original, legacy, stdout}
-    format = List.last(key)
-    output = if out in [nil, ""], do: output(format, rendered)
-    fallback = if out in [nil, ""], do: output(format, stdout)
-
-    current = rows(results)
-    previous = rows(legacy)
-
-    data =
-      Jason.encode!(%{
-        key: key,
-        status: status,
-        rows: current,
-        output: output,
-        legacy: digest({Enum.sort(previous), fallback}),
-        default_with_trace: output == fallback and default_with_trace?(current, previous),
-        resolved_default: if(is_nil(observation), do: resolved_default(key, stdout)),
-        promoted: if(is_nil(observation), do: promoted(key, stdout))
-      })
-
-    File.write!(System.fetch_env!("HISTORY_FILE"), data <> "\n", [:append])
-  end
-
-  # Match the site, both hashes and the grade across engines. Only the
-  # default engine attaches the new evidence path to this finding.
-  defp default_with_trace?([[id, :high, trace]], [[id, :high, nil]]), do: not is_nil(trace)
-  defp default_with_trace?(_, _), do: false
-
-  # The frozen report for this call was empty. Derive the full expected
-  # JSON for both current engines without using the candidate's results.
-  defp resolved_default(
-         [
-           "SobelowTest.E2E.BinToTermTest",
-           "test nonliteral default dispatch warns when its omitted value cannot be evaluated",
-           0,
-           "basic",
-           "json"
-         ],
-         stdout
-       ) do
-    original = Jason.decode!(stdout)
-    %{"total_findings" => 0, "findings" => %{"high_confidence" => []}} = original
-
-    row = %{
-      "type" => "Misc.BinToTerm: Unsafe `binary_to_term`",
-      "file" => "test/fixtures/apps/basic/lib/unknown_default_decoder.ex",
-      "line" => 8,
-      "variable" => "request input; unchecked handoff at line 2"
+    counts = %{
+      reference.status => 1,
+      calls: 1,
+      findings: length(reference.findings),
+      suppressed: length(reference.suppressed),
+      traces: Enum.count(reference.findings, &(&1.code_flows != []))
     }
 
-    original
-    |> put_in(["findings", "high_confidence"], [row])
-    |> Map.put("total_findings", 1)
-    |> digest()
+    File.write!(System.fetch_env!("REPLAY_FILE"), Jason.encode!(counts) <> "\n", [:append])
   end
 
-  defp resolved_default(_, _), do: nil
+  # The frozen CLI fixture harness uses atom-valued fields for levels, router and limits.
+  def candidate do
+    beam = :code.which(Sobelow) |> List.to_string() |> Path.expand()
 
-  # Derive the permitted confidence change from the frozen report, never
-  # from the candidate. Preserve every field except the confidence group.
-  defp promoted(
-         ["Sobelow.TraceCorpusTest", "test controller_input " <> _, 0, "trace_corpus", "json"],
-         stdout
-       ) do
-    original = Jason.decode!(stdout)
+    expected =
+      Path.join(System.fetch_env!("REPLAY_BUILD"), "lib/sobelow/ebin/Elixir.Sobelow.beam")
 
-    %{
-      "total_findings" => 1,
-      "findings" => %{
-        "low_confidence" => [row],
-        "high_confidence" => [],
-        "medium_confidence" => []
-      }
-    } = original
+    unless beam == expected, do: raise("unexpected candidate code path")
+    [input] = System.argv()
+    encoded = Jason.decode!(input)
+    fields = Map.keys(Map.from_struct(%Request{}))
+    data = Map.new(fields, fn key -> {key, Map.fetch!(encoded, Atom.to_string(key))} end)
 
-    original
-    |> put_in(["findings", "low_confidence"], [])
-    |> put_in(["findings", "high_confidence"], [row])
-    |> digest()
+    request = %{
+      data
+      | router: router(data.router),
+        threshold: level(data.threshold),
+        exit: level(data.exit),
+        timeout_ms: limit(data.timeout_ms),
+        max_cache_bytes: limit(data.max_cache_bytes)
+    }
+
+    {:ok, report} = Sobelow.scan(struct!(Request, request))
+    IO.write(Jason.encode!(contracts(report)))
   end
 
-  defp promoted(_, _), do: nil
+  defp router(false), do: :none
+  defp router(path), do: path
 
-  defp rows(results) do
-    for f <- results do
-      id =
-        digest(
-          {f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.vuln_source,
-           f.fingerprint, f.legacy_fingerprint}
-        )
+  defp limit("infinity"), do: :infinity
+  defp limit(value), do: value
 
-      trace = if f.code_flows != [], do: digest(f.code_flows)
-      [id, f.confidence, trace]
-    end
+  defp level(false), do: false
+  defp level("low"), do: :low
+  defp level("medium"), do: :medium
+  defp level("high"), do: :high
+
+  defp contracts(report) do
+    report_fields =
+      report
+      |> Map.from_struct()
+      |> Map.drop([:stats, :snapshot])
+      |> Map.new(fn {key, value} -> {Atom.to_string(key), digest(value)} end)
+
+    Enum.reduce(
+      ~w(json json-v2 sarif txt compact flycheck quiet github),
+      report_fields,
+      fn format, acc ->
+        text = Report.render(report, format, verbose: true, github_workspace: File.cwd!())
+        value = if format in ~w(json json-v2 sarif), do: Jason.decode!(text), else: text
+        Map.put(acc, format, digest(value))
+      end
+    )
   end
-
-  defp original do
-    for {_, group} <- Sobelow.FindingLog.log(), {_, finding, _} <- group, do: finding
-  end
-
-  defp output("json", bytes), do: digest(Jason.decode!(bytes))
-
-  defp output(format, bytes) when format in ["compact", "flycheck"],
-    do: bytes |> String.split("\n", trim: true) |> Enum.sort() |> digest()
-
-  defp output(format, bytes) when format in ["quiet", "github"],
-    do: digest(String.trim_trailing(bytes, "\n"))
-
-  # Text and SARIF include intentional changes to evidence and presentation.
-  defp output(_, _), do: nil
 
   defp digest(term),
     do: :crypto.hash(:sha256, :erlang.term_to_binary(term, [:deterministic])) |> Base.encode16()

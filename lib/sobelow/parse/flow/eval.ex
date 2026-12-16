@@ -3,9 +3,7 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   alias Sobelow.{Finding, Lexical}
   alias Sobelow.Parse.Flow.{Branches, Choices, Index, Limits, LiveView, Pattern, Value}
-  alias Sobelow.Scan
   alias Sobelow.Scan.Packed
-  alias Sobelow.Traversal.FileModule
 
   def entry(%{visibility: :def, body: {:ok, body}} = fun, functions, {flows, sockets}) do
     case inputs(fun) do
@@ -36,11 +34,13 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   def entry(_, _, acc), do: acc
 
+  # Only a subset of connection and socket fields is modeled. Missing fields
+  # cannot establish that a lookup would raise, so these maps stay open.
   defp inputs(%{kind: :controller, arity: 2}) do
     fields =
       for key <- [:params, :query_params, :body_params, :path_params], do: {key, Value.input()}
 
-    [Value.aggregate(input_map(), fields), Value.input()]
+    [Value.aggregate(:open_map, fields), Value.input()]
   end
 
   defp inputs(%{kind: :live_view, name: :handle_params, arity: 3} = fun) do
@@ -52,14 +52,10 @@ defmodule Sobelow.Parse.Flow.Eval do
     payload =
       Value.step(Value.input(), site(fun, fun.head, "handle_event/3 receives the event payload"))
 
-    [Value.unknown(), payload, Value.aggregate(:socket, [{:assigns, Value.tag(input_map())}])]
+    [Value.unknown(), payload, Value.aggregate(:socket, [{:assigns, Value.tag(:open_map)}])]
   end
 
   defp inputs(_), do: nil
-
-  # Only a subset of the connection and socket fields is modeled. A
-  # missing entry here cannot establish that a lookup would raise.
-  defp input_map, do: if(Scan.next?(), do: :open_map, else: :map)
 
   defp bind_params(patterns, values) do
     Enum.zip(patterns, values) |> Enum.reduce(%{}, fn {p, v}, env -> Pattern.bind(p, v, env) end)
@@ -208,8 +204,7 @@ defmodule Sobelow.Parse.Flow.Eval do
 
   defp dispatch(node, args, values, ctx, st) do
     {module, name} = target(node, length(args), ctx)
-    indexes = if Scan.next?(), do: :all, else: sink_indexes(name)
-    st = record(node, args, values, ctx, st, indexes)
+    st = record(node, args, values, ctx, st)
     key = {module, name, length(args)}
     target = ctx.functions |> Index.get(key) |> Packed.read()
 
@@ -229,23 +224,14 @@ defmodule Sobelow.Parse.Flow.Eval do
   end
 
   # Only a resolved Map call without a project definition reaches here.
-  # Preserve the original engine's paths while evaluating this refinement.
   defp map_result(op, [_, keys], [map, _], fun, node)
        when op in [:take, :drop] and is_list(keys) do
-    if Scan.next?() do
-      Value.filter_fields(map, op, keys, site(fun, node, "Map.#{op}/2 keeps field"))
-    else
-      Value.unknown()
-    end
+    Value.filter_fields(map, op, keys, site(fun, node, "Map.#{op}/2 keeps field"))
   end
 
   defp map_result(:fetch!, _, values, fun, node) do
-    if Scan.next?() do
-      Value.map_call(:fetch!, values)
-      |> Value.step(site(fun, node, "Map.fetch!/2 selects the requested field"))
-    else
-      Value.unknown()
-    end
+    Value.map_call(:fetch!, values)
+    |> Value.step(site(fun, node, "Map.fetch!/2 selects the requested field"))
   end
 
   defp map_result(name, _, values, _, _), do: Value.map_call(name, values)
@@ -342,19 +328,10 @@ defmodule Sobelow.Parse.Flow.Eval do
     {value, st}
   end
 
-  # Limit the legacy SARIF pass to its original set of modeled arguments.
-  defp sink_indexes(name) when name in [:query, :query!], do: [0, 1]
-  defp sink_indexes(:stream), do: [0, 1]
-  defp sink_indexes(:send_file), do: [2]
-  defp sink_indexes(name), do: FileModule.path_indexes(name)
-
-  defp record(_, _, _, _, st, []), do: st
-
-  defp record(node, args, values, ctx, st, indexes) do
+  defp record(node, args, values, ctx, st) do
     flows =
       Enum.zip(args, values)
       |> Enum.with_index()
-      |> Enum.filter(fn {_, i} -> indexes == :all or i in indexes end)
       |> Enum.reduce(st.flows, fn {{arg, v}, i}, acc ->
         case Value.trails(v) do
           [] ->
@@ -417,9 +394,6 @@ defmodule Sobelow.Parse.Flow.Eval do
     path_key = [Access.key(file, %{}), Access.key(index, %{}), Access.key(node)]
 
     cond do
-      not Scan.next?() ->
-        put_in(acc, path_key, previous || [path])
-
       is_nil(previous) ->
         acc = if url?, do: url_only(acc, file, index, node, true), else: acc
         put_in(acc, path_key, [path])
@@ -443,14 +417,10 @@ defmodule Sobelow.Parse.Flow.Eval do
   # Record a fixed argument only if every observed visit to this private
   # function agrees. An unknown visit invalidates a previous literal summary.
   defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
-    if Scan.next?() do
-      literal? =
-        values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
+    literal? =
+      values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
-      fixed(acc, file, index, node, literal?)
-    else
-      acc
-    end
+    fixed(acc, file, index, node, literal?)
   end
 
   defp observe(acc, _, _, _, _), do: acc

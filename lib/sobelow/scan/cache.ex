@@ -56,7 +56,7 @@ defmodule Sobelow.Scan.Cache do
 
   # Unused rows, including deleted files and unselected checks, expire here.
   def finish do
-    if Scan.env(:snapshot) do
+    if Scan.option(:snapshot) do
       table = Scan.current()
       retained = :ets.select(table, [{{{:retained, :"$1"}, true}, [], [:"$1"]}])
       cached = Map.take(previous(), retained)
@@ -66,7 +66,7 @@ defmodule Sobelow.Scan.Cache do
             into: cached,
             do: {key, value}
 
-      {project(Scan.env(:root), Scan.env(:skip)), items}
+      {project(Scan.option(:root), Scan.option(:skip)), items}
     end
   end
 end

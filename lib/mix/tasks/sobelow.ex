@@ -26,10 +26,10 @@ defmodule Mix.Tasks.Sobelow do
 
   ## Command line options
 
-  * `--engine` - Select the offline `next` analyzer (default) or `legacy`
-  * `--workspace` - Scan conventional umbrella children and shared config once (next)
-  * `--baseline PATH` - Read reviewed v2 suppressions relative to the project root (next)
-  * `--write-baseline PATH` - Create a new v2 baseline from a complete next scan
+  * `--engine next` - Accepted for compatibility. Scans always run offline.
+  * `--workspace` - Scan conventional umbrella children and shared config once
+  * `--baseline PATH` - Read reviewed v2 suppressions relative to the project root
+  * `--write-baseline PATH` - Create a new v2 baseline from a complete scan
   * `--baseline-owner`, `--baseline-reason` and optional `--baseline-expires YYYY-MM-DD`
     supply the review fields when creating a baseline
   * `--root -r` - Specify application root directory
@@ -40,11 +40,11 @@ defmodule Mix.Tasks.Sobelow do
   * `--include-mix-tasks` - Scan files under `lib/mix/tasks`
   * `--include-scripts` - Scan `.exs` files and the `scripts/` and `priv/` directories
   * `--etf-depth`, `--etf-clauses`, `--etf-evaluations`, `--etf-branches` -
-    Set per-entry budgets for the ETF project check (next, positive integers).
+    Set per-entry budgets for the ETF project check (positive integers).
   * `--details -d` - Get details by check name, category or SBLW rule ID.
     Use `--format json` or `--format json-v2` for a machine-readable result.
   * `--all-details` - Get all module details
-  * `--private` - Disable update checks on legacy. The default engine runs offline.
+  * `--private` - Accepted for compatibility. Sobelow never checks for updates.
   * `--summary` - Print file scan counts on stderr
   * `--strict` - Return 2 for a partial scan after reporting available results
   * `--out PATH` - Write a report to an explicit path relative to the working directory
@@ -57,11 +57,11 @@ defmodule Mix.Tasks.Sobelow do
   * `--no-router` - Scan a project that has no Phoenix router, suppressing the
   "cannot find the router" warning. Equivalent to `--router :none`
   * `--exit [low|medium|high]` - Return 1 for any unsuppressed finding at this level or higher.
-    Bare `--exit` means `low`. Empty or failed scans on `next` return 2.
-  * `--threshold` - Display findings at or above this level. On `next` this filter
+    Bare `--exit` means `low`. Empty or failed scans return 2.
+  * `--threshold` - Display findings at or above this level. This filter
     does not affect the `--exit` decision.
   * `--format` - Specify findings output format (`txt`, `json`, `sarif`, `github`,
-  `quiet`, `compact`, `flycheck`, or `json-v2` with the next engine)
+  `quiet`, `compact`, `flycheck`, or `json-v2`)
   * `--quiet` - Return no output if there are no findings
   * `--compact` - Minimal, single-line findings
   * `--save-config` - Generates a configuration file based on command line options
@@ -89,7 +89,7 @@ defmodule Mix.Tasks.Sobelow do
 
   """
   @switches [
-    engine: :string,
+    engine: [:string, :keep],
     workspace: :boolean,
     baseline: :string,
     write_baseline: :string,
@@ -135,17 +135,14 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @review_options [
-    :workspace,
-    :baseline,
-    :write_baseline,
-    :baseline_owner,
-    :baseline_reason,
-    :baseline_expires
-  ]
-  @next_options @review_options ++ Limits.keys()
-  @cli_only_actions @next_options ++
+  @cli_only_actions Limits.keys() ++
                       [
+                        :workspace,
+                        :baseline,
+                        :write_baseline,
+                        :baseline_owner,
+                        :baseline_reason,
+                        :baseline_expires,
                         :engine,
                         :version,
                         :details,
@@ -183,7 +180,8 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   def main(argv) do
-    case dispatch(argv) do
+    case execute(argv) do
+      %Sobelow.Report{exit_status: code} when code != 0 -> System.halt(code)
       :unknown_rule -> System.halt(1)
       result -> result
     end
@@ -197,15 +195,22 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   def run(argv) do
-    # Mix ignores a task's return value. Request a nonzero exit without
-    # adding a Mix exception or an ANSI prefix to a JSON response.
-    case dispatch(argv) do
+    case execute(argv) do
       :unknown_rule -> exit({:shutdown, 1})
-      result -> result
+      %Sobelow.Report{exit_status: code} when code != 0 -> System.halt(code)
+      _ -> :ok
     end
   end
 
-  defp dispatch(argv) do
+  @doc false
+  def execute(argv) do
+    argv |> parse() |> Sobelow.CLI.run()
+  rescue
+    error in Sobelow.ScanError -> fail(Exception.message(error))
+  end
+
+  @doc false
+  def parse(argv) do
     {opts, args, invalid} =
       OptionParser.parse(argv, aliases: @aliases, strict: @switches ++ Limits.switches())
 
@@ -215,6 +220,14 @@ defmodule Mix.Tasks.Sobelow do
 
     if args != [] or invalid != [] do
       fail("Invalid Sobelow arguments: #{inspect(args ++ invalid)}")
+    end
+
+    # Keep existing commands with an explicit `next`. Refuse every retired
+    # selection, even if a later option would otherwise overwrite it.
+    for engine <- Keyword.get_values(opts, :engine), String.downcase(engine) != "next" do
+      fail(
+        "Invalid --engine: #{inspect(engine)}. Remove --engine to scan. The legacy engine has been removed."
+      )
     end
 
     explicit_out = Keyword.get(opts, :out)
@@ -242,60 +255,13 @@ defmodule Mix.Tasks.Sobelow do
 
     validate_scan_options!(opts)
 
-    settings = get_opts(opts, root)
-    engine = opts |> Keyword.get(:engine, "next") |> String.downcase()
-
-    if engine == "next" do
-      Sobelow.CLI.run(settings, opts, conf_file, snapshot, explicit_out)
-    else
-      if legacy_v2_scan?(settings, opts) or Keyword.take(opts, @next_options) != [] do
-        fail("Use --engine next for workspaces, v2 reporting and baselines, or ETF budgets.")
-      end
-
-      Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)
-    end
-  rescue
-    error in Sobelow.ScanError -> fail(Exception.message(error))
-  end
-
-  # Rule documentation has its own schema and does not start a scan.
-  defp legacy_v2_scan?(%{format: "json-v2", details: name}, opts),
-    do: is_nil(name) or Enum.any?([:save_config, :diff, :all_details], &opts[&1])
-
-  defp legacy_v2_scan?(_, _), do: false
-
-  defp legacy(settings, opts, argv, conf_file, snapshot) do
-    Enum.each(settings, fn {key, value} -> set_env(key, value) end)
-
-    if function_exported?(Mix, :ensure_application!, 1) do
-      # Older Mix releases do not export this function. Keep the call
-      # dynamic as well as guarded so compiling a downstream check is clean.
-      Enum.each([:ssl, :inets], &apply(Mix, :ensure_application!, [&1]))
-    end
-
-    cond do
-      opts[:diff] ->
-        # coveralls-ignore-start
-        # Developer-only comparison launches separate, uninstrumented Mix runs.
-        run_diff(argv)
-
-      # coveralls-ignore-stop
-
-      opts[:save_config] ->
-        Sobelow.save_config(conf_file, snapshot)
-
-      opts[:all_details] ->
-        Sobelow.all_details()
-
-      !is_nil(settings.details) ->
-        Sobelow.CLI.details(settings)
-
-      settings.version ->
-        Sobelow.version()
-
-      true ->
-        Sobelow.run()
-    end
+    %{
+      settings: get_opts(opts, root),
+      options: opts,
+      conf_file: conf_file,
+      snapshot: snapshot,
+      explicit_out: explicit_out
+    }
   end
 
   defp fail(message) do
@@ -331,7 +297,6 @@ defmodule Mix.Tasks.Sobelow do
       fail("Invalid value for --#{String.replace(to_string(key), "_", "-")} in scan settings.")
     end
 
-    validate_choice!(opts, :engine, [], ["legacy", "next"])
     validate_choice!(opts, :exit, [false, nil, :low, :medium, :high], ["low", "medium", "high"])
     validate_choice!(opts, :threshold, [:low, :medium, :high], ["low", "medium", "high"])
 
@@ -368,38 +333,6 @@ defmodule Mix.Tasks.Sobelow do
         fail("Invalid --#{key}: #{inspect(value)}. Expected #{Enum.join(strings, ", ")}.")
       end
     end
-  end
-
-  # This diff check is strictly used for testing/debugging and
-  # isn't meant for general use.
-  #
-  # Useful for comparing the output of two different runs of Sobelow
-  # coveralls-ignore-start
-  # Developer-only external comparison, outside the instrumented scan pipeline.
-  def run_diff(argv) do
-    {target, args} = diff_args(argv)
-
-    case System.cmd("mix", ["sobelow" | args]) do
-      {output, 0} -> Sobelow.CLI.diff(target, output)
-      {_, status} -> fail("Could not compare Sobelow output: scan exited #{status}.")
-    end
-  end
-
-  # coveralls-ignore-stop
-
-  @doc false
-  def diff_args(argv), do: diff_args(argv, nil, [])
-
-  # Dispatch already validated argv. A separated option value cannot start with
-  # `-`; an attached value (e.g. --out=--diff=file) remains one untouched token.
-  defp diff_args(["--diff", target | rest], _previous, acc), do: diff_args(rest, target, acc)
-  defp diff_args(["--diff=" <> target | rest], _previous, acc), do: diff_args(rest, target, acc)
-  defp diff_args(["--" | _] = rest, target, acc), do: {target, Enum.reverse(acc, rest)}
-  defp diff_args([arg | rest], target, acc), do: diff_args(rest, target, [arg | acc])
-  defp diff_args([], target, acc), do: {target, Enum.reverse(acc)}
-
-  def set_env(key, value) do
-    Application.put_env(:sobelow, key, value)
   end
 
   @doc false
@@ -595,8 +528,6 @@ defmodule Mix.Tasks.Sobelow do
     }
   end
 
-  # Both engines require an active allow-list. The default also validates
-  # ignored names, including historical aliases, when building its request.
   defp validate_only!(only) do
     case Enum.reject(only, &Sobelow.Registry.active?/1) do
       [] -> :ok

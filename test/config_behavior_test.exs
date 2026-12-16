@@ -21,18 +21,20 @@ defmodule Sobelow.ConfigBehaviorTest do
     config :basic, [:invalid]
     """)
 
-    values = Config.get_app_configs(:https, path) |> Enum.map(&elem(&1, 2)) |> Enum.sort()
-    assert values == [false, false, true]
+    with_scan([app_name: "basic"], fn ->
+      values = Config.get_app_configs(:https, path) |> Enum.map(&elem(&1, 2)) |> Enum.sort()
+      assert values == [false, false, true]
 
-    assert [{_, :check_origin, false}] =
-             Config.get_endpoint_configs(:check_origin, path, [:BasicWeb, :Endpoint])
+      assert [{_, :check_origin, false}] =
+               Config.get_endpoint_configs(:check_origin, path, [:BasicWeb, :Endpoint])
 
-    assert Config.get_endpoint_configs(:missing, path, [:BasicWeb, :Endpoint]) == []
+      assert Config.get_endpoint_configs(:missing, path, [:BasicWeb, :Endpoint]) == []
 
-    assert Config.get_endpoint_configs(:https, Path.join(dir, "missing"), [:BasicWeb, :Endpoint]) ==
-             []
+      assert Config.get_endpoint_configs(:https, Path.join(dir, "missing"), [:BasicWeb, :Endpoint]) ==
+               []
 
-    assert Config.get_configs_by_file(:https, Path.join(dir, "missing")) == []
+      assert Config.get_configs_by_file(:https, Path.join(dir, "missing")) == []
+    end)
   end
 
   test "setting status preserves uncertainty and historical helper contracts" do
@@ -58,8 +60,10 @@ defmodule Sobelow.ConfigBehaviorTest do
   @tag :tmp_dir
   test "unreadable config directories warn without aborting checks", %{tmp_dir: dir} do
     File.write!(Path.join(dir, "config"), "not a directory")
-    assert capture_io(:stderr, fn -> Config.fetch(dir <> "/", [], []) end) =~ "Could not read"
-    assert logged_findings() == []
+
+    assert capture_io(:stderr, fn ->
+             assert Config.inputs([Config.Secrets], dir <> "/", [], [], []) == []
+           end) =~ "Could not read"
   end
 
   @tag :tmp_dir
@@ -68,8 +72,11 @@ defmodule Sobelow.ConfigBehaviorTest do
     File.mkdir_p!(root)
     router = Path.join(dir, "router.ex")
     File.write!(router, "pipeline :browser do\n plug :fetch_session\nend")
-    Config.fetch(root <> "/", [router], [])
-    assert [%Finding{filename: filename}] = logged_findings()
+
+    assert [{Config.CSRF, [^router]}] =
+             Config.inputs([Config.CSRF], root <> "/", [router], [], [])
+
+    assert [%Finding{filename: filename}] = Config.CSRF.findings(router)
     assert filename == Sobelow.Utils.normalize_path(router)
   end
 
@@ -82,8 +89,7 @@ defmodule Sobelow.ConfigBehaviorTest do
       "defmodule module_name() do\n socket \"/socket\", UserSocket, websocket: [check_origin: false]\nend"
     )
 
-    CSWH.run(path)
-    assert [%Finding{confidence: :high, vuln_line_no: 2}] = logged_findings()
+    assert [%Finding{confidence: :high, vuln_line_no: 2}] = CSWH.findings(path)
   end
 
   test "CSP handles missing, nil, malformed and nonliteral custom headers conservatively" do

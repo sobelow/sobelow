@@ -485,7 +485,7 @@ defmodule SobelowTest.E2E.ScanTest do
     test "fails when the output file cannot be written" do
       out = Path.join(fixture_path("basic"), "missing/report.json")
 
-      assert_raise Sobelow.ScanError, ~r/Could not write/, fn ->
+      assert_raise Mix.Error, ~r/Could not write/, fn ->
         scan_io("basic", format: "json", out: out)
       end
     end
@@ -545,11 +545,10 @@ defmodule SobelowTest.E2E.ScanTest do
       assert stdout =~ ~r/^Sobelow: \d+ findings found\./
     end
 
-    test "txt prints a banner and human-readable findings" do
+    test "txt prints human-readable findings with no diagnostic noise" do
       {stdout, stderr} = scan_io("basic", format: "txt")
 
-      assert stderr =~ "Running Sobelow"
-      assert stderr =~ "SCAN COMPLETE"
+      assert stderr == ""
       assert stdout =~ "Traversal.SendFile: Directory Traversal in `send_file`"
       assert stdout =~ "Variable: path"
     end

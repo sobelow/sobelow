@@ -102,17 +102,15 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
     """
 
     path = temp_fixture_file("basic", "lib/raw_controller.ex", source)
+    {report, output, _} = scan_result("basic")
 
     assert [%{"line" => 3, "confidence" => "high"}] =
-             scan("basic")
+             Jason.decode!(output)
              |> findings_for("XSS.Raw")
              |> Enum.filter(&String.ends_with?(&1["file"], path))
 
     [actual] =
-      Sobelow.FindingLog.log()
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.map(&elem(&1, 1))
+      report.findings
       |> Enum.filter(&(&1.filename == path))
 
     fun =
@@ -126,9 +124,8 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
     [expected] =
       Sobelow.Finding.init("XSS.Raw: XSS", path)
       |> Sobelow.Finding.multi_from_def(fun, Sobelow.XSS.Raw.parse_raw_def(fun))
-      |> Enum.map(&Sobelow.Finding.fetch_fingerprint/1)
 
-    assert actual == expected
+    assert_original("basic", actual, expected)
 
     temp_fixture_file("basic", ".sobelow-skips", "")
     scan_io("basic", mark_skip_all: true)

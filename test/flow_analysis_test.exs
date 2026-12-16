@@ -10,7 +10,15 @@ defmodule Sobelow.FlowAnalysisTest do
   defp evaluate(source) do
     state = %{flows: %{}, fuel: 256}
     fun = %{file: "flow.ex", module: [:Example], name: :show, arity: 2}
-    ctx = %{fun: fun, functions: %{}, stack: [], source: Eval.site(fun, ast("input"), "request")}
+
+    ctx = %{
+      fun: fun,
+      functions: %{},
+      url?: false,
+      stack: [],
+      source: Eval.site(fun, ast("input"), "request")
+    }
+
     env = %{input: {[], Value.input()}}
 
     {result, _, state} = Eval.eval(ast(source), env, ctx, state)

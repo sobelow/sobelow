@@ -1,11 +1,7 @@
 defmodule Sobelow.Config.TLSOptions do
   @moduledoc false
 
-  alias Sobelow.{Finding, Lexical, Parse, Print, Scan, Utils}
-
-  def run(check, type, dir_path, configs, files) do
-    findings(check, type, dir_path, configs, files) |> Print.add_findings(check)
-  end
+  alias Sobelow.{Finding, Lexical, Parse, Scan, Utils}
 
   def findings(check, type, dir_path, configs, files) do
     settings =
@@ -34,7 +30,7 @@ defmodule Sobelow.Config.TLSOptions do
       matches = check.parse_def(ast, skipped)
       active = Enum.map(matches, &finding(type, path, &1))
 
-      if Sobelow.Scan.next?() and MapSet.size(skipped) > 0 do
+      if MapSet.size(skipped) > 0 do
         ignored = check.parse_def(ast) -- matches
         active ++ Enum.map(ignored, &%{finding(type, path, &1) | suppression: :inline})
       else
@@ -56,7 +52,7 @@ defmodule Sobelow.Config.TLSOptions do
   defp skipped_functions(file, check) do
     for context <- file.scan_contexts,
         {{fun, skips}, _lexical} <- context.functions,
-        Sobelow.get_env(:skip),
+        Scan.option(:skip),
         Enum.any?(skips, &(Sobelow.get_mod(&1) in [check, Sobelow.Config])),
         into: MapSet.new(),
         do: fun
