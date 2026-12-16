@@ -64,7 +64,7 @@ To use Sobelow, you can add it to your application's dependencies.
 ```elixir
 def deps do
   [
-    {:sobelow, "~> 0.19.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
+    {:sobelow, "~> 0.20.0", only: [:dev, :test], runtime: false, warn_if_outdated: true}
   ]
 end
 ```
@@ -74,8 +74,7 @@ from the command line:
 
     $ mix escript.install hex sobelow
 
-To install from the `main` branch, rather than the latest release,
-the following command can be used:
+To install the development version from `main`, run this command.
 
     $ mix escript.install github sobelow/sobelow
 
@@ -121,10 +120,10 @@ to compare fresh and repeated feedback on a stable checkout.
 
 ## Scan engines and migration
 
-The unreleased code on this branch runs the offline `next` engine by default
-in both the Mix task and the escript. `--engine legacy` selects the previous
-pipeline. Both use the same checks and some shared parser fixes. For an
-independent comparison, keep a copy of your previous executable.
+Starting with Sobelow 0.20.0, the Mix task and escript use the offline
+`next` engine by default. Pass `--engine legacy` to use the previous pipeline.
+Both engines share checks and parser fixes. Keep a copy of your previous
+executable for an independent comparison.
 
 Run both commands from a trusted scanner checkout against the same project.
 Set the same rule selection, skips and exit policy on each invocation.

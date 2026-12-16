@@ -40,7 +40,7 @@ for complete function, template and router pipeline rules.
 | Namespace | Pick an organization- or package-specific namespace beginning with an uppercase ASCII letter and containing only ASCII letters and digits. Use it to select or ignore the whole pack. Built-in categories reserve their names. |
 | Rule name | Use `Namespace.Check` with the same character rules for `Check`. Use this name for selection and inline skips. |
 | Rule ID | Use `Namespace/stable-slug` with lowercase ASCII letters, digits and optional separating hyphens in the slug. Keep it stable across releases for SARIF and v2 reviews. Bundled rules use the `SBLW` ID space. |
-| Compatibility | Use an Elixir version requirement such as `"~> 0.19.0"`. Declare the compatible range in your Mix dependency too. Adopt a new rule ID if its meaning changes enough to invalidate old reviews. |
+| Compatibility | Use an Elixir version requirement such as `"~> 0.20.0"`. Declare the compatible range in your Mix dependency too. Adopt a new rule ID if its meaning changes enough to invalidate old reviews. |
 
 Registration rejects incompatible manifests, reserved names and duplicate
 namespaces, modules, names or IDs in the same request. Namespaces are local

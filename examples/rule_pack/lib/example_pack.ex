@@ -5,7 +5,7 @@ defmodule ExamplePack do
   def manifest do
     %{
       namespace: "ExamplePack",
-      sobelow: "~> 0.19.0",
+      sobelow: "~> 0.20.0",
       rules: [ExamplePack.Choice, ExamplePack.Preview, ExamplePack.ReviewPipeline]
     }
   end
