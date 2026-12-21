@@ -9,6 +9,11 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   # backwards from potential decoders to select entries, even across cycles.
   # Keep helpers that can return a decoder, even through omitted arguments.
   # Input transformations still run wherever their return value is needed.
+  @doc """
+  Select request entries that can reach a decoder, retaining every entry on analysis failure.
+  """
+  @spec select([map()], Sobelow.Parse.Propagation.project(), (map() -> map())) ::
+          {[map()], MapSet.t() | :all}
   def select([], _, _), do: {[], MapSet.new()}
 
   def select(entries, %{functions: functions}, unpack) do
@@ -36,11 +41,15 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       {entries, :all}
   end
 
+  @doc "Test whether a graph vertex remains eligible for evaluation."
+  @spec possible?(MapSet.t() | :all, term()) :: boolean()
   def possible?(:all, _), do: true
   def possible?(live, key), do: MapSet.member?(live, key)
 
   # Find the first statement after the last potential decoder. Inspect
   # the suffix once, using the same call edges as the project pass.
+  @doc "Locate the last statement that may reach a decoder when reachability is available."
+  @spec handoff_tail([Macro.t()], map(), map()) :: non_neg_integer() | nil
   def handoff_tail(_, _, %{live: :all}), do: nil
 
   def handoff_tail(statements, entry, project) do
@@ -211,6 +220,13 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
 
   defp dynamic_target(_, _, _), do: nil
 
+  @doc "Prefer a local definition over an explicitly imported function of the same arity."
+  @spec local_owner(
+          Macro.t(),
+          {atom(), non_neg_integer()},
+          Sobelow.Parse.Propagation.owner(),
+          map()
+        ) :: atom() | Sobelow.Parse.Propagation.owner()
   def local_owner(node, {name, arity} = signature, owner, functions) do
     if Map.has_key?(functions, {owner, name, arity}),
       do: owner,

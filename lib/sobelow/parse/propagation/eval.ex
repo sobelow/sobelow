@@ -11,6 +11,9 @@ defmodule Sobelow.Parse.Propagation.Eval do
   # The caller supplies a source label; nothing in this layer knows what kind
   # of data it represents or which consumer is dangerous. Results are always
   # independent of output format and the evidence-only Parse.Flow traversal.
+  @doc "Evaluate one signature with a bounded work budget and record consumers in visit order."
+  @spec run(Propagation.project(), Propagation.signature(), list(), keyword()) ::
+          Propagation.result()
   def run(project, signature, arguments, opts) do
     state = %{
       work: Keyword.get(opts, :max_work, @max_work),
