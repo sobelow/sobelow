@@ -1,9 +1,30 @@
 defmodule Sobelow.Finding do
-  @moduledoc false
+  @moduledoc """
+  One occurrence reported by a rule. `Sobelow.Report.visible/1` selects
+  findings for display. A report also retains suppressed occurrences with
+  their review information.
 
+  `confidence` records the grade and `evidence` describes its basis. A rule
+  that checks a particular argument can record its zero-based position and
+  the paths in `code_flows` that lead to the call.
+
+  The source fields can contain project code. Use `Sobelow.Report.render/3`
+  with the `"json-v2"` format for structured output without raw source.
+
+  The construction helpers support built-in checks. For custom rules in a
+  separate package, see `Sobelow.Rule` and `Sobelow.RulePack`.
+  """
+
+  @typedoc "The confidence assigned to a reported occurrence."
   @type confidence :: :high | :medium | :low
+
+  @typedoc "A path, line, column and explanation for a single evidence step."
   @type location :: {Path.t(), non_neg_integer(), non_neg_integer(), String.t()}
+
+  @typedoc "Function name and line, or a pair of empty strings outside a definition."
   @type declaration :: {Macro.t(), non_neg_integer()} | {String.t(), String.t()}
+
+  @typedoc "Matched calls and variable labels, parameter names and the enclosing declaration."
   @type definition :: {[{Macro.t(), term()}], [atom()], declaration()}
 
   defstruct [
@@ -33,12 +54,14 @@ defmodule Sobelow.Finding do
     code_flows: []
   ]
 
+  @typedoc "A finding under construction or as returned in a completed report."
   @type t :: %__MODULE__{
           type: String.t() | nil,
           filename: Path.t() | nil,
           confidence: confidence() | false | nil,
           vuln_line_no: non_neg_integer() | nil,
           vuln_col_no: non_neg_integer() | nil,
+          vuln_variable: Macro.t(),
           vuln_source: Macro.t(),
           fun_source: Macro.t(),
           fun_name: Macro.t(),
@@ -48,7 +71,11 @@ defmodule Sobelow.Finding do
           rule: module() | nil,
           rule_id: String.t() | nil,
           argument: non_neg_integer() | nil,
+          evidence: atom(),
+          call: map() | nil,
+          scope: map() | nil,
           semantic_id: String.t() | nil,
+          identity_variable: String.t() | nil,
           path: Path.t() | nil,
           suppression: :inline | :fingerprint | :legacy_fingerprint | nil,
           attributes: map(),
@@ -227,6 +254,8 @@ defmodule Sobelow.Finding do
 
   # Preserve the original entry point for external checks. Built-in checks
   # depend only on the definition macro at compile time.
+  @doc "Define the rule metadata helpers for a check with a UID, finding type and module help."
+  @spec __using__(Macro.t()) :: Macro.t()
   defmacro __using__(opts) do
     quote do
       use Sobelow.Finding.Definition, unquote(opts)
