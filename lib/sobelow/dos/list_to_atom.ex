@@ -16,7 +16,7 @@ defmodule Sobelow.DOS.ListToAtom do
   @finding_type "DOS.ListToAtom: Unsafe `List.to_atom`"
   @erlang_finding_type "DOS.ListToAtom: Unsafe `:erlang.list_to_atom`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

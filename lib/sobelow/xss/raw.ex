@@ -21,7 +21,7 @@ defmodule Sobelow.XSS.Raw do
   alias Sobelow.Parse.Flow.LiveView
   alias Sobelow.Parse.Metadata
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # Preserve each expression as the original source for historical hashes.
   # Other render checks may inspect the full template AST instead.

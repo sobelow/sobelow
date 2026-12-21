@@ -45,7 +45,7 @@ defmodule Sobelow.Misc.BinToTerm do
   @uid 14
   @finding_type "Misc.BinToTerm: Unsafe `binary_to_term`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # Confidence describes decoder options independently of provenance.
   @doc false

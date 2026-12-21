@@ -29,7 +29,7 @@ defmodule Sobelow.RCE.File do
   @uid 41
   @finding_type "RCE.File: Code Execution in Erlang File Evaluation"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

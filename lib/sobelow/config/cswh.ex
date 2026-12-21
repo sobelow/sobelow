@@ -16,7 +16,7 @@ defmodule Sobelow.Config.CSWH do
   @uid 6
   @finding_type "Config.CSWH: Cross-Site Websocket Hijacking"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   alias Sobelow.Config
 
   def run(endpoint), do: findings(endpoint) |> Print.add_findings(__MODULE__)

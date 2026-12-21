@@ -18,7 +18,7 @@ defmodule Sobelow.RCE.CodeModule do
   @uid 15
   @finding_type "RCE.CodeModule: Code execution in eval function"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   @code_funs [:eval_string, :eval_file, :eval_quoted]
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)

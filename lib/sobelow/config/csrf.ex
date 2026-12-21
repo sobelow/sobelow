@@ -33,7 +33,7 @@ defmodule Sobelow.Config.CSRF do
   @uid 5
   @finding_type "Config.CSRF: Missing CSRF Protections"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
 

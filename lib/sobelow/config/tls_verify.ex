@@ -27,7 +27,7 @@ defmodule Sobelow.Config.TLSVerify do
   @uid 34
   @finding_type "Config.TLSVerify: TLS Certificate Verification Disabled"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   alias Sobelow.Config.TLSOptions
 
   def run(dir_path, configs, files),

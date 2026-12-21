@@ -17,7 +17,7 @@ defmodule Sobelow.DOS.ModuleConcat do
   """
   @uid 42
   @finding_type "DOS.ModuleConcat: Atom Creation in Dynamic Module Names"
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

@@ -28,7 +28,7 @@ defmodule Sobelow.Crypto.WeakCipher do
     {:crypto, :block_decrypt, [3, 4]},
     {:crypto, :stream_init, [2, 3]}
   ]
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

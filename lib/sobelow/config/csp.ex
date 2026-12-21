@@ -43,7 +43,7 @@ defmodule Sobelow.Config.CSP do
   @uid 3
   @finding_type "Config.CSP: Missing Content-Security-Policy"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
 

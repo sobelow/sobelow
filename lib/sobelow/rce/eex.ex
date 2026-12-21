@@ -13,7 +13,7 @@ defmodule Sobelow.RCE.EEx do
   @uid 16
   @finding_type "RCE.EEx: Code Execution in EEx template eval"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   @eex_funs [:eval_string, :eval_file]
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)

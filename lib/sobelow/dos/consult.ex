@@ -24,7 +24,7 @@ defmodule Sobelow.DOS.Consult do
   @uid 37
   @finding_type "DOS.Consult: Potential Atom Exhaustion in Erlang Term Files"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

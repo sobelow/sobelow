@@ -14,7 +14,7 @@ defmodule Sobelow.Traversal.FileModule do
   @uid 19
   @finding_type "Traversal.FileModule: Directory Traversal in `File` function"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 

@@ -57,7 +57,9 @@ lib/
     parse/variables.ex      Tainted arguments, function parameters and locations
     parse/template.ex       EEx/HEEx expressions and render assignments
     print.ex                Human-readable output and confidence grading
-    finding.ex              %Finding{} struct, fingerprints, `use Sobelow.Finding`
+    finding.ex              %Finding{} struct, fingerprints, legacy macro entry point
+    finding/definition.ex   Macro shared by built-in checks
+    finding_type.ex         Category definition macro
     finding_log.ex          Legacy collector and renderer adapters
     meta_log.ex             Template state
     fingerprint.ex          Skip-list state
@@ -102,7 +104,7 @@ is a breaking change for downstream users and belongs in its own PR.
 
 ## Adding a check
 
-A check is a module that sets two attributes, calls `use Sobelow.Finding`, and
+A check sets two attributes, calls `use Sobelow.Finding.Definition`, and
 implements `findings/N` and a compatible `run/N` wrapper. This example follows
 `lib/sobelow/traversal/send_file.ex`.
 
@@ -121,7 +123,7 @@ defmodule Sobelow.Traversal.SendFile do
   @uid 21
   @finding_type "Traversal.SendFile: Directory Traversal in `send_file`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 
@@ -143,8 +145,10 @@ defmodule Sobelow.Traversal.SendFile do
 end
 ```
 
-`use Sobelow.Finding` aliases `Finding`, `Parse`, `Print`, and `Utils` for you, and
-defines `details/0`, `id/0`, and `rule/0`.
+`use Sobelow.Finding.Definition` aliases `Finding`, `Parse`, `Print`, and `Utils`
+and defines `details/0`, `id/0`, and `rule/0`. External checks can still call
+`use Sobelow.Finding`. Built-in checks use the definition module to avoid
+a compile-time dependency on the runtime scanner.
 
 **Use the same inputs for `run/N` and `findings/N`.** The parent category
 controls legacy invocation. Match its existing arity and the registered input
@@ -173,7 +177,8 @@ that prefix. Preserve stable names, UIDs and legacy aliases.
 
 ### Register the check
 
-Add the module to its ordered group in `Sobelow.Registry`. Select its input
+Add the check name to its ordered group in `Sobelow.Registry`. For example,
+`{:SendFile, {:function, 2}}` belongs under `:Traversal`. Select its input
 kind and use `{:function, index}` for a fixed zero-based argument position.
 For checks that examine multiple positions, set `argument` on each finding.
 Use `{:function, index, :project}` for a function check that also implements

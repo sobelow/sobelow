@@ -18,7 +18,7 @@ defmodule Sobelow.Config.HTTPS do
   @uid 9
   @finding_type "Config.HTTPS: HTTPS Not Enabled"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 

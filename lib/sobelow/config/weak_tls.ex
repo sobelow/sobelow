@@ -22,7 +22,7 @@ defmodule Sobelow.Config.WeakTLS do
   @uid 45
   @finding_type "Config.WeakTLS: Legacy TLS or SSL Protocol Version"
   @legacy [:sslv2, :sslv3, :tlsv1, :"tlsv1.1", :dtlsv1]
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   alias Sobelow.Config.TLSOptions
 
   def run(dir_path, configs, files),

@@ -20,7 +20,7 @@ defmodule Sobelow.Config.Secrets do
   @uid 10
   @finding_type "Config.Secrets: Hardcoded Secret"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 
