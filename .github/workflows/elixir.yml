@@ -14,7 +14,7 @@ env:
 
 jobs:
   plumbline:
-    name: Plumbline (Tested)
+    name: Plumbline (Type checked)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,9 +56,9 @@ jobs:
           mix run --no-compile --no-start -e '
             report = Plumbline.report()
             unless report.state == :measured and report.floor in 97..100 and
-                     Plumbline.Standards.covers?(report.protected, :tested) and
-                     Plumbline.Standards.covers?(report.measured, :tested) do
-              Mix.raise("Expected a fresh, protected Tested result with at least 97% coverage")
+                     Plumbline.Standards.covers?(report.protected, :type_checked) and
+                     Plumbline.Standards.covers?(report.measured, :type_checked) do
+              Mix.raise("Expected a fresh, protected Type checked result with at least 97% coverage")
             end
           '
 
