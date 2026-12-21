@@ -246,6 +246,8 @@ defmodule Sobelow.Print do
     severity
   end
 
+  @spec do_get_sev([atom()], Macro.t(), :medium, :low) :: :medium | :low
+  @spec do_get_sev([atom()], Macro.t(), :high, :medium) :: :high | :medium
   defp do_get_sev(params, var, high, low) do
     params = ["conn.params" | params]
 

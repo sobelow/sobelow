@@ -132,7 +132,7 @@ defmodule Sobelow.Vuln do
           String.t(),
           String.t(),
           String.t()
-        ) :: :ok
+        ) :: :ok | nil
   def print_finding(file, vsn, package, detail, cve \\ "TBA", mod) do
     finding(file, vsn, package, detail, cve, mod) |> Print.add_finding()
   end

@@ -82,7 +82,7 @@ defmodule Sobelow.Scan.SourceTree do
     {name, path, Inputs.entry(path, selected?(name, plan))}
   end
 
-  @spec entry({String.t(), Path.t(), {:ok, File.Stat.t()} | {:error, atom()}}, ancestors(), map()) ::
+  @spec entry({String.t(), Path.t(), Inputs.entry_result()}, ancestors(), map()) ::
           [Path.t()]
   defp entry({name, path, info}, ancestors, plan) do
     case info do
