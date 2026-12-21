@@ -59,6 +59,7 @@ defmodule SobelowTest.E2E.WeakTLSTest do
     {output, stderr} = scan_io("basic", only: ["Config.WeakTLS", "Config.TLSVerify"])
     assert Jason.decode!(output)["total_findings"] == 0
     assert stderr =~ "broken_tls.ex"
-    assert stderr =~ "skipping it"
+    assert stderr =~ "Could not parse source"
+    assert stderr =~ "Scan summary (partial)"
   end
 end

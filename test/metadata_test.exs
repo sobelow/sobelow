@@ -3,39 +3,33 @@ defmodule Sobelow.MetadataTest do
   alias Sobelow.Parse
   alias Sobelow.Parse.Metadata
 
-  setup do
-    previous = Application.get_env(:sobelow, :skip)
-    on_exit(fn -> Application.put_env(:sobelow, :skip, previous) end)
-    :ok
-  end
-
   test "only specs for the following name and arity carry earlier skips to the definition" do
-    Application.put_env(:sobelow, :skip, true)
+    Sobelow.CoverageCase.with_scan([skip: true], fn ->
+      for {spec, head, applies?} <- [
+            {"read() :: term()", "read", true},
+            {"read(binary()) :: term()", ~S/read(path, opts \\ [])/, true},
+            {"read() :: term()", "read(path)", false},
+            {"other(binary()) :: term()", "read(path)", false},
+            {"unquote(generated_spec)", "read(path)", false}
+          ] do
+        ast =
+          Code.string_to_quoted!("""
+          @sobelow_skip ["Traversal.FileModule"]
+          @spec #{spec}
+          @deprecated "Use the new API"
+          @sobelow_skip ["Misc.BinToTerm"]
+          def #{head}, do: :ok
+          """)
 
-    for {spec, head, applies?} <- [
-          {"read() :: term()", "read", true},
-          {"read(binary()) :: term()", ~S/read(path, opts \\ [])/, true},
-          {"read() :: term()", "read(path)", false},
-          {"other(binary()) :: term()", "read(path)", false},
-          {"unquote(generated_spec)", "read(path)", false}
-        ] do
-      ast =
-        Code.string_to_quoted!("""
-        @sobelow_skip ["Traversal.FileModule"]
-        @spec #{spec}
-        @deprecated "Use the new API"
-        @sobelow_skip ["Misc.BinToTerm"]
-        def #{head}, do: :ok
-        """)
+        {:__block__, _, statements} = ast
+        key = Metadata.definition_key(List.last(statements))
 
-      {:__block__, _, statements} = ast
-      key = Metadata.definition_key(List.last(statements))
+        checks =
+          if applies?, do: ["Traversal.FileModule", "Misc.BinToTerm"], else: ["Misc.BinToTerm"]
 
-      checks =
-        if applies?, do: ["Traversal.FileModule", "Misc.BinToTerm"], else: ["Misc.BinToTerm"]
-
-      assert Metadata.function_skips(ast) == %{key => checks}, spec
-    end
+        assert Metadata.function_skips(ast) == %{key => checks}, spec
+      end
+    end)
   end
 
   test "quoted declarations cannot set roles or imports for their enclosing module" do
@@ -167,11 +161,12 @@ defmodule Sobelow.MetadataTest do
     ]
 
     for skip <- [true, false], source <- sources do
-      Application.put_env(:sobelow, :skip, skip)
-      ast = Code.string_to_quoted!(source)
+      Sobelow.CoverageCase.with_scan([skip: skip], fn ->
+        ast = Code.string_to_quoted!(source)
 
-      assert Parse.file_metadata(ast) ==
-               {Parse.get_meta_funs(ast), Parse.get_module_meta_funs(ast)}
+        assert Parse.file_metadata(ast) ==
+                 {Parse.get_meta_funs(ast), Parse.get_module_meta_funs(ast)}
+      end)
     end
   end
 end

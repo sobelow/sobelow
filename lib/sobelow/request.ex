@@ -93,12 +93,20 @@ defmodule Sobelow.Request do
         }
   @levels [:low, :medium, :high]
 
+  # The same built-in and external rule selection is reused for each project.
+  @typedoc false
+  @type selection :: %{
+          categories: [module()],
+          rules: [module()],
+          external: [Sobelow.RulePack.Registry.rule()]
+        }
+
   @doc false
   @spec new!(t() | keyword()) :: t()
   def new!(input), do: elem(prepare!(input), 0)
 
   @doc false
-  @spec prepare!(t() | keyword()) :: {t(), [Sobelow.RulePack.Registry.rule()]}
+  @spec prepare!(t() | keyword()) :: {t(), selection()}
   def prepare!(input) do
     request = validate!(input)
     {request, select!(request)}
@@ -137,24 +145,19 @@ defmodule Sobelow.Request do
   def validate!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
   @doc false
-  @spec select!(t()) :: [Sobelow.RulePack.Registry.rule()]
+  @spec select!(t()) :: selection()
   def select!(request) do
     unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
 
     external = Sobelow.RulePack.Registry.register!(request.rule_packs)
     validate_names!(request, external)
     selected_external = Sobelow.RulePack.Registry.select(external, request.only, request.ignore)
-    ignored = Registry.ignored(request.only, request.ignore)
+    selected = Registry.selection(request.only, request.ignore)
 
-    selected =
-      for category <- Registry.categories() -- ignored,
-          check <- Registry.checks(category) -- ignored,
-          do: check
-
-    if selected == [] and selected_external == [],
+    if selected.rules == [] and selected_external == [],
       do: raise(ScanError, "Scan options select no active checks")
 
-    selected_external
+    Map.put(selected, :external, selected_external)
   end
 
   defp valid?(:snapshot, value),

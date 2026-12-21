@@ -56,7 +56,7 @@ defmodule Sobelow.Engine do
   end
 
   defp execute(request, observer) do
-    rules = Request.select!(request)
+    selection = Request.select!(request)
     request = Incremental.prepare(request)
     {entries, baseline_sha256} = Baseline.read_with_digest!(request)
 
@@ -65,7 +65,7 @@ defmodule Sobelow.Engine do
         for {options, kind, path} <- Workspace.projects(request) do
           Scan.with_scan(fn ->
             Cache.with_previous(options, fn ->
-              analyze(options, kind, path, rules)
+              analyze(options, kind, path, selection)
             end)
           end)
         end
@@ -76,9 +76,9 @@ defmodule Sobelow.Engine do
     error in ScanError -> {:error, error}
   end
 
-  defp analyze(request, kind, path, rules) do
-    program = Program.prepare(request, kind)
-    {external, by_input} = RuleRunner.plan(rules, program, kind)
+  defp analyze(request, kind, path, selection) do
+    program = Program.prepare(request, kind, selection)
+    {external, by_input} = RuleRunner.plan(selection.external, program, kind)
     keys = if request.skip, do: SkipFile.fingerprints(request.root), else: MapSet.new()
 
     results =

@@ -2,18 +2,21 @@ defmodule Sobelow.Render.Machine do
   @moduledoc false
   alias Sobelow.{Finding, Utils}
 
-  @doc "Encode confidence groups and the total finding count as legacy JSON."
-  @spec json(Sobelow.FindingLog.log(), String.t()) :: String.t()
-  def json(log, vsn) do
-    %{high: highs, medium: meds, low: lows} = log
-    highs = normalize_json_log(highs)
-    meds = normalize_json_log(meds)
-    lows = normalize_json_log(lows)
+  alias Sobelow.Render.Fields
+
+  @doc "Group findings by confidence and encode the total count in the original JSON format."
+  @spec json([Finding.t()], String.t()) :: String.t()
+  def json(findings, vsn) do
+    groups = Enum.group_by(findings, & &1.confidence, &Map.new(Fields.json(&1)))
 
     Jason.encode!(
       format_json(%{
-        findings: %{high_confidence: highs, medium_confidence: meds, low_confidence: lows},
-        total_findings: length(highs) + length(meds) + length(lows),
+        findings: %{
+          high_confidence: Map.get(groups, :high, []),
+          medium_confidence: Map.get(groups, :medium, []),
+          low_confidence: Map.get(groups, :low, [])
+        },
+        total_findings: length(findings),
         sobelow_version: vsn
       }),
       pretty: true
@@ -21,9 +24,9 @@ defmodule Sobelow.Render.Machine do
   end
 
   @doc "Encode a SARIF run with built-in and custom rules, diagnostics and execution status."
-  @spec sarif(Sobelow.FindingLog.log(), String.t(), Path.t(), [map()], boolean(), [map()]) ::
+  @spec sarif([Finding.t()], String.t(), Path.t(), [map()], boolean(), [map()]) ::
           String.t()
-  def sarif(log, vsn, root, diagnostics, success, custom_rules \\ []) do
+  def sarif(findings, vsn, root, diagnostics, success, custom_rules) do
     Jason.encode!(
       %{
         version: "2.1.0",
@@ -39,7 +42,7 @@ defmodule Sobelow.Render.Machine do
                 rules: Sobelow.rules() ++ custom_rules
               }
             },
-            results: sarif_results(log, root),
+            results: Enum.map(by_confidence(findings), &format_sarif(&1, root)),
             invocations: sarif_invocations(diagnostics, success)
           }
         ]
@@ -62,17 +65,9 @@ defmodule Sobelow.Render.Machine do
     [%{executionSuccessful: success, toolExecutionNotifications: notifications}]
   end
 
-  @doc "Convert the three confidence groups into SARIF results with relative source locations."
-  @spec sarif_results(Sobelow.FindingLog.log(), Path.t()) :: [map()]
-  def sarif_results(log, root) do
-    %{high: highs, medium: meds, low: lows} = log
-
-    highs = normalize_sarif_log(highs)
-    meds = normalize_sarif_log(meds)
-    lows = normalize_sarif_log(lows)
-
-    Enum.map(highs, &format_sarif(&1, root)) ++
-      Enum.map(meds, &format_sarif(&1, root)) ++ Enum.map(lows, &format_sarif(&1, root))
+  defp by_confidence(findings) do
+    groups = Enum.group_by(findings, & &1.confidence)
+    Enum.flat_map([:high, :medium, :low], &Map.get(groups, &1, []))
   end
 
   @doc "Return a short count message, remaining silent for zero findings."
@@ -86,12 +81,12 @@ defmodule Sobelow.Render.Machine do
   end
 
   @doc "Sort and escape GitHub annotations, rewriting paths relative to the workspace."
-  @spec github(Sobelow.FindingLog.log(), Path.t(), Path.t()) :: String.t() | nil
-  def github(log, project_root, base) do
-    %{high: highs, medium: meds, low: lows} = log
+  @spec github([Finding.t()], Path.t(), Path.t()) :: String.t() | nil
+  def github(findings, project_root, base) do
     paths = {Utils.normalize_path(project_root), project_root, base}
 
-    (highs ++ meds ++ lows)
+    findings
+    |> by_confidence()
     |> sort_findings()
     |> Enum.map_join("\n", &format_github(&1, paths))
     |> case do
@@ -100,7 +95,7 @@ defmodule Sobelow.Render.Machine do
     end
   end
 
-  defp format_github({_details, finding, _custom_metadata}, base) do
+  defp format_github(finding, base) do
     properties = github_properties(finding, base)
 
     message =
@@ -170,14 +165,8 @@ defmodule Sobelow.Render.Machine do
 
   # Location first, so a report reads in file order. The fingerprint is a final
   # tiebreaker so that two findings sharing a location still sort stably.
-  @doc """
-  Order entries by location, type and fingerprint so worker completion order cannot change the
-  report.
-  """
-  @spec sort_findings([entry]) :: [entry] when entry: tuple()
-  def sort_findings(findings) do
-    Enum.sort_by(findings, fn entry ->
-      finding = elem(entry, 1)
+  defp sort_findings(findings) do
+    Enum.sort_by(findings, fn finding ->
       {finding.filename, finding.vuln_line_no, finding.type, finding.fingerprint}
     end)
   end
@@ -281,12 +270,4 @@ defmodule Sobelow.Render.Machine do
 
   defp sarif_num(0), do: 1
   defp sarif_num(num), do: num
-
-  defp normalize_json_log(finding),
-    do: finding |> Stream.map(fn {d, _, _} -> d end) |> normalize()
-
-  defp normalize_sarif_log(finding),
-    do: Enum.map(finding, &elem(&1, 1))
-
-  defp normalize(l), do: l |> Enum.map(&Map.new/1)
 end

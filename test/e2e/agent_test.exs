@@ -419,8 +419,8 @@ defmodule Sobelow.AgentTest do
     {result, _} = call(session, "rule", %{"rule" => "Vuln.Plug"})
     assert result.rule_id == Sobelow.Vuln.CookieRCE.id()
 
-    for engine <- ~w(next legacy) do
-      args = ["--no-config", "--private", "--engine", engine, "--details"]
+    for engine <- [[], ~w(--engine next)] do
+      args = engine ++ ["--no-config", "--private", "--details"]
 
       assert capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["SBLW019"]) end) ==
                capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["Traversal.FileModule"]) end)

@@ -21,12 +21,8 @@ defmodule Sobelow.PipelineBehaviorTest do
 
   test "router omissions and application names do not leak into the next scan" do
     assert scan("no_router", only: ["Config.CSRF"])["total_findings"] == 0
-    assert Sobelow.get_env(:ignored) == []
-
-    Application.put_env(:sobelow, :root, fixture_path("basic"))
-
-    stdout = ExUnit.CaptureIO.capture_io(fn -> Sobelow.run() end)
-    assert [_] = stdout |> Jason.decode!() |> findings_for("Config.CSRF")
+    assert [_] = scan("basic", only: ["Config.CSRF"]) |> findings_for("Config.CSRF")
+    assert Sobelow.Scan.current() == nil
   end
 
   test "explicit legacy routers are resolved against the scanned root" do
@@ -151,7 +147,7 @@ defmodule Sobelow.PipelineBehaviorTest do
     path = temp_fixture_file("basic", ".sobelow-skips", "# original\n")
     File.chmod!(path, 0o400)
 
-    assert_raise Sobelow.ScanError, ~r/Could not append/, fn ->
+    assert_raise Mix.Error, ~r/Could not append/, fn ->
       scan_io("basic", mark_skip_all: true, legacy_skips: true)
     end
 

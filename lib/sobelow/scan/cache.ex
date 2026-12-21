@@ -72,7 +72,7 @@ defmodule Sobelow.Scan.Cache do
   @doc "Collect retained and new artifacts for the current project when caching is enabled."
   @spec finish() :: {{Path.t(), Path.t(), boolean()}, map()} | nil
   def finish do
-    if Scan.env(:snapshot) do
+    if Scan.option(:snapshot) do
       table = Scan.current()
       retained = :ets.select(table, [{{{:retained, :"$1"}, true}, [], [:"$1"]}])
       cached = Map.take(previous(), retained)
@@ -82,7 +82,7 @@ defmodule Sobelow.Scan.Cache do
             into: cached,
             do: {key, value}
 
-      {project(Scan.env(:root), Scan.env(:skip)), items}
+      {project(Scan.option(:root), Scan.option(:skip)), items}
     end
   end
 end

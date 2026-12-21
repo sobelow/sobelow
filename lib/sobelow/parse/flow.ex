@@ -25,21 +25,8 @@ defmodule Sobelow.Parse.Flow do
   @doc "Collect candidate helper and entry definitions with their lexical scopes."
   @spec definitions(Macro.t(), Path.t(), map()) :: [map()]
   def definitions(ast, file, scopes) do
-    scopes =
-      if not Sobelow.Scan.next?() and nested_modules?(ast),
-        do: Sobelow.Lexical.function_scopes(ast, project_modules: true),
-        else: scopes
-
     modules(ast, [], file, scopes)
   end
-
-  defp nested_modules?({:__block__, _, forms}) when is_list(forms),
-    do: Enum.any?(forms, &nested_modules?/1)
-
-  defp nested_modules?({:defmodule, _, [_, [do: body]]}),
-    do: Enum.any?(forms(body), &match?({:defmodule, _, _}, &1))
-
-  defp nested_modules?(_), do: false
 
   defp forms({:__block__, _, forms}) when is_list(forms), do: forms
   defp forms(form), do: [form]
@@ -150,15 +137,13 @@ defmodule Sobelow.Parse.Flow do
   @doc "Preserve lookup keys and entry locations while packing definitions for isolated scans."
   @spec prepare([map()]) :: [prepared()]
   def prepare(definitions) do
-    compact? = Sobelow.Scan.next?()
-
     for fun <- definitions do
       %{
         module: fun.module,
         name: fun.name,
         arities: arities(fun),
         entry: entry_location(fun),
-        value: if(compact?, do: Packed.new(fun), else: fun)
+        value: Packed.new(fun)
       }
     end
   end

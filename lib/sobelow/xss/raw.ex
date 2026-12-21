@@ -26,19 +26,9 @@ defmodule Sobelow.XSS.Raw do
   # Preserve each expression as the original source for historical hashes.
   # Other render checks may inspect the full template AST instead.
   @doc false
-  @spec run(map()) :: :ok
-  def run(meta_file), do: findings(meta_file) |> Print.add_findings(__MODULE__)
-
-  @doc false
   @spec findings(map()) :: [Sobelow.Finding.t()]
   def findings(meta_file) do
     Enum.flat_map(meta_file.raw, &findings([&1], meta_file, nil, nil))
-  end
-
-  @doc "Report direct raw output and any template assignments linked to this controller."
-  @spec run(Macro.t(), map(), Path.t() | nil, String.t() | nil) :: :ok
-  def run(fun, meta_file, root, controller) do
-    findings(fun, meta_file, root, controller) |> Print.add_findings(__MODULE__)
   end
 
   @doc false
@@ -68,7 +58,7 @@ defmodule Sobelow.XSS.Raw do
 
     # Every render sees the same prepared evidence. Consuming raw expressions
     # here would make later correlations depend on worker order and filtering.
-    lookup = Map.get(meta_file, :templates, &Sobelow.MetaLog.get_templates/1)
+    lookup = meta_file.templates
     templates = if paths == [], do: %{}, else: lookup.(paths)
 
     Enum.flat_map(vars, fn {finding, {template, ref_vars, vars}} ->
@@ -104,18 +94,14 @@ defmodule Sobelow.XSS.Raw do
   end
 
   defp template_flows(filename, render, template, calls, var) do
-    if Sobelow.code_flows?() do
-      source =
-        Finding.flow_location(filename, render, "Render passes the #{var} assign to the template")
+    source =
+      Finding.flow_location(filename, render, "Render passes the #{var} assign to the template")
 
-      calls
-      |> Enum.map(&Finding.flow_location(template, &1, "raw outputs #{var}"))
-      |> Enum.uniq()
-      |> Enum.sort()
-      |> Enum.map(&[source, &1])
-    else
-      []
-    end
+    calls
+    |> Enum.map(&Finding.flow_location(template, &1, "raw outputs #{var}"))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.map(&[source, &1])
   end
 
   defp direct(fun, meta_file) do

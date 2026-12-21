@@ -124,7 +124,6 @@ defmodule Sobelow.FieldMatrixTest do
 
   defp scan(executable, root, expected, operation) do
     args = ~w(--private --no-config --no-router --strict --format json-v2 --root)
-    args = if operation == :fetch!, do: ["--engine", "next" | args], else: args
     {micros, {json, 0}} = :timer.tc(fn -> System.cmd(Path.expand(executable), args ++ [root]) end)
 
     if operation != :fetch!,
@@ -187,17 +186,8 @@ defmodule Sobelow.FieldMatrixTest do
       end
     end
 
-    for draft <- reference, {file, prior} <- scan(draft, root, expected, operation) do
-      item = Map.fetch!(current, file)
-      assert prior["evidence"]["basis"] == "unresolved"
-      assert prior["evidence"]["paths"] == []
-      assert prior["confidence"] == "medium"
-      assert item["fingerprints"] == prior["fingerprints"]
-
-      if operation != :fetch! do
-        assert item["location"] == prior["location"]
-        assert item["id"] == prior["id"]
-      end
+    for executable <- reference do
+      assert scan(executable, root, expected, operation) == current
     end
   end
 end

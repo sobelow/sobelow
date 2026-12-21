@@ -45,10 +45,6 @@ defmodule Sobelow.Config.CSP do
 
   use Sobelow.Finding.Definition
 
-  @doc "Report missing content security policies in router pipelines."
-  @spec run(Path.t()) :: :ok
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do

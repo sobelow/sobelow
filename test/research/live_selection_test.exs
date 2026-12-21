@@ -132,9 +132,18 @@ defmodule Sobelow.Research.LiveSelectionTest do
       end
 
     if source && fun.arity == 3 do
-      input = Value.input({fun.file, 1, 1, "input"})
+      origin = Eval.site(fun, fun.head, "input")
+      input = Value.input(origin)
       env = Pattern.bind(Enum.at(fun.params, source), input, %{})
-      ctx = %{fun: Map.put(fun, :kind, :live_view), functions: %{}, stack: []}
+
+      ctx = %{
+        fun: Map.put(fun, :kind, :live_view),
+        functions: %{},
+        stack: [],
+        source: origin,
+        url?: fun.name == :handle_params
+      }
+
       {:ok, {:__block__, _, statements}} = fun.body
 
       Lexical.with_context(fun.scope, fn ->

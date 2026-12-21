@@ -33,10 +33,6 @@ defmodule Sobelow.Config.Headers do
 
   use Sobelow.Finding.Definition
 
-  @doc "Report HTML pipelines without the secure browser headers plug."
-  @spec run(Path.t()) :: :ok
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do

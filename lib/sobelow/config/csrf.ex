@@ -35,10 +35,6 @@ defmodule Sobelow.Config.CSRF do
 
   use Sobelow.Finding.Definition
 
-  @doc "Report session pipelines missing forgery protection."
-  @spec run(Path.t()) :: :ok
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do

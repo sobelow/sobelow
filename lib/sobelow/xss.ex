@@ -23,31 +23,9 @@ defmodule Sobelow.XSS do
 
       $ mix sobelow -i XSS
   """
-  alias Sobelow.{Program, Registry}
   @submodules Sobelow.Registry.checks(__MODULE__)
 
   use Sobelow.FindingType
-
-  @doc """
-  Run the selected cross-site scripting checks for one definition, respecting inline skips.
-  """
-  @spec get_vulns(Macro.t(), map(), Path.t() | nil, [module()]) :: :ok
-  def get_vulns(fun, meta_file, web_root, skip_mods \\ []) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules, skip_mods)
-    |> Enum.each(fn check ->
-      apply(check, :run, Program.function_arguments(check, fun, meta_file, web_root))
-    end)
-  end
-
-  @doc "Run the selected render checks once for an external template."
-  @spec get_template_vulns(map()) :: :ok
-  def get_template_vulns(meta_file) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules)
-    |> Registry.with_input(:render)
-    |> Enum.each(& &1.run(meta_file))
-  end
 
   @doc "Return the category overview printed by the CLI."
   @spec details() :: String.t()

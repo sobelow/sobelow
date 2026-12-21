@@ -51,10 +51,12 @@ defmodule Sobelow.PerformanceContractTest do
   end
 
   test "template selection retains entries and quietly omits missing paths" do
-    scan("basic")
-    all = Sobelow.MetaLog.get_templates()
-    paths = [hd(Map.keys(all)), "missing.html.heex"]
-    assert Sobelow.MetaLog.get_templates(paths) == Map.take(all, paths)
-    assert Sobelow.MetaLog.get_templates() == all
+    Sobelow.Scan.with_scan(fn ->
+      {request, selection} = Sobelow.Request.prepare!(root: fixture_path("basic"))
+      %{templates: templates} = Sobelow.Program.prepare(request, :single, selection)
+      paths = [hd(Map.keys(templates)), "missing.html.heex"]
+      assert Sobelow.Scan.templates(paths) == Map.take(templates, paths)
+      assert Sobelow.Scan.templates(Map.keys(templates)) == templates
+    end)
   end
 end

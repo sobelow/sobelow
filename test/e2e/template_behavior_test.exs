@@ -94,8 +94,8 @@ defmodule Sobelow.TemplateBehaviorTest do
         "<%= raw @message %>"
       )
 
-      {stdout, _stderr} = scan_io("basic", format: unquote(format))
-      findings = Sobelow.FindingLog.log().medium |> Enum.map(&elem(&1, 1))
+      {report, stdout, _} = scan_result("basic", format: unquote(format))
+      findings = Enum.filter(report.findings, &(&1.confidence == :medium))
 
       assert [%Sobelow.Finding{vuln_variable: "@message", vuln_line_no: 4}] =
                Enum.filter(findings, &String.ends_with?(&1.filename, path))
@@ -124,7 +124,7 @@ defmodule Sobelow.TemplateBehaviorTest do
   end
 
   @tag :tmp_dir
-  test "nonprivate scans reuse a fresh version timestamp without contacting the service", %{
+  test "ordinary and private scans both leave SOBELOW_HOME untouched", %{
     tmp_dir: dir
   } do
     previous = System.get_env("SOBELOW_HOME")
@@ -136,10 +136,7 @@ defmodule Sobelow.TemplateBehaviorTest do
         else: System.delete_env("SOBELOW_HOME")
     end)
 
-    timestamp = DateTime.utc_now() |> DateTime.to_unix()
-    File.write!(Sobelow.version_check_file(), "sobelow-#{timestamp}")
-    {stdout, stderr} = scan_io("basic", private: false)
-    assert Jason.decode!(stdout)["total_findings"] > 0
-    refute stderr =~ "Checking Sobelow version"
+    assert scan("basic") == scan("basic", private: true)
+    assert File.ls!(dir) == []
   end
 end

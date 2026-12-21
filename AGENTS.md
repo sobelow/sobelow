@@ -11,24 +11,21 @@ Sobelow is a security-focused static analyser for Elixir and Phoenix. It parses
 source to AST with `Code.string_to_quoted/2`, walks it with `Macro.prewalk/3`
 looking for known-dangerous shapes, and reports findings with a confidence level.
 
-Both command-line entry points default to `next`. Keep `--engine legacy` as the fallback.
-
-- `mix sobelow` — the Mix task (`lib/mix/tasks/sobelow.ex`)
-- an escript — same module, via `main/1`
-
-`Sobelow.scan/1` runs the isolated engine directly. `Sobelow.run/0` retains
-the legacy environment and named collectors. Test unflagged invocations and
-the explicit fallback. See `guides/CUTOVER.md` for the qualification commands.
+The Mix task and escript share `Mix.Tasks.Sobelow.execute/1`. It constructs
+an explicit request, calls `Sobelow.scan/1` and renders the returned report.
+Keep process exit in the outer CLI. The only scanner accepts `--engine next`
+as a compatibility spelling. A request for `--engine legacy` must fail before
+any scan or write. Use an independent build to check for regressions. See
+[the qualification guide](tools/compatibility/README.md).
 
 ## Layout
 
 ```
 lib/
   mix/tasks/sobelow.ex      CLI: option parsing, .sobelow-conf merge, dispatch
-  sobelow.ex                Public facade, library scan API and legacy reporting options
+  sobelow.ex                Public facade, library scan API and rule metadata
   sobelow/
-    scanner.ex              Legacy phases, worker lifecycle, output and exit status
-    cli.ex                  Next CLI output, baseline creation and process exit
+    cli.ex                  CLI actions, request construction and output
     request.ex, report.ex   Validated library input, coverage and CI decisions
     comparison.ex           Versioned evidence and suppression changes
     verification.ex         Host-owned task start, final check and handoff
@@ -44,12 +41,11 @@ lib/
     incremental.ex          Opt-in dependency validation and function result reuse
     incremental/            Entry-file evidence and returned cache budget
     scan/cache.ex           Project-local storage shared by the two cache modes
-    render/                 Legacy fields, machine formats and versioned JSON
+    render/                 Field mapping, machine formats and versioned JSON
     scan.ex                 Scan-local cache, settings, diagnostics and statistics
     scan/source_tree.ex     Source enumeration, cycle detection and unreadable paths
     scan/discovery.ex       File/module metadata and router selection
     skip_file.ex            Skip-file loading, sorting and persistence
-    version_check.ex        Optional version notification, cache and HTTP boundary
     parse.ex                Compatible entry points for shared AST helpers
     parse/source.ex         Source loading, skip comments and parse diagnostics
     parse/metadata.ex       Definition/module metadata and pipeline skip association
@@ -57,12 +53,9 @@ lib/
     parse/variables.ex      Tainted arguments, function parameters and locations
     parse/template.ex       EEx/HEEx expressions and render assignments
     print.ex                Human-readable output and confidence grading
-    finding.ex              %Finding{} struct, fingerprints, legacy macro entry point
+    finding.ex              %Finding{} struct, fingerprints, external macro entry point
     finding/definition.ex   Macro shared by built-in checks
     finding_type.ex         Category definition macro
-    finding_log.ex          Legacy collector and renderer adapters
-    meta_log.ex             Template state
-    fingerprint.ex          Skip-list state
     config.ex               Config-file category + config parsing helpers
     <category>.ex           Category module (XSS, SQL, Traversal, RCE, ...)
     <category>/<check>.ex   Individual check
@@ -113,7 +106,7 @@ is a breaking change for downstream users and belongs in its own PR.
 ## Adding a check
 
 A check sets two attributes, calls `use Sobelow.Finding.Definition`, and
-implements `findings/N` and a compatible `run/N` wrapper. This example follows
+implements `findings/N`. This example follows
 `lib/sobelow/traversal/send_file.ex`.
 
 ```elixir
@@ -135,10 +128,6 @@ defmodule Sobelow.Traversal.SendFile do
 
   alias Sobelow.Parse.Flow
 
-  @doc "Send findings about file responses to the legacy collector."
-  @spec run(Macro.t(), map()) :: :ok
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Macro.t(), map()) :: [Finding.t()]
   def findings(fun, meta_file) do
@@ -158,19 +147,17 @@ defmodule Sobelow.Traversal.SendFile do
 end
 ```
 
-`use Sobelow.Finding.Definition` aliases `Finding`, `Parse`, `Print`, and `Utils`
+`use Sobelow.Finding.Definition` aliases `Finding`, `Parse` and `Utils`
 and defines `details/0`, `id/0`, and `rule/0`. External checks can still call
 `use Sobelow.Finding`. Built-in checks use the definition module to avoid
 a compile-time dependency on the runtime scanner.
 
-**Use the same inputs for `run/N` and `findings/N`.** The parent category
-controls legacy invocation. Match its existing arity and the registered input
-kind. Most function checks take a definition and metadata. TLS checks take
-three arguments. XSS checks registered as `:render` implement both arities.
-`findings/4` receives the definition, metadata, root and controller name
-(or `nil` outside controllers). `findings/1` receives an external template's
-metadata once, including `meta.ast`. Keep `run/4` and `run/1` as legacy
-wrappers. The isolated engine expects a list of `%Sobelow.Finding{}` values.
+**Match the arity to the registered input kind.** Return a list of
+`%Sobelow.Finding{}` values. Most function checks take a definition and
+metadata. TLS checks take three arguments. Checks registered as `:render`
+implement both arities. `findings/4` receives the definition, metadata,
+root and controller name (or `nil` outside controllers). `findings/1`
+receives an external template's metadata once, including `meta.ast`.
 
 The index passed to `Parse.get_fun_vars_and_meta/3,4` is the zero-based position of
 the tainted argument in the function being flagged. Note the comment above
@@ -195,7 +182,7 @@ Add the check name to its ordered group in `Sobelow.Registry`. For example,
 kind and use `{:function, index}` for a fixed zero-based argument position.
 For checks that examine multiple positions, set `argument` on each finding.
 Use `{:function, index, :project}` for a function check that also implements
-`project_findings(files)`. Both engines invoke this phase once per selected
+`project_findings(files)`. Sobelow invokes this phase once per selected
 project with the eligible inputs. Reuse the cached AST and lexical index.
 Return findings with the original site, scope, call and argument. Use
 `identity_variable` if the display variable includes a changing line number.
@@ -235,7 +222,7 @@ enclosing function's parameters (or `conn.params`), i.e. plausibly user-controll
 
 The common idiom is to pin `:low` outside controllers and let it grade inside them.
 
-The next engine applies `Sobelow.Evidence` to function results. The default
+The engine applies `Sobelow.Evidence` to function results. The default
 `confidence_policy/1` returns `:infer`, allowing a request path to promote a
 finding. A rule can override it to return `:ceiling` when context caps
 confidence, as in `XSS.SendResp`, or `:rule` when it grades a separate condition, as
@@ -252,13 +239,12 @@ These are the invariants the crash-class bug fixes established. Preserve them.
 
 - **A single bad file must never abort a scan.** `Parse.ast/1` returns `{}` for
   unparseable sources, and `Parse.get_meta_template_funs/1` returns empty metadata
-  for unparseable templates — unless `--strict` is set, which is the only mode
-  allowed to `System.halt/1` on a parse failure.
-- **Never `System.halt/1` from a check.** Only the CLI layer and `--strict` may halt.
-- **Never fail a scan over auxiliary state.** A corrupt version-check cache, an
-  unwritable `~/.sobelow`, or a missing `deps/` directory must degrade quietly.
-  A security tool that exits 0 without scanning is worse than one that reports
-  nothing at all.
+  for unparseable templates. Keep processing other files and record diagnostics.
+- **Never halt from a check.** A strict partial scan renders available results
+  and returns status 2. Empty and failed scans also return 2. Only the Mix
+  task or escript may translate a decision into process exit.
+- A missing `deps/` directory must degrade quietly. Missing optional data
+  cannot justify reporting success for a scan that examined no inputs.
 - **Prefer total functions over pattern matches that assume success.** Several past
   bugs were `{a, b} = some_call()` where `some_call()` had a scalar fallback.
 
@@ -326,14 +312,13 @@ when changing review behavior.
   decoded JSON report. Helpers: `findings/1`, `finding_modules/1`,
   `findings_for/2`, `scan_io/2` for raw stdout/stderr, `temp_fixture_file/3` for
   files that must not be committed in a broken state.
-- The shared fixture harness runs the isolated scan before the fallback can
-  write skips. It compares occurrences, hashes, paths and JSON, and checks
-  the evidence for changed grades. For an intentional difference, use
-  `Sobelow.scan/1` and an explicit fallback invocation and assert the delta.
-- These tests must be `async: false` — the scan pipeline uses named processes and
-  application env. Isolated scans also have a concurrent-request stress test.
-  Run the standalone smoke script separately because some ExUnit cases
-  temporarily add files under the shared fixture roots.
+- `scan_report/2` returns the report from the actual CLI invocation.
+  `scan_result/2` returns `{report, stdout, stderr}`. For decisions without I/O,
+  call `Sobelow.scan/1` directly. Check source locations, evidence and hashes
+  on representative fixtures. Keep the release captures independent.
+- Run tests that edit shared fixture roots or capture stderr with `async: false`.
+  Run the escript smoke script separately. The engine itself supports
+  concurrent requests, covered by `test/e2e/engine_test.exs`.
 - Unit: single-file fixtures under `test/fixtures/<check>/` exercising the check's
   parsing helpers directly. See `test/config/csrf_test.exs`.
 

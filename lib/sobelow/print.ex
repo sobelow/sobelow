@@ -1,58 +1,6 @@
 defmodule Sobelow.Print do
   @moduledoc false
-  alias Sobelow.{Finding, Parse}
-  alias Sobelow.Render.Fields
-
-  @doc """
-  Forward rule results to the legacy collector without the isolated engine's evidence
-  annotations.
-  """
-  @spec add_findings([Sobelow.Finding.t()], module() | nil) :: :ok
-  def add_findings(findings, rule \\ nil) do
-    # The legacy collector predates the structured evidence basis.
-    Enum.each(findings, fn finding ->
-      add_finding(%{finding | rule: rule || finding.rule, evidence: nil})
-    end)
-  end
-
-  @doc "Fingerprint and route one finding, omitting inline suppressions."
-  @spec add_finding(Sobelow.Finding.t()) :: :ok | nil
-  def add_finding(%Finding{suppression: :inline}), do: :ok
-
-  def add_finding(%Finding{} = finding) do
-    finding = Finding.fetch_fingerprint(finding)
-
-    case Sobelow.format() do
-      "json" ->
-        log_json_finding(finding)
-
-      "txt" ->
-        Sobelow.log_finding(finding, Fields.headers(finding))
-
-      "compact" ->
-        log_compact_finding(finding)
-
-      "flycheck" ->
-        log_flycheck_finding(finding)
-
-      _ ->
-        Sobelow.log_finding(finding)
-    end
-  end
-
-  @doc "Print a finding with the default location and function headers."
-  @spec do_print_finding_metadata(Sobelow.Finding.t()) :: :ok
-  def do_print_finding_metadata(%Finding{} = finding) do
-    do_print_custom_finding_metadata(finding, nil)
-  end
-
-  @doc "Print the supplied headers, falling back to the default block only for nil."
-  @spec do_print_custom_finding_metadata(Sobelow.Finding.t(), [String.t()] | nil) :: :ok
-  def do_print_custom_finding_metadata(%Finding{} = finding, headers) do
-    finding
-    |> text(headers, Sobelow.Scan.normalized_root(), Sobelow.get_env(:verbose))
-    |> IO.puts()
-  end
+  alias Sobelow.Parse
 
   @doc "Render a text finding with optional source context and trace locations."
   @spec text(Sobelow.Finding.t(), [String.t()] | nil, Path.t(), boolean() | nil) :: String.t()
@@ -100,28 +48,6 @@ defmodule Sobelow.Print do
   @spec flycheck(Sobelow.Finding.t()) :: String.t()
   def flycheck(finding), do: "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
 
-  @doc "Log the finding and print its compact line when visible."
-  @spec log_compact_finding(Sobelow.Finding.t()) :: :ok | nil
-  def log_compact_finding(%Finding{} = finding), do: log_line(finding, &compact/1)
-
-  @doc "Log the finding and print its Flycheck line when visible."
-  @spec log_flycheck_finding(Sobelow.Finding.t()) :: :ok | nil
-  def log_flycheck_finding(%Finding{} = finding), do: log_line(finding, &flycheck/1)
-
-  defp log_line(finding, render) do
-    Sobelow.log_finding(finding)
-
-    if Sobelow.loggable?(finding, finding.confidence) do
-      IO.puts(render.(finding))
-    end
-  end
-
-  @doc "Record the original JSON fields alongside the finding."
-  @spec log_json_finding(Sobelow.Finding.t()) :: :ok | nil
-  def log_json_finding(%Finding{} = finding) do
-    Sobelow.log_finding(Fields.json(finding), finding)
-  end
-
   @doc "Combine the type with its color-coded confidence label."
   @spec finding_header(String.t(), Sobelow.Finding.confidence()) :: String.t()
   def finding_header(type, severity) do
@@ -143,23 +69,6 @@ defmodule Sobelow.Print do
 
   def finding_line(finding) do
     "Line: #{Parse.get_fun_line(finding)}"
-  end
-
-  @doc "Print function metadata only when the enclosing definition has a name."
-  @spec maybe_print_finding_fun_metadata(Macro.t(), non_neg_integer() | String.t()) :: :ok | nil
-  def maybe_print_finding_fun_metadata("", _), do: nil
-
-  def maybe_print_finding_fun_metadata(fun_name, line_no),
-    do: print_finding_fun_metadata(fun_name, line_no)
-
-  @doc "Print the enclosing function and its definition line."
-  @spec print_finding_fun_metadata(Macro.t(), non_neg_integer() | String.t()) :: :ok
-  def print_finding_fun_metadata({:unquote, _, _} = fun_name, line_no) do
-    print_finding_fun_metadata(Macro.to_string(fun_name), line_no)
-  end
-
-  def print_finding_fun_metadata(fun_name, line_no) do
-    finding_fun_metadata(fun_name, line_no) |> IO.puts()
   end
 
   @doc "Format a definition label, preserving quoted function names."
@@ -195,14 +104,6 @@ defmodule Sobelow.Print do
   @spec finding_break() :: String.t()
   def finding_break do
     "\n-----------------------------------------------\n"
-  end
-
-  @doc "Print source and trace context only when verbose output is enabled."
-  @spec maybe_print_code(Macro.t(), Macro.t(), [[Sobelow.Finding.location()]]) :: :ok | nil
-  def maybe_print_code(fun, finding, flows \\ []) do
-    if Sobelow.get_env(:verbose) do
-      Enum.each(code_lines(fun, finding, flows, Sobelow.Scan.normalized_root()), &IO.puts/1)
-    end
   end
 
   defp code_lines(fun, finding, flows, root) do
@@ -263,12 +164,6 @@ defmodule Sobelow.Print do
       Enum.member?(sevs, :medium) -> :medium
       true -> :low
     end
-  end
-
-  @doc "Print the highlighted source snippet when one is available."
-  @spec print_code(Macro.t(), Macro.t()) :: :ok | nil
-  def print_code(fun, find) do
-    if code = snippet(fun, find), do: IO.puts(code)
   end
 
   defp snippet(nil, nil), do: nil

@@ -18,10 +18,6 @@ defmodule Sobelow.Traversal.SendFile do
 
   alias Sobelow.Parse.Flow
 
-  @doc "Send findings about file responses to the legacy collector."
-  @spec run(Macro.t(), map()) :: :ok
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do

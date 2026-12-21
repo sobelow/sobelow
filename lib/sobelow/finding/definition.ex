@@ -5,7 +5,6 @@ defmodule Sobelow.Finding.Definition do
     quote do
       alias Sobelow.Finding
       alias Sobelow.Parse
-      alias Sobelow.Print
       alias Sobelow.Utils
 
       @doc "Return the rule help used by the CLI and SARIF."

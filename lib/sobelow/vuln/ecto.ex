@@ -18,10 +18,6 @@ defmodule Sobelow.Vuln.Ecto do
 
   @vuln_vsn ["2.2.0"]
 
-  @doc "Report a matching ecto version through the legacy collector."
-  @spec run(Path.t()) :: :ok
-  def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
