@@ -44,7 +44,7 @@ defmodule Sobelow.Report do
   @typedoc "Coverage of the selected checks and their inputs."
   @type status :: :complete | :partial | :empty | :failed
 
-  @typedoc "atom() completed scan, including results below the display threshold."
+  @typedoc "A completed scan, including results below the display threshold."
   @type t :: %__MODULE__{
           root: Path.t(),
           status: status(),
