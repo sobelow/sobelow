@@ -27,6 +27,10 @@ defmodule Sobelow.Parse.UncheckedTerms do
   # The rule runs once, after file selection. Reuse the prepared contexts
   # and the cached AST. Projects without a relevant decoder need neither a
   # project index nor diagnostics for unrelated request handlers.
+  @doc """
+  Group observed handoffs by original decoder, retaining caller and suppression information.
+  """
+  @spec project_handoffs([map()]) :: [{Macro.t(), map(), String.t(), non_neg_integer()}]
   def project_handoffs(files) do
     if Enum.any?(files, fn file -> protected(file, false, &decoder_file?/1) end) do
       entries = Enum.flat_map(files, fn file -> protected(file, [], &definitions/1) end)
@@ -102,10 +106,14 @@ defmodule Sobelow.Parse.UncheckedTerms do
     end)
   end
 
+  @doc "Check whether a definition contains a recognized decoder call."
+  @spec decoder?(Macro.t()) :: boolean()
   def decoder?(fun), do: map_size(decoders(fun)) > 0
 
   # Check syntax before invoking scoped call resolution. This also covers
   # imports, escaped identifiers, aliases and pipes without matching comments.
+  @doc "Identify syntax that warrants checking for a decoder in a file."
+  @spec candidate?(Macro.t()) :: boolean()
   def candidate?({:non_executable_binary_to_term, _, _}), do: true
   def candidate?({{:., _, [_, :non_executable_binary_to_term]}, _, _}), do: true
   def candidate?(_), do: false

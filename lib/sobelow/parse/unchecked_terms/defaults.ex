@@ -5,6 +5,11 @@ defmodule Sobelow.Parse.UncheckedTerms.Defaults do
   alias Sobelow.Parse.Propagation
   alias Sobelow.Parse.UncheckedTerms.Reachability
 
+  @doc """
+  Resolve omitted arguments in their declaration scope and align them with supplied values.
+  """
+  @spec arguments(Propagation.clause(), list(), Propagation.project(), (map() -> map())) ::
+          {:ok, list()} | :unknown
   def arguments({_, [], _}, values, _, _), do: {:ok, values}
 
   def arguments({_, defaults, declaration}, values, project, unpack) do

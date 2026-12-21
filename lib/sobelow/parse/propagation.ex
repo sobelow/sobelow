@@ -5,20 +5,42 @@ defmodule Sobelow.Parse.Propagation do
   alias Sobelow.Parse.Metadata
   alias Sobelow.Parse.Propagation.Eval
 
+  @type owner :: [atom()] | [{:defimpl, Path.t(), keyword()}]
+  @type signature :: {owner(), atom(), non_neg_integer()}
+  @type clause :: {map(), [Macro.t()], map()}
+  @type project :: %{
+          optional(:live) => MapSet.t() | :all,
+          functions: %{optional(signature()) => [clause()]},
+          unresolved_defaults: MapSet.t()
+        }
+  @type result :: %{
+          returns: list(),
+          consumers: [{Macro.t(), list(), map()}],
+          truncated: MapSet.t()
+        }
+
   # A scan supplies only its eligible sources. Identity includes the full literal
   # module path and *call* arity; neither a BEAM lookup nor macro expansion occurs.
+  @doc "Index the supplied sources by literal module path, function and call arity."
+  @spec index([{Macro.t(), Path.t()}]) :: project()
   def index(sources) do
     sources |> Enum.flat_map(fn {ast, file} -> entries(ast, file) end) |> build()
   end
 
   # Keep declaration scopes and original nodes available to analyses that
   # attach their own seed, skip and reporting policies to the same index.
+  @doc "Collect definitions and declarations with the lexical scopes of the file."
+  @spec entries(Macro.t(), Path.t()) :: [map()]
   def entries(ast, file) do
     entries(ast, file, Lexical.function_scopes(ast, project_modules: true))
   end
 
+  @doc "Collect declarations using an existing per-function scope index."
+  @spec entries(Macro.t(), Path.t(), map()) :: [map()]
   def entries(ast, file, scopes), do: definitions(ast, [], file, scopes)
 
+  @doc "Fill omitted optional parameters from the right while preserving required arguments."
+  @spec align_arguments([Macro.t()], list(), list()) :: list()
   def align_arguments(params, arguments, defaults) do
     # Walk backwards. Omitted defaults are the rightmost optional
     # parameters, and required parameters always consume an argument.
@@ -35,6 +57,8 @@ defmodule Sobelow.Parse.Propagation do
 
   # Most callers can consume only literal defaults. The ETF evaluator also
   # inspects omitted expressions in the declaration's own lexical scope.
+  @doc "Group clauses by callable arity and retain unresolved or deferred defaults."
+  @spec build([map()], :literal | :defer_defaults) :: project()
   def build(entries, mode \\ :literal) do
     declarations =
       entries
@@ -78,6 +102,10 @@ defmodule Sobelow.Parse.Propagation do
     }
   end
 
+  @doc """
+  Propagate supplied values and return possible results, consumers and reasons for truncation.
+  """
+  @spec run(project(), signature(), list(), keyword()) :: result()
   def run(project, signature, arguments, opts \\ []) do
     Eval.run(project, signature, arguments, opts)
   end
