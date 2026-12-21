@@ -298,6 +298,7 @@ defmodule Mix.Tasks.Sobelow do
     end
   end
 
+  @spec fail(String.t()) :: no_return()
   defp fail(message) do
     if Code.ensure_loaded?(Mix) do
       Mix.raise(message)

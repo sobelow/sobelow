@@ -155,7 +155,6 @@ defmodule Sobelow.Config.CSWH do
     end
   end
 
-  defp socket_finding(nil, _, _), do: nil
   defp socket_finding({false, _}, _, _), do: nil
 
   defp socket_finding({true, confidence}, socket, endpoint) do
