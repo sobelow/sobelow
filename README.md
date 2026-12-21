@@ -440,10 +440,11 @@ Elixir/OTP entry; other entries run `mix test`. `mix test.all` checks formatting
 compiler warnings, dependencies and Credo, and does not run the tests.
 
 On Elixir 1.20 / OTP 29, run `mix deps.get` and then
-`MIX_ENV=test mix plumbline.ci` to reproduce the **Plumbline Tested** check.
-It enforces a separate 97% native coverage floor, checks for compile-connected
-cycles and verifies the public API and scan decision contracts. See the
-[contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md#plumbline-tested)
+`MIX_ENV=test mix plumbline.ci` to reproduce **Plumbline level 5 (Type checked)**.
+CI requires Doctor and Dialyzer to pass alongside the 97% native coverage
+floor, compile-connected cycle checks, public API contracts and scan decision
+scenarios. See the
+[contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md#plumbline-type-checked)
 for focused commands and how CI protects the standard.
 
 Coverage excludes the test harness, the deprecated documentation-only

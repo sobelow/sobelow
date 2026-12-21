@@ -8,7 +8,7 @@ test matrix, compatibility floor and contribution conventions, see
 
 | Goal | Start here |
 | --- | --- |
-| Reproduce the code quality gate or diagnose a failed contract | [Plumbline Tested](#plumbline-tested) |
+| Reproduce the code quality gate or diagnose a failed contract | [Plumbline Type checked](#plumbline-type-checked) |
 | Understand scan phases, evidence, review identity and reuse | [Engine design](ENGINE.md) |
 | Migrate to the default engine or check the fallback | [Migration guide](CUTOVER.md) and [comparison results](COMPARISON.md) |
 | Compare scanner builds or replay earlier revisions | [Compatibility tools](../tools/compatibility/README.md) |
@@ -22,7 +22,7 @@ test matrix, compatibility floor and contribution conventions, see
 | Check feedback and fresh verification on a project | [Project qualification](../tools/compatibility/README.md#qualify-a-project) |
 | Compare local models on synthetic edits | [Agent evaluation](../tools/evaluation/README.md) |
 
-## Plumbline Tested
+## Plumbline Type checked
 
 Use Elixir 1.20 and OTP 29. Fetch all dependencies so the unused-lock check
 can see the development tools. Run the full assessment after focused edits.
@@ -31,15 +31,25 @@ can see the development tools. Run the full assessment after focused edits.
 mix deps.get --check-locked
 MIX_ENV=test mix plumbline.behavior --scenario exact_match
 MIX_ENV=test mix plumbline --only api
+MIX_ENV=test mix doctor --config-file deps/plumbline/priv/doctor.exs --failed --raise
+MIX_ENV=test mix dialyzer --list-unused-filters
 MIX_ENV=test mix plumbline.ci
 MIX_ENV=test mix plumbline --report
 ```
 
-The [CI job](../.github/workflows/elixir.yml) runs on pull requests and
-pushes to `main`. Tested requires a clean build, formatting, no unused
-lock entries, no compile-connected cycles, strict Credo, Plumbline's Credo
-checks and at least 97% native line coverage. The matrix separately enforces
-98% with ExCoveralls. Doctor and Dialyzer report progress above Tested.
+The [CI job](../.github/workflows/elixir.yml) requires **level 5 (Type checked)**
+on pull requests and pushes to `main`. Both the protected level in the lock
+and the level measured against the current checkout must reach level 5.
+
+- **Build and Readable** require a clean build, formatting, no unused lock
+  entries, no compile-connected cycles, strict Credo and Plumbline's Credo checks.
+- **Tested** requires passing tests and at least 97% native line coverage.
+  The matrix separately enforces 98% with ExCoveralls.
+- **Documented** requires Doctor's full module documentation, function
+  documentation, typespec and struct type checks. Add docs and specs with
+  new functions. Check links in public types with `MIX_ENV=dev mix docs --warnings-as-errors`.
+- **Type checked** requires Dialyzer to pass with no unused warning filters.
+  The first run builds a persistent lookup table for the toolchain and dependencies.
 
 [Project checks](../.plumbline.exs) also verify usage rules, the public API
 of `Sobelow.Report`, `Sobelow.Rule` and `Sobelow.RulePack`, and all five
@@ -55,7 +65,7 @@ a decision scenario, add a test under `test/contracts/strength/` with the
 same `obligation` and `scenario` tags. Leave the primary proof intact.
 For an intentional contract change, arrange a reviewed transition with
 maintainers. Editing the lock alongside the contract will still fail CI.
-Use `MIX_ENV=test mix plumbline.lock --through tested` to preview the lock
+Use `MIX_ENV=test mix plumbline.lock --through type_checked` to preview the lock
 without writing it.
 
 ## Where new files belong

@@ -92,17 +92,19 @@ mix deps.get
 mix test                # unit + e2e
 mix test.all            # hex.audit, format, warnings-as-errors, unused deps, credo
 mix coveralls           # coverage report
-MIX_ENV=test mix plumbline.ci  # protected Tested standard on Elixir 1.20 / OTP 29
+MIX_ENV=test mix plumbline.ci  # level 5 (Type checked) on Elixir 1.20 / OTP 29
 ```
 
 CI runs the matrix in `.github/workflows/elixir.yml`. `mix credo --all --strict`
 runs on **every** matrix entry and must be clean; formatting and
 `--warnings-as-errors` are enforced on the newest Elixir only.
 
-Use a full `mix deps.get` for [Plumbline Tested](guides/README.md#plumbline-tested).
+Use a full `mix deps.get` for [Plumbline Type checked](guides/README.md#plumbline-type-checked).
 Keep both coverage checks green. ExCoveralls requires 98% and Plumbline
-requires 97% using native coverage. Preserve the approved contracts and
-`test/plumbline/standard.lock`. Do not regenerate them to clear a failure.
+requires 97% using native coverage. Add docs and specs alongside functions
+and give each struct a type. Resolve Dialyzer warnings and unused filters.
+Preserve the approved contracts and `test/plumbline/standard.lock`. Do not
+regenerate them to clear a failure.
 
 The minimum supported Elixir is declared in `mix.exs` (`elixir: "~> 1.12"`). Do not
 use syntax or stdlib functions newer than that floor without also raising it — that
@@ -133,9 +135,12 @@ defmodule Sobelow.Traversal.SendFile do
 
   alias Sobelow.Parse.Flow
 
+  @doc "Send findings about file responses to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -144,6 +149,8 @@ defmodule Sobelow.Traversal.SendFile do
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)
+  @doc "Find dynamic file paths in the third argument of `send_file`."
+  @spec parse_def(Macro.t()) :: Finding.definition()
   def parse_def(fun) do
     # index 2 == the `file` argument
     Parse.get_fun_vars_and_meta(fun, 2, :send_file, :Conn)
