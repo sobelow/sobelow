@@ -11,6 +11,10 @@ defmodule Sobelow.Scanner do
   alias Sobelow.SkipFile
   alias Sobelow.Vuln
 
+  @doc """
+  Serialize a legacy run, including named worker state, output and configured exit handling.
+  """
+  @spec run([module()], String.t()) :: :ok | nil
   def run(categories, version) do
     Scan.exclusive(fn ->
       project_root = Sobelow.get_env(:root) <> "/"
@@ -162,7 +166,7 @@ defmodule Sobelow.Scanner do
     exit_on = Sobelow.get_env(:exit_on)
     status = Sobelow.exit_status(exit_on, FindingLog.counts())
 
-    if exit_on && !is_nil(status) do
+    if exit_on do
       System.halt(status)
     end
   end

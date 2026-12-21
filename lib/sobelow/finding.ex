@@ -3,7 +3,7 @@ defmodule Sobelow.Finding do
 
   @type confidence :: :high | :medium | :low
   @type location :: {Path.t(), non_neg_integer(), non_neg_integer(), String.t()}
-  @type declaration :: {atom(), non_neg_integer()} | {String.t(), String.t()}
+  @type declaration :: {Macro.t(), non_neg_integer()} | {String.t(), String.t()}
   @type definition :: {[{Macro.t(), term()}], [atom()], declaration()}
 
   defstruct [
@@ -41,7 +41,7 @@ defmodule Sobelow.Finding do
           vuln_col_no: non_neg_integer() | nil,
           vuln_source: Macro.t(),
           fun_source: Macro.t(),
-          fun_name: atom() | String.t(),
+          fun_name: Macro.t(),
           fun_line_no: non_neg_integer() | String.t() | nil,
           fingerprint: String.t() | nil,
           legacy_fingerprint: String.t() | nil,

@@ -4,12 +4,19 @@ defmodule Sobelow.FindingLog do
   use GenServer
   alias Sobelow.Render.Machine
 
+  @type entry :: {String.t() | keyword() | nil, Sobelow.Finding.t(), [String.t()] | nil}
+  @type log :: %{high: [entry()], medium: [entry()], low: [entry()]}
+
+  @doc "Start the named collector for a legacy scan."
+  @spec start_link() :: GenServer.on_start()
   def start_link do
     GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
   end
 
   @batch_key {__MODULE__, :batch}
 
+  @doc "Buffer one worker's findings and flush them together when the outermost batch finishes."
+  @spec with_batch((-> result)) :: result when result: term()
   def with_batch(fun) do
     if Process.get(@batch_key) do
       fun.()
@@ -25,6 +32,11 @@ defmodule Sobelow.FindingLog do
     end
   end
 
+  @doc """
+  Record a graded finding, sharing the enclosing source across entries from the same
+  definition.
+  """
+  @spec add(entry(), Sobelow.Finding.confidence()) :: :ok
   def add({details, finding, metadata}, severity) do
     batch = Process.get(@batch_key) || %{entries: [], sources: %{}}
     source = finding.fun_source
@@ -52,7 +64,12 @@ defmodule Sobelow.FindingLog do
     :ok
   end
 
+  @doc "Return sorted entries grouped by confidence with the original function source restored."
+  @spec log() :: log()
   def log, do: read_log(true)
+
+  @doc "Read totals by confidence without copying findings to the caller."
+  @spec counts() :: %{high: non_neg_integer(), medium: non_neg_integer(), low: non_neg_integer()}
   def counts, do: GenServer.call(__MODULE__, :counts)
 
   defp read_log(sources?) do
@@ -66,8 +83,12 @@ defmodule Sobelow.FindingLog do
     end)
   end
 
+  @doc "Render the collected entries in the original JSON format."
+  @spec json(String.t()) :: String.t()
   def json(vsn), do: Machine.json(read_log(false), vsn)
 
+  @doc "Render the collected entries and scan diagnostics as SARIF."
+  @spec sarif(String.t()) :: String.t()
   def sarif(vsn) do
     Machine.sarif(
       read_log(false),
@@ -78,18 +99,28 @@ defmodule Sobelow.FindingLog do
     )
   end
 
+  @doc "Build the SARIF results array without its run metadata."
+  @spec sarif_results() :: [map()]
   def sarif_results, do: Machine.sarif_results(read_log(false), Sobelow.Scan.normalized_root())
 
+  @doc "Summarize the finding count or return nil for a clean scan."
+  @spec quiet() :: String.t() | nil
   def quiet, do: counts() |> Map.values() |> Enum.sum() |> Machine.quiet()
 
+  @doc "Format workflow annotations relative to the current GitHub workspace."
+  @spec github() :: String.t() | nil
   def github do
     workspace = System.get_env("GITHUB_WORKSPACE")
     base = if workspace in [nil, ""], do: File.cwd!(), else: Path.expand(workspace)
     Machine.github(read_log(false), Sobelow.Utils.get_root(), base)
   end
 
+  @doc "Convert quoted variable expressions into printable JSON values."
+  @spec format_json(term()) :: term()
   defdelegate format_json(data), to: Machine
 
+  @doc "Initialize empty confidence buckets and the shared source table."
+  @spec init(:ok) :: {:ok, map()}
   def init(:ok) do
     {:ok,
      %{
@@ -100,6 +131,7 @@ defmodule Sobelow.FindingLog do
      }}
   end
 
+  @spec handle_call(term(), GenServer.from(), map()) :: {:reply, term(), map()}
   def handle_call({:add_batch, batch}, _from, state) do
     {findings, counts} =
       Enum.reduce(Enum.reverse(batch.entries), {state.findings, state.counts}, fn {severity,
@@ -138,6 +170,7 @@ defmodule Sobelow.FindingLog do
   # Findings used to print as they arrived, which under parallel scanning is
   # whatever order the tasks happened to finish — the same project could produce
   # a different report on each run, defeating diffing between runs.
+  @spec print_txt() :: :ok
   def print_txt do
     %{high: highs, medium: meds, low: lows} = log()
 

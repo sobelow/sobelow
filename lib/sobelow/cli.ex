@@ -4,6 +4,11 @@ defmodule Sobelow.CLI do
   alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
   alias Sobelow.Parse.UncheckedTerms.Limits
 
+  @doc """
+  Route an isolated CLI action after validating write targets and explicit output options.
+  """
+  @spec run(map(), keyword(), Path.t(), {:ok, binary()} | {:error, atom()} | nil, Path.t() | nil) ::
+          :ok | :unknown_rule | nil
   def run(settings, opts, conf_file, snapshot, explicit_out) do
     validate_actions!(opts)
 
@@ -39,6 +44,8 @@ defmodule Sobelow.CLI do
     end
   end
 
+  @doc "Print text or JSON rule documentation without starting a scan."
+  @spec details(map()) :: :ok | :unknown_rule
   def details(%{details: name, format: format}) when format in ["json", "json-v2"] do
     case Sobelow.Registry.details(name) do
       nil ->
@@ -85,6 +92,7 @@ defmodule Sobelow.CLI do
   end
 
   @doc false
+  @spec request(map(), keyword()) :: Sobelow.Request.t()
   def request(settings, opts) do
     unknown = Enum.reject(settings.ignored, &Sobelow.Registry.lookup/1)
 
@@ -111,6 +119,10 @@ defmodule Sobelow.CLI do
     struct!(request, Keyword.take(opts, Limits.keys()))
   end
 
+  @doc """
+  Render one library scan, perform requested writes and halt the CLI on a nonzero decision.
+  """
+  @spec scan(map(), keyword()) :: nil
   def scan(settings, opts) do
     targets = validate_paths!(settings, opts)
 
@@ -230,6 +242,8 @@ defmodule Sobelow.CLI do
 
   # Launching Mix from an escript could load a different scanner or
   # execute a target's mix.exs. Compare the actual output of this scan.
+  @doc "Compare the current output with a regular file, ignoring JSON object key order."
+  @spec diff(Path.t(), binary()) :: :ok | nil
   def diff(target, bytes) do
     unless File.regular?(target),
       do: raise(ScanError, "Could not compare against #{target}. Expected a regular file.")

@@ -6,6 +6,8 @@ defmodule Sobelow.Render do
 
   @version Mix.Project.config()[:version]
 
+  @doc "Apply visibility and render a report in the requested format without rescanning."
+  @spec render(Sobelow.Report.t(), String.t(), keyword()) :: String.t() | nil
   def render(%Report{} = report, format, options) do
     visible = Report.visible(report)
     root = Utils.normalize_path(report.root)

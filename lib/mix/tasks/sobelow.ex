@@ -158,6 +158,10 @@ defmodule Mix.Tasks.Sobelow do
 
   # Only an escript owns its stdio and VM. Keep this mode separate from
   # option parsing, project configuration and the ordinary scan lifecycle.
+  @doc """
+  Dispatch escript arguments, including editor and agent modes that own the stdio connection.
+  """
+  @spec main([String.t()]) :: :ok | nil
   def main(["--lsp"]) do
     prepare_stdio()
     System.halt(Server.run(:user, :user))
@@ -196,6 +200,11 @@ defmodule Mix.Tasks.Sobelow do
     :logger.remove_handler(:default)
   end
 
+  @doc """
+  Merge command-line options with project settings and dispatch the selected scanner or
+  action.
+  """
+  @spec run([String.t()]) :: :ok | nil
   def run(argv) do
     # Mix ignores a task's return value. Request a nonzero exit without
     # adding a Mix exception or an ANSI prefix to a JSON response.
@@ -377,6 +386,10 @@ defmodule Mix.Tasks.Sobelow do
   # Useful for comparing the output of two different runs of Sobelow
   # coveralls-ignore-start
   # Developer-only external comparison, outside the instrumented scan pipeline.
+  @doc """
+  Run the legacy comparison in a child Mix process and display differences against the target.
+  """
+  @spec run_diff([String.t()]) :: :ok | nil
   def run_diff(argv) do
     {target, args} = diff_args(argv)
 
@@ -389,6 +402,7 @@ defmodule Mix.Tasks.Sobelow do
   # coveralls-ignore-stop
 
   @doc false
+  @spec diff_args([String.t()]) :: {Path.t() | nil, [String.t()]}
   def diff_args(argv), do: diff_args(argv, nil, [])
 
   # Dispatch already validated argv. A separated option value cannot start with
@@ -399,11 +413,14 @@ defmodule Mix.Tasks.Sobelow do
   defp diff_args([arg | rest], target, acc), do: diff_args(rest, target, [arg | acc])
   defp diff_args([], target, acc), do: {target, Enum.reverse(acc)}
 
+  @doc "Store a legacy scanner setting in the Sobelow application environment."
+  @spec set_env(atom(), term()) :: :ok
   def set_env(key, value) do
     Application.put_env(:sobelow, key, value)
   end
 
   @doc false
+  @spec read_config_file(Path.t()) :: {:ok, keyword()} | {:error, String.t()}
   def read_config_file(conf_file) do
     case Sobelow.IO.read_file(conf_file) do
       {:ok, contents} -> parse_config_file(conf_file, contents)
@@ -440,6 +457,7 @@ defmodule Mix.Tasks.Sobelow do
   # release up to v0.14.1 wrote `version: false` into the file that
   # `--save-config` generated, so warning about it would fire for a great many
   # existing projects that have nothing wrong with them.
+  @spec config_settings(Path.t()) :: keyword()
   def config_settings(conf_file) do
     case read_config_snapshot(conf_file) do
       {:ok, contents} -> config_settings(conf_file, contents)

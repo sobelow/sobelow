@@ -4,14 +4,20 @@ defmodule Sobelow.Utils do
   alias Sobelow.Parse
   alias Sobelow.Scan.{Inputs, SourceTree}
 
+  @doc "Recognize controller declarations from the module's use expressions."
+  @spec controller?([Macro.t()]) :: boolean()
   def controller?(uses) do
     has_use_type?(uses, :controller) or phoenix?(uses, :Controller)
   end
 
+  @doc "Recognize Phoenix routers from their direct or application-specific use declarations."
+  @spec router?([Macro.t()]) :: boolean()
   def router?(uses) do
     has_use_type?(uses, :router) or phoenix?(uses, :Router)
   end
 
+  @doc "Check for a Phoenix endpoint declaration."
+  @spec endpoint?([Macro.t()]) :: boolean()
   def endpoint?(uses), do: phoenix?(uses, :Endpoint)
 
   defp phoenix?(uses, module) do
@@ -21,6 +27,8 @@ defmodule Sobelow.Utils do
     end)
   end
 
+  @doc "Match the second argument of a use declaration against an application role."
+  @spec has_use_type?([Macro.t()], atom()) :: boolean()
   def has_use_type?([{:use, _, [_, type]} | _], type), do: true
   def has_use_type?([_ | t], type), do: has_use_type?(t, type)
   def has_use_type?(_, _), do: false
@@ -30,11 +38,13 @@ defmodule Sobelow.Utils do
 
       uses?(use_funs, [:Ecto, :Repo])
   """
+  @spec uses?([Macro.t()], [atom()]) :: boolean()
   def uses?(uses, module), do: references?(uses, :use, module)
 
   @doc """
   Whether `imports` contains an `import` of `module`, given as alias segments.
   """
+  @spec imports?([Macro.t()], [atom()]) :: boolean()
   def imports?(imports, module), do: references?(imports, :import, module)
 
   defp references?(nodes, kind, module) do
@@ -50,21 +60,32 @@ defmodule Sobelow.Utils do
   defp alias_of?([], _module), do: false
   defp alias_of?(aliases, module), do: Enum.take(module, -length(aliases)) == aliases
 
+  @doc "Expand a path and remove its leading slash for historical finding filenames."
+  @spec normalize_path(Path.t()) :: Path.t()
   def normalize_path(filename) do
     filename
     |> Path.expand("")
     |> String.replace_prefix("/", "")
   end
 
+  @doc "List selected Elixir sources under a root, excluding templates."
+  @spec all_files(Path.t(), Path.t()) :: [Path.t()]
   def all_files(filepath, _directory \\ "") do
     filepath |> SourceTree.list(templates: false) |> elem(0)
   end
 
+  @doc "List supported templates, treating a missing optional directory as empty."
+  @spec template_files(Path.t(), Path.t()) :: [Path.t()]
   def template_files(filepath, _directory \\ "") do
     filepath |> SourceTree.list(optional: true) |> elem(1)
   end
 
   # Setup Utils
+  @doc """
+  Read the project app name from quoted Mix configuration. Unresolved expressions can remain
+  as syntax.
+  """
+  @spec get_app_name(Path.t()) :: Macro.t()
   def get_app_name(filepath) do
     if Inputs.exists?(filepath) do
       ast = Parse.ast(filepath)
@@ -108,6 +129,8 @@ defmodule Sobelow.Utils do
     end
   end
 
+  @doc "Return the configured project root or an empty prefix when unset."
+  @spec get_root() :: Path.t()
   def get_root do
     root = Sobelow.get_env(:root)
     if is_nil(root), do: "", else: root

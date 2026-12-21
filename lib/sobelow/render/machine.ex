@@ -2,6 +2,8 @@ defmodule Sobelow.Render.Machine do
   @moduledoc false
   alias Sobelow.{Finding, Utils}
 
+  @doc "Encode confidence groups and the total finding count as legacy JSON."
+  @spec json(Sobelow.FindingLog.log(), String.t()) :: String.t()
   def json(log, vsn) do
     %{high: highs, medium: meds, low: lows} = log
     highs = normalize_json_log(highs)
@@ -18,6 +20,9 @@ defmodule Sobelow.Render.Machine do
     )
   end
 
+  @doc "Encode a SARIF run with built-in and custom rules, diagnostics and execution status."
+  @spec sarif(Sobelow.FindingLog.log(), String.t(), Path.t(), [map()], boolean(), [map()]) ::
+          String.t()
   def sarif(log, vsn, root, diagnostics, success, custom_rules \\ []) do
     Jason.encode!(
       %{
@@ -57,6 +62,8 @@ defmodule Sobelow.Render.Machine do
     [%{executionSuccessful: success, toolExecutionNotifications: notifications}]
   end
 
+  @doc "Convert the three confidence groups into SARIF results with relative source locations."
+  @spec sarif_results(Sobelow.FindingLog.log(), Path.t()) :: [map()]
   def sarif_results(log, root) do
     %{high: highs, medium: meds, low: lows} = log
 
@@ -68,6 +75,8 @@ defmodule Sobelow.Render.Machine do
       Enum.map(meds, &format_sarif(&1, root)) ++ Enum.map(lows, &format_sarif(&1, root))
   end
 
+  @doc "Return a short count message, remaining silent for zero findings."
+  @spec quiet(non_neg_integer()) :: String.t() | nil
   def quiet(total) do
     findings = if total > 1, do: "findings", else: "finding"
 
@@ -76,6 +85,8 @@ defmodule Sobelow.Render.Machine do
     end
   end
 
+  @doc "Sort and escape GitHub annotations, rewriting paths relative to the workspace."
+  @spec github(Sobelow.FindingLog.log(), Path.t(), Path.t()) :: String.t() | nil
   def github(log, project_root, base) do
     %{high: highs, medium: meds, low: lows} = log
     paths = {Utils.normalize_path(project_root), project_root, base}
@@ -159,6 +170,11 @@ defmodule Sobelow.Render.Machine do
 
   # Location first, so a report reads in file order. The fingerprint is a final
   # tiebreaker so that two findings sharing a location still sort stably.
+  @doc """
+  Order entries by location, type and fingerprint so worker completion order cannot change the
+  report.
+  """
+  @spec sort_findings([entry]) :: [entry] when entry: tuple()
   def sort_findings(findings) do
     Enum.sort_by(findings, fn entry ->
       finding = elem(entry, 1)
@@ -166,6 +182,8 @@ defmodule Sobelow.Render.Machine do
     end)
   end
 
+  @doc "Walk printable data, converting quoted variable tuples to their source representation."
+  @spec format_json(term()) :: term()
   def format_json(map) when is_map(map) do
     map |> Enum.map(fn {k, v} -> {k, format_json(v)} end) |> Enum.into(%{})
   end

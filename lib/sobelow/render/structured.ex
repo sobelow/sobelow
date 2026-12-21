@@ -5,6 +5,8 @@ defmodule Sobelow.Render.Structured do
 
   # Explicit field selection keeps AST, snippets, literal values and the
   # caller's incremental cache out of serialized reports.
+  @doc "Encode the versioned report using only the selected public fields and visible findings."
+  @spec json(Sobelow.Report.t(), [Sobelow.Finding.t()], String.t()) :: String.t()
   def json(report, visible, version) do
     prefixes = Identity.prefixes(report.root)
 
