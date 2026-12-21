@@ -13,10 +13,12 @@ defmodule Sobelow.Baseline do
   Export all unsuppressed findings from a complete report, including findings
   below the display threshold. Supply a nonempty `:owner` and `:reason`.
   Optional `:expires` is the first inactive UTC date in ISO 8601 format.
+  Invalid reviews and incomplete scans return a `Sobelow.ScanError`.
+  JSON encoding errors are returned unchanged.
   """
   @spec export(Sobelow.Report.t(), keyword()) ::
           {:ok, String.t()}
-          | {:error, Sobelow.ScanError.t() | Jason.EncodeError.t() | %Protocol.UndefinedError{}}
+          | {:error, Exception.t()}
   def export(%{status: :complete} = report, options) do
     review = %{
       "owner" => options[:owner],

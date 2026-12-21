@@ -28,6 +28,7 @@ defmodule Sobelow.Verification do
   @opaque t :: %__MODULE__{}
 
   @doc "Capture the starting state. An invalid start returns an inconclusive result."
+  @spec start(keyword()) :: {:ok, t()} | {:error, Result.t()}
   def start(opts) do
     with {:ok, request, threshold} <- settings(opts),
          {:ok, first} <- Capture.scan(request) do
@@ -42,6 +43,12 @@ defmodule Sobelow.Verification do
   end
 
   @doc false
+  @spec initial(term()) :: Capture.t() | nil
+  def initial(%__MODULE__{initial: initial}), do: initial
+  def initial(_), do: nil
+
+  @doc false
+  @spec settings(keyword()) :: {:ok, Request.t(), Request.level()} | {:error, Result.t()}
   def settings(opts) do
     true = Keyword.keyword?(opts) and length(opts) == length(Enum.uniq(Keyword.keys(opts)))
     {threshold, options} = Keyword.pop(opts, :new_finding_threshold, :low)
@@ -82,6 +89,9 @@ defmodule Sobelow.Verification do
   value separately from the scan decision. If the callback raises, the final
   scan still runs and the exception propagates. A failed start skips the callback.
   """
+  @spec run(keyword(), (-> value) | (t() -> value)) ::
+          {:ok, value, Result.t()} | {:error, Result.t()}
+        when value: term()
   def run(opts, work) when is_function(work, 0), do: run(opts, fn _ -> work.() end)
 
   def run(opts, work) when is_function(work, 1) do
@@ -100,6 +110,7 @@ defmodule Sobelow.Verification do
   end
 
   @doc "Run the mandatory completion scan, independent of any agent requests."
+  @spec finish(t()) :: Result.t()
   def finish(task) do
     case refresh(task) do
       {:ok, scan} -> evaluate(task, scan)
@@ -108,12 +119,14 @@ defmodule Sobelow.Verification do
   end
 
   @doc false
+  @spec refresh(t()) :: {:ok, Capture.t()} | {:error, Result.t()}
   def refresh(task) do
     with {:ok, request} <- settings_for(task), do: Capture.scan(request)
   end
 
   # Only the read-only feedback loop can supply a previous incremental cache.
   @doc false
+  @spec feedback(t(), Feedback.cache(), non_neg_integer()) :: Feedback.result()
   def feedback(task, cache, limit) do
     with {:ok, request} <- settings_for(task) do
       Feedback.scan(request, elem(task.binding, 0), cache, limit)
@@ -126,6 +139,7 @@ defmodule Sobelow.Verification do
   defp settings_for(_), do: error(:policy_changed)
 
   @doc false
+  @spec evaluate(t(), Capture.t()) :: Result.t()
   def evaluate(task, current) do
     before = task.initial
 
@@ -152,6 +166,11 @@ defmodule Sobelow.Verification do
   # Evaluate the entire comparison before filtering or paging for a tool.
   # Only comparisons from the task's own start may use this policy.
   @doc false
+  @spec advisory(t(), map(), map()) :: %{
+          advisory: true,
+          decision: :pass | :needs_review,
+          reasons: [atom()]
+        }
   def advisory(task, diff, current_skips) do
     reasons = reasons(diff, task.threshold, task.initial.skips != current_skips)
     decision = if reasons == [], do: :pass, else: :needs_review
@@ -183,6 +202,7 @@ defmodule Sobelow.Verification do
   Check that this decision still describes the same task, policy and inputs.
   Call at the point of use if the host retained a completion result.
   """
+  @spec confirm(t(), Result.t()) :: Result.t()
   def confirm(
         %__MODULE__{binding: {ref, request, threshold}, request: request, threshold: threshold} =
           task,
@@ -197,6 +217,7 @@ defmodule Sobelow.Verification do
   def confirm(_, _), do: Result.inconclusive(:wrong_task)
 
   @doc "A bounded, JSON-ready summary suitable for a task completion hook."
+  @spec summary(Result.t()) :: map()
   defdelegate summary(result), to: Result
 
   defp error(reason), do: {:error, Result.inconclusive(reason)}

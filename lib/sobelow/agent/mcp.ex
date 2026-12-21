@@ -3,6 +3,8 @@ defmodule Sobelow.Agent.MCP do
 
   alias Sobelow.Agent
 
+  @type phase :: :new | :initializing | :ready
+
   @info %{name: "sobelow", version: Mix.Project.config()[:version]}
   @capabilities %{tools: %{}}
   @instructions "Read-only Sobelow tools. Use sobelow_changes after edits. The host owns completion and approvals."
@@ -15,6 +17,10 @@ defmodule Sobelow.Agent.MCP do
 
   # A stdio connection has one host-selected workspace. No client roots,
   # project configuration, sampling or client-initiated writes.
+  @doc """
+  Handle one decoded MCP message and return the optional reply, session and protocol phase.
+  """
+  @spec handle(term(), Agent.t(), phase()) :: {map() | nil, Agent.t(), phase()}
   def handle(:invalid_json, session, phase),
     do: error(nil, -32_700, "Parse error", session, phase)
 

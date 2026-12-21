@@ -7,6 +7,11 @@ defmodule Sobelow.Agent.Config do
 
   # Only the operator supplies these arguments. Emit data on stdout without
   # starting a server, running a project or touching any assistant settings.
+  @doc """
+  Render a client configuration after validating the root, rule selection and literal
+  arguments.
+  """
+  @spec generate(String.t(), Path.t(), keyword()) :: {:ok, String.t()} | :error
   def generate(client, binary, opts) when client in @clients do
     opts = opts |> Keyword.put_new(:exit, :high) |> Keyword.put_new(:timeout_ms, 30_000)
     command = Path.expand(binary)

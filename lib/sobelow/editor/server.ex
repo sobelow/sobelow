@@ -3,6 +3,11 @@ defmodule Sobelow.Editor.Server do
 
   alias Sobelow.Editor.{Diagnostics, Stdio, Workspace}
 
+  @doc """
+  Process language server messages until exit or a disconnected input and return the exit
+  code.
+  """
+  @spec run(IO.device(), IO.device()) :: 0 | 1
   def run(input, output), do: loop(input, output, :new)
 
   defp loop(input, output, state) do
