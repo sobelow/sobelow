@@ -56,16 +56,16 @@ defmodule SobelowTest.SarifTest do
     run_test.()
 
     output = Jason.decode!(Sobelow.FindingLog.sarif("1"))
-    run = List.first(output["runs"])
+    assert [run] = output["runs"]
     results = run["results"]
 
     assert output["$schema"] ==
              "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 
     assert output["version"] == "2.1.0"
-    assert is_list(output["runs"])
     assert run["tool"]["driver"]["name"] == "Sobelow"
-    assert is_list(run["results"])
+    assert [%{"ruleId" => rule_id, "locations" => [_ | _]}] = results
+    assert rule_id == CodeModule.id()
     assert Enum.all?(results, &is_binary(&1["ruleId"]))
     assert Enum.all?(results, &is_binary(&1["message"]["text"]))
     assert Enum.all?(results, &is_list(&1["locations"]))
