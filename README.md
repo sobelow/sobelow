@@ -439,6 +439,13 @@ minimum**, and writes `cover/excoveralls.html`. CI uses this command on its newe
 Elixir/OTP entry; other entries run `mix test`. `mix test.all` checks formatting,
 compiler warnings, dependencies and Credo, and does not run the tests.
 
+On Elixir 1.20 / OTP 29, run `mix deps.get` and then
+`MIX_ENV=test mix plumbline.ci` to reproduce the **Plumbline Tested** check.
+It enforces a separate 97% native coverage floor, checks for compile-connected
+cycles and verifies the public API and scan decision contracts. See the
+[contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md#plumbline-tested)
+for focused commands and how CI protects the standard.
+
 Coverage excludes the test harness, the deprecated documentation-only
 `Misc.FilePath` module, and the fallback's developer-only `--diff` launcher.
 The default compares the current scan directly without launching another Mix

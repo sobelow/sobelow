@@ -92,11 +92,17 @@ mix deps.get
 mix test                # unit + e2e
 mix test.all            # hex.audit, format, warnings-as-errors, unused deps, credo
 mix coveralls           # coverage report
+MIX_ENV=test mix plumbline.ci  # protected Tested standard on Elixir 1.20 / OTP 29
 ```
 
 CI runs the matrix in `.github/workflows/elixir.yml`. `mix credo --all --strict`
 runs on **every** matrix entry and must be clean; formatting and
 `--warnings-as-errors` are enforced on the newest Elixir only.
+
+Use a full `mix deps.get` for [Plumbline Tested](guides/README.md#plumbline-tested).
+Keep both coverage checks green. ExCoveralls requires 98% and Plumbline
+requires 97% using native coverage. Preserve the approved contracts and
+`test/plumbline/standard.lock`. Do not regenerate them to clear a failure.
 
 The minimum supported Elixir is declared in `mix.exs` (`elixir: "~> 1.12"`). Do not
 use syntax or stdlib functions newer than that floor without also raising it — that
