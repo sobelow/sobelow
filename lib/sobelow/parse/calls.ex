@@ -10,6 +10,12 @@ defmodule Sobelow.Parse.Calls do
   # Unlike variable extraction, this also retains calls with entirely literal data.
   # Every pipe is considered, including chains containing `do` blocks, which
   # `get_pipe_funs/1` deliberately skips.
+  @doc """
+  Pair each original call with its name and effective arguments, including literal inputs.
+  """
+  @spec calls_with_args(Macro.t(), [
+          {atom() | [atom()] | {:required, atom() | [atom()]}, atom(), [non_neg_integer()]}
+        ]) :: [{Macro.t(), atom(), [Macro.t()]}]
   def calls_with_args(ast, specifications) do
     calls =
       Enum.flat_map(specifications, fn {module, name, arities} ->
@@ -80,6 +86,15 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
+  @doc "Describe a call in its enclosing AST, accounting for pipes and captures."
+  @spec describe(Macro.t(), Macro.t()) ::
+          %{
+            name: atom(),
+            arity: non_neg_integer() | nil,
+            module: atom() | [atom()],
+            kind: Call.kind()
+          }
+          | nil
   def describe(ast, {_, _, _} = node),
     do: Call.describe(node, pipe_args(ast), original_captures(ast))
 
@@ -102,6 +117,13 @@ defmodule Sobelow.Parse.Calls do
 
   defp zero_arity_capture?(node), do: match?({:&, _, [{:/, _, [_, 0]}]}, node)
 
+  @doc "Find inputs to an Elixir argument by index and include the enclosing declaration."
+  @spec get_fun_vars_and_meta(
+          Macro.t(),
+          non_neg_integer(),
+          atom(),
+          atom() | [atom()] | {:required, atom() | [atom()]}
+        ) :: Sobelow.Finding.definition()
   def get_fun_vars_and_meta(fun, idx, type, module) do
     {params, {fun_name, line_no}} = get_fun_declaration(fun)
 
@@ -115,6 +137,9 @@ defmodule Sobelow.Parse.Calls do
     {vars ++ pipevars, params, {fun_name, line_no}}
   end
 
+  @doc "Collect inputs to an Erlang argument and the enclosing function metadata."
+  @spec get_erlang_fun_vars_and_meta(Macro.t(), non_neg_integer(), atom(), atom()) ::
+          Sobelow.Finding.definition()
   def get_erlang_fun_vars_and_meta(fun, idx, type, module) do
     {params, {fun_name, line_no}} = get_fun_declaration(fun)
 
@@ -217,6 +242,8 @@ defmodule Sobelow.Parse.Calls do
     end)
   end
 
+  @doc "Find distinct qualified or imported Erlang calls on the right of a pipe."
+  @spec get_erlang_funs_from_pipe(Macro.t(), atom(), atom()) :: [Macro.t()]
   def get_erlang_funs_from_pipe(fun, type, module) do
     fun
     |> pipe_targets(type)
@@ -265,10 +292,15 @@ defmodule Sobelow.Parse.Calls do
     end)
   end
 
+  @doc "Find calls qualified with the Erlang module by function name."
+  @spec get_erlang_funs_of_type(Macro.t(), atom()) :: [Macro.t()]
   def get_erlang_funs_of_type(ast, type) do
     indexed_funs(ast, :qualified, type, &get_erlang_funs_of_type(&1, &2, type, :erlang))
   end
 
+  @doc "Accumulate qualified Erlang calls and captures during traversal."
+  @spec get_erlang_funs_of_type(Macro.t(), [Macro.t()], atom(), atom()) ::
+          {Macro.t(), [Macro.t()]}
   def get_erlang_funs_of_type({{:., _, [module, type]}, _, _} = ast, acc, type, module) do
     {ast, [ast | acc]}
   end
@@ -280,10 +312,14 @@ defmodule Sobelow.Parse.Calls do
 
   def get_erlang_funs_of_type(ast, acc, _type, _module), do: {ast, acc}
 
+  @doc "Find calls qualified with the given Erlang module atom."
+  @spec get_erlang_aliased_funs_of_type(Macro.t(), atom(), atom()) :: [Macro.t()]
   def get_erlang_aliased_funs_of_type(ast, type, module) do
     indexed_funs(ast, :qualified, type, &get_erlang_funs_of_type(&1, &2, type, module))
   end
 
+  @doc "Return a pipe target only when its Erlang module and function match."
+  @spec get_piped_erlang_aliased_funs_of_type(Macro.t(), atom(), atom()) :: [Macro.t()]
   def get_piped_erlang_aliased_funs_of_type(ast, type, module) do
     case ast do
       {{:., _, [^module, ^type]}, _, _} ->
@@ -294,11 +330,15 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
+  @doc "Collect calls made through the full module alias."
+  @spec get_funs_by_module(Macro.t(), [atom()]) :: [Macro.t()]
   def get_funs_by_module(ast, module) do
     {_, acc} = Macro.prewalk(ast, [], &contains_module(&1, &2, module))
     acc
   end
 
+  @doc "Extract assignment targets for expressions containing calls to the module."
+  @spec get_assigns_from(Macro.t(), [atom()]) :: [Macro.t()]
   def get_assigns_from(fun, module) when is_list(module) do
     get_funs_of_type(fun, :=)
     |> Enum.filter(&contains_module?(&1, module))
@@ -321,6 +361,8 @@ defmodule Sobelow.Parse.Calls do
 
   # Lists require a complete alias match; atom targets accept the last segment
   # outside lexical analysis. Resolved lexical aliases take precedence.
+  @doc "Find qualified calls by function name and module alias."
+  @spec get_aliased_funs_of_type(Macro.t(), atom(), atom() | [atom()]) :: [Macro.t()]
   def get_aliased_funs_of_type(ast, type, module) when is_list(module) do
     indexed_funs(ast, :qualified, type, &get_strict_aliased_funs_of_type(&1, &2, type, module))
   end
@@ -329,9 +371,15 @@ defmodule Sobelow.Parse.Calls do
     indexed_funs(ast, :qualified, type, &get_aliased_funs_of_type(&1, &2, type, module))
   end
 
+  @doc "Accumulate qualified calls matching every segment of the target alias."
+  @spec get_strict_aliased_funs_of_type(Macro.t(), [Macro.t()], atom(), [atom()]) ::
+          {Macro.t(), [Macro.t()]}
   def get_strict_aliased_funs_of_type(ast, acc, type, module),
     do: get_aliased_funs_of_type(ast, acc, type, module)
 
+  @doc "Collect matching aliased calls and captures in a prewalk."
+  @spec get_aliased_funs_of_type(Macro.t(), [Macro.t()], atom(), atom() | [atom()]) ::
+          {Macro.t(), [Macro.t()]}
   def get_aliased_funs_of_type(
         {{:., _, [{:__aliases__, _, aliases}, type]}, _, _opts} = ast,
         acc,
@@ -354,6 +402,8 @@ defmodule Sobelow.Parse.Calls do
     {ast, acc}
   end
 
+  @doc "Match a target using the resolved alias when lexical information is available."
+  @spec alias_matches?(Macro.t(), [atom()], atom() | [atom()]) :: boolean()
   def alias_matches?(ast, aliases, target) do
     if Sobelow.Lexical.active?() do
       case Sobelow.Lexical.matches?(ast, target) do
@@ -369,6 +419,8 @@ defmodule Sobelow.Parse.Calls do
     if is_list(target), do: aliases == target, else: List.last(aliases) == target
   end
 
+  @doc "Select a qualified pipe target by alias and function."
+  @spec get_piped_aliased_funs_of_type(Macro.t(), atom(), atom() | [atom()]) :: [Macro.t()]
   def get_piped_aliased_funs_of_type(ast, type, module) do
     case ast do
       {{:., _, [{:__aliases__, _, aliases}, ^type]}, _, _} ->
@@ -379,11 +431,15 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
+  @doc "Find the outermost calls with this name, skipping nested matches."
+  @spec get_top_level_funs_of_type(Macro.t(), atom()) :: [Macro.t()]
   def get_top_level_funs_of_type(ast, type) do
     {_, acc} = Macro.prewalk(ast, [], &get_top_level_funs_of_type(&1, &2, type))
     acc
   end
 
+  @doc "Collect a matching call and prune its arguments from traversal."
+  @spec get_top_level_funs_of_type(Macro.t(), [Macro.t()], atom()) :: {Macro.t(), [Macro.t()]}
   def get_top_level_funs_of_type({:&, _, [{:/, _, [{fun, meta, _}, idx]}]}, acc, type) do
     fun_cap = create_fun_cap(fun, meta, idx)
     get_top_level_funs_of_type(fun_cap, acc, type)
@@ -397,6 +453,8 @@ defmodule Sobelow.Parse.Calls do
     {ast, acc}
   end
 
+  @doc "Find unqualified calls by one or more names in the function body."
+  @spec get_funs_of_type(Macro.t(), atom() | [atom()]) :: [Macro.t()]
   def get_funs_of_type(ast, type) do
     indexed_funs(ast, :bare, type, &get_funs_of_type(&1, &2, type))
   end
@@ -413,6 +471,8 @@ defmodule Sobelow.Parse.Calls do
   end
 
   # Bare-call matching excludes declaration heads; qualified calls keep theirs.
+  @doc "Accumulate unqualified calls while skipping definition heads."
+  @spec get_funs_of_type(Macro.t(), [Macro.t()], atom() | [atom()]) :: {Macro.t(), [Macro.t()]}
   def get_funs_of_type({name, _, opts}, acc, type) when name in [:def, :defp, :defmacro] do
     case Macro.prewalk(opts, [], &get_do_block/2) do
       {_, [[{:do, block}]]} ->
@@ -442,6 +502,8 @@ defmodule Sobelow.Parse.Calls do
 
   def get_funs_of_type(ast, acc, _type), do: {ast, acc}
 
+  @doc "Select a bare pipe target by name."
+  @spec get_piped_funs_of_type(Macro.t(), atom()) :: [Macro.t()]
   def get_piped_funs_of_type(ast, type) do
     case ast do
       {^type, _, _} ->
@@ -455,9 +517,12 @@ defmodule Sobelow.Parse.Calls do
   # Source is parsed before compiler validation. Never allocate a list of
   # synthetic arguments from an arbitrary integer supplied by a project.
   @max_capture_arity 255
+  @doc "Return the largest capture arity expanded into positional arguments."
+  @spec max_capture_arity() :: pos_integer()
   def max_capture_arity, do: @max_capture_arity
 
   @doc false
+  @spec create_fun_cap(Macro.t(), keyword(), term()) :: Macro.t()
   def create_fun_cap(fun, meta, idx) when is_integer(idx) and idx in 1..@max_capture_arity do
     opts = Enum.map(1..idx, fn i -> {:&, [], [i]} end)
     {fun, meta, opts}
@@ -467,6 +532,8 @@ defmodule Sobelow.Parse.Calls do
     {fun, meta, [{:&, [], []}]}
   end
 
+  @doc "Select pipes without do blocks for legacy variable extraction."
+  @spec get_pipe_funs(Macro.t()) :: [Macro.t()]
   def get_pipe_funs(ast) do
     Sobelow.FunctionAnalysis.fetch(ast, :pipes, fn ->
       ast
@@ -478,6 +545,8 @@ defmodule Sobelow.Parse.Calls do
     end)
   end
 
+  @doc "Record do blocks and stop walking below each matching node."
+  @spec get_do_block(Macro.t(), [Macro.t()]) :: {Macro.t(), [Macro.t()]}
   def get_do_block({:|>, _, [_, {_, _, [[do: _block]]}]} = ast, acc) do
     {[], [ast | acc]}
   end

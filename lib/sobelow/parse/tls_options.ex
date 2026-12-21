@@ -6,8 +6,16 @@ defmodule Sobelow.Parse.TLSOptions do
   # The complete metadata traversal sees even nested keyword keys, map
   # entries and escaped atoms. These literals are required by the two TLS
   # predicates. Unindexed inputs still take the full path.
+  @doc "Check whether a literal can participate in a TLS option finding."
+  @spec candidate?(Macro.t()) :: boolean()
   def candidate?(node), do: node in [:insecure, :verify_none, :versions]
 
+  @doc "Return calls with matching TLS options outside skipped definitions."
+  @spec calls(
+          Macro.t(),
+          (Macro.t(), %{hackney?: boolean(), tls?: boolean()} -> boolean()),
+          MapSet.t()
+        ) :: [Macro.t()]
   def calls(ast, matcher, skipped_functions) do
     skips? = MapSet.size(skipped_functions) > 0
 

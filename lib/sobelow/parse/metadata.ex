@@ -6,8 +6,17 @@ defmodule Sobelow.Parse.Metadata do
   alias Sobelow.Parse.TLSOptions
   alias Sobelow.Parse.UncheckedTerms
 
+  @type metadata :: %{
+          def_funs: [Macro.t()],
+          use_funs: [Macro.t()],
+          import_funs: [Macro.t()],
+          module_attrs: [Macro.t()]
+        }
+
   @function_kinds [:def, :defp]
 
+  @doc "Collect definitions, imports, uses and attributes from a path or quoted source."
+  @spec get_meta_funs(Macro.t()) :: metadata()
   def get_meta_funs(filepath) when is_binary(filepath) do
     ast = Source.ast(filepath)
     get_meta_funs(ast)
@@ -47,6 +56,7 @@ defmodule Sobelow.Parse.Metadata do
   @doc false
   # `use` and `import` belong to a module, not a whole source file. Keep
   # definitions beside the declarations that can affect their meaning.
+  @spec get_module_meta_funs(Macro.t()) :: [metadata()]
   def get_module_meta_funs(ast) do
     {_, modules} =
       Macro.prewalk(ast, [], fn
@@ -77,6 +87,8 @@ defmodule Sobelow.Parse.Metadata do
   # Protocols and implementations also introduce a module, even beside a
   # defmodule in the same file. A one-line defimpl can share its do keyword
   # with the for option. Leave unrelated macros in the surrounding context.
+  @doc "Extract a module, protocol or implementation body when the form defines one."
+  @spec module_body(Macro.t()) :: {:ok, Macro.t()} | :error
   def module_body({kind, _, [_, [do: body]]}) when kind in [:defmodule, :defprotocol],
     do: {:ok, body}
 
@@ -89,11 +101,16 @@ defmodule Sobelow.Parse.Metadata do
   def module_body(_), do: :error
 
   @doc false
+  @spec file_metadata(Macro.t()) :: {metadata(), [metadata()]}
   def file_metadata(ast) do
     {file, contexts, _} = file_facts(ast)
     {file, contexts}
   end
 
+  @doc "Collect file and module metadata with the facts used to select expensive checks."
+  @spec file_facts(Macro.t()) ::
+          {metadata(), [metadata()],
+           %{tls_options?: boolean(), decoder?: boolean(), capture_limit: non_neg_integer() | nil}}
   def file_facts(ast) do
     empty = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
 
@@ -222,11 +239,15 @@ defmodule Sobelow.Parse.Metadata do
 
   # A definition's identity survives the metadata fallback that removes nested
   # modules from its body. Source ASTs include both line and column metadata.
+  @doc "Identify a definition by kind and original source metadata."
+  @spec definition_key(Macro.t()) :: {:def | :defp, keyword()} | nil
   def definition_key({kind, meta, [_head | _]}) when kind in @function_kinds,
     do: {kind, meta}
 
   def definition_key(_), do: nil
 
+  @doc "Map definitions to the checks skipped by their own directives."
+  @spec function_skips(Macro.t()) :: %{optional({:def | :defp, keyword()}) => [String.t()]}
   def function_skips(ast) do
     if Sobelow.get_env(:skip) do
       {_, skips} =
@@ -254,6 +275,7 @@ defmodule Sobelow.Parse.Metadata do
   @doc false
   # Pair pipelines with immediately preceding skip attributes. Collect all
   # pipelines independently so nested ones still run without associated skips.
+  @spec get_pipelines_with_skips(Macro.t()) :: [{Macro.t(), [String.t()]}]
   def get_pipelines_with_skips(ast) do
     skips = Map.new(skip_associations(ast), fn {pipeline, skips, _attrs} -> {pipeline, skips} end)
 
@@ -343,6 +365,8 @@ defmodule Sobelow.Parse.Metadata do
 
   defp matching_spec?(_, _), do: false
 
+  @doc "Update the metadata accumulator for one declaration or attribute."
+  @spec get_meta_funs(Macro.t(), map()) :: {Macro.t(), map()}
   def get_meta_funs({:@, _, [{:sobelow_skip, _, _}]} = ast, acc) do
     if Sobelow.get_env(:skip) do
       {ast, Map.update!(acc, :def_funs, &[ast | &1])}

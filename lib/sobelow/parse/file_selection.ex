@@ -6,6 +6,12 @@ defmodule Sobelow.Parse.FileSelection do
   @string_sigils [:sigil_c, :sigil_C, :sigil_s, :sigil_S]
 
   # Specifications are {function, arities, filename_index, directories_index}.
+  @doc "Collect dynamic filenames and any search directories that can affect file selection."
+  @spec findings(
+          Macro.t(),
+          [{atom(), [non_neg_integer()], non_neg_integer(), non_neg_integer() | nil}],
+          atom() | [atom()]
+        ) :: [{Macro.t(), [Macro.t()]}]
   def findings(fun, specifications, module \\ :file) do
     indexes = Map.new(specifications, fn {name, _, f, d} -> {name, {f, d}} end)
     calls = Enum.map(specifications, fn {name, arities, _, _} -> {module, name, arities} end)

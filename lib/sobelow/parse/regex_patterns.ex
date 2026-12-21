@@ -5,6 +5,8 @@ defmodule Sobelow.Parse.RegexPatterns do
 
   # Recognize only direct Regex.escape calls, including imports/aliases/pipes
   # resolved by the shared matcher. No evaluation or name-based wrapper trust.
+  @doc "Collect dynamic pattern inputs outside calls resolved to Regex.escape/1."
+  @spec unescaped_vars(Macro.t(), Macro.t()) :: [Macro.t()]
   def unescaped_vars(fun, pattern) do
     escaped =
       fun

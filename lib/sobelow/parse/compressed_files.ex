@@ -5,6 +5,8 @@ defmodule Sobelow.Parse.CompressedFiles do
 
   @scopes [:fn, :quote, :&, :case, :if, :unless, :cond, :with, :for, :receive, :try]
 
+  @doc "Track compressed devices through opens and closes to identify unbounded reads."
+  @spec findings(Macro.t()) :: [{Macro.t(), [Macro.t()]}]
   def findings({_, _, [_head, [do: body]]} = fun) do
     opens =
       for {module, name, arities, kind} <- [
