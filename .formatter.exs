@@ -1,9 +1,8 @@
-# Standalone examples and fixtures may have their own dependencies and builds.
-sources =
-  for path <- Path.wildcard("{examples,test}/**/*.{ex,exs}"),
-      not String.contains?(path, ["/deps/", "/_build/"]),
-      do: path
-
+# Keep these patterns literal so Plumbline can track formatter inputs.
 [
-  inputs: ["{mix,.formatter}.exs", "{bench,config,lib,tools}/**/*.{ex,exs}" | sources]
+  inputs: [
+    "{mix,.formatter,.formatter-legacy,.plumbline}.exs",
+    "{bench,config,lib,tools,examples,test}/**/*.{ex,exs}"
+  ],
+  excludes: ["{examples,test}/**/{deps,_build}/**/*.{ex,exs}"]
 ]

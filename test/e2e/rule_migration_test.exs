@@ -18,6 +18,7 @@ defmodule Sobelow.RuleMigrationTest do
     {:ok, root: fixture_path("all_rules")}
   end
 
+  @tag scenario: "clean"
   test "negative controls remain clean both together and under every rule selection" do
     temp_fixture_file("clean_controls", "mix.lock", """
     %{
@@ -40,6 +41,7 @@ defmodule Sobelow.RuleMigrationTest do
     end
   end
 
+  @tag scenario: "findings"
   test "all active rules have positive controls with matching locations and both hashes", %{
     root: root
   } do
@@ -68,6 +70,7 @@ defmodule Sobelow.RuleMigrationTest do
     end
   end
 
+  @tag scenario: "rendering"
   test "all rule results are present in each renderer without leaking configuration literals", %{
     root: root
   } do
