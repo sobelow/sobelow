@@ -2,6 +2,10 @@ defmodule Sobelow.Parse.Flow.Pattern do
   @moduledoc false
   alias Sobelow.Parse.Flow.Value
 
+  @type env :: %{optional(atom()) => {keyword(), Value.t()}}
+
+  @doc "Check whether the evaluator can bind all parts of the pattern."
+  @spec supported?(Macro.t()) :: boolean()
   def supported?({name, _, nil}) when is_atom(name), do: true
   def supported?({a, b}), do: supported?(a) and supported?(b)
   def supported?({:{}, _, parts}), do: Enum.all?(parts, &supported?/1)
@@ -13,6 +17,8 @@ defmodule Sobelow.Parse.Flow.Pattern do
 
   def supported?(term), do: is_atom(term) or is_binary(term) or is_number(term)
 
+  @doc "Bind a pattern to its value and discard stale bindings for unsupported targets."
+  @spec bind(Macro.t(), Value.t(), env()) :: env()
   def bind({:when, _, [pattern | _]}, value, env), do: bind(pattern, value, env)
   def bind({:=, _, [left, right]}, value, env), do: bind(right, value, bind(left, value, env))
 
@@ -50,6 +56,8 @@ defmodule Sobelow.Parse.Flow.Pattern do
     env
   end
 
+  @doc "Retrieve a binding or an unknown value when the name is absent."
+  @spec read(env(), atom()) :: Value.t()
   def read(env, name) do
     case Map.fetch(env, name) do
       {:ok, {_, value}} -> value
@@ -59,6 +67,8 @@ defmodule Sobelow.Parse.Flow.Pattern do
 
   # Sibling arguments read the same incoming bindings. Their writes become
   # visible after the call, including an assignment back to an old literal.
+  @doc "Merge writes from a sibling argument against the common incoming environment."
+  @spec merge_writes(env(), env(), env()) :: env()
   def merge_writes(base, base, acc), do: acc
 
   def merge_writes(base, changed, acc) do

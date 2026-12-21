@@ -14,5 +14,7 @@ defmodule Sobelow.Parse.Flow.Bounds do
     steps: 48
   }
 
+  @doc "Fetch a named analysis limit, raising for unknown limits."
+  @spec fetch!(atom()) :: pos_integer()
   def fetch!(kind), do: Map.fetch!(@bounds, kind)
 end

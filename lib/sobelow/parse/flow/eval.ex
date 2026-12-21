@@ -7,6 +7,22 @@ defmodule Sobelow.Parse.Flow.Eval do
   alias Sobelow.Scan.Packed
   alias Sobelow.Traversal.FileModule
 
+  @type event ::
+          {:path, Path.t(), boolean(), non_neg_integer(), Macro.t(), [Sobelow.Finding.location()]}
+          | {:fixed, Path.t(), non_neg_integer(), Macro.t(), boolean()}
+  @type flows :: map() | {:observations, MapSet.t(), [event()]}
+  @type state :: %{flows: flows(), fuel: non_neg_integer()}
+  @type context :: %{
+          fun: map(),
+          functions: Index.t(),
+          url?: boolean(),
+          stack: [Index.key()],
+          source: Sobelow.Finding.location()
+        }
+  @type result :: {Value.t(), Pattern.env(), state()}
+
+  @doc "Evaluate a public entry point and accumulate paths and returned socket assignments."
+  @spec entry(map(), Index.t(), {flows(), map()}) :: {flows(), map()}
   def entry(%{visibility: :def, body: {:ok, body}} = fun, functions, {flows, sockets}) do
     case inputs(fun) do
       nil ->
@@ -65,8 +81,15 @@ defmodule Sobelow.Parse.Flow.Eval do
     Enum.zip(patterns, values) |> Enum.reduce(%{}, fn {p, v}, env -> Pattern.bind(p, v, env) end)
   end
 
+  @doc "Locate an evidence step in the function’s source file."
+  @spec site(map(), Macro.t(), String.t()) :: Sobelow.Finding.location()
   def site(fun, node, text), do: Finding.flow_location(fun.file, node, text)
 
+  @doc """
+  Evaluate a quoted expression, returning its alternatives, bindings and remaining analysis
+  state.
+  """
+  @spec eval(Macro.t(), Pattern.env(), context(), state()) :: result()
   def eval({:__block__, _, forms}, env, ctx, st) when is_list(forms) do
     Enum.reduce_while(forms, {Value.unknown(), env, st}, fn form, {_, vars, acc} ->
       case eval(form, vars, ctx, acc) do
@@ -376,6 +399,8 @@ defmodule Sobelow.Parse.Flow.Eval do
   # With an incremental scan each entry file contributes its own observations.
   # Replay them in source order, using exactly the same first-path and
   # all-visits rules as a fresh evaluation. A deleted caller contributes none.
+  @doc "Collect replayable path and literal observations for a group of prepared entries."
+  @spec observations([Sobelow.Parse.Flow.prepared()], Index.t()) :: {[event()], map()}
   def observations(group, index) do
     initial = {{:observations, MapSet.new(), []}, %{}}
 
@@ -387,6 +412,8 @@ defmodule Sobelow.Parse.Flow.Eval do
     {Enum.reverse(events), sockets}
   end
 
+  @doc "Merge saved observations into the current argument flows in their original order."
+  @spec replay([event()], map()) :: map()
   def replay(events, flows) do
     Enum.reduce(events, flows, fn
       {:path, file, url?, index, node, path}, acc ->
