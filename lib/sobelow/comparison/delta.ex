@@ -3,6 +3,8 @@ defmodule Sobelow.Comparison.Delta do
 
   # Also used by the standalone Markdown consumer, which only has the
   # exported review context. Positions never take part in evidence equality.
+  @doc "Report changes in confidence, basis and path digest independently of source positions."
+  @spec evidence(map(), map()) :: [atom()]
   def evidence(left, right) do
     [
       if(left["confidence"] != right["confidence"], do: :confidence_changed),
@@ -17,6 +19,10 @@ defmodule Sobelow.Comparison.Delta do
   defp path(_, nil), do: :path_lost
   defp path(_, _), do: :path_changed
 
+  @doc """
+  Classify one semantic occurrence, including additions, removals and suppression changes.
+  """
+  @spec compare(map() | nil, map() | nil) :: map()
   def compare(before, current) do
     {kind, reasons} = classify(before, current)
     row = current || before

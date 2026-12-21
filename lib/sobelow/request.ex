@@ -62,19 +62,50 @@ defmodule Sobelow.Request do
             threshold: :low,
             exit: false
 
-  @type t :: %__MODULE__{}
+  @typedoc "Minimum confidence for displaying a result or failing a scan."
+  @type level :: :low | :medium | :high
+
+  @typedoc "Scan settings, including optional caches returned by an earlier scan."
+  @type t :: %__MODULE__{
+          root: Path.t(),
+          baseline: Path.t() | nil,
+          workspace: boolean(),
+          snapshot: boolean() | Sobelow.Snapshot.t(),
+          incremental: boolean() | Sobelow.Incremental.t(),
+          max_cache_bytes: non_neg_integer() | :infinity,
+          timeout_ms: non_neg_integer() | :infinity,
+          etf_depth: pos_integer(),
+          etf_clauses: pos_integer(),
+          etf_evaluations: pos_integer(),
+          etf_branches: pos_integer(),
+          as_of: Date.t() | nil,
+          only: [String.t()],
+          ignore: [String.t()],
+          ignore_files: [Path.t()],
+          rule_packs: [module()],
+          include_mix_tasks: boolean(),
+          include_scripts: boolean(),
+          router: Path.t() | :none | nil,
+          skip: boolean(),
+          strict: boolean(),
+          threshold: level(),
+          exit: false | level()
+        }
   @levels [:low, :medium, :high]
 
   @doc false
+  @spec new!(t() | keyword()) :: t()
   def new!(input), do: elem(prepare!(input), 0)
 
   @doc false
+  @spec prepare!(t() | keyword()) :: {t(), [Sobelow.RulePack.Registry.rule()]}
   def prepare!(input) do
     request = validate!(input)
     {request, select!(request)}
   end
 
   @doc false
+  @spec validate!(t() | keyword()) :: t()
   def validate!(%__MODULE__{} = request) do
     for {key, value} <- Map.from_struct(request) do
       unless valid?(key, value), do: raise(ScanError, "Invalid scan option #{key}")
@@ -106,6 +137,7 @@ defmodule Sobelow.Request do
   def validate!(_), do: raise(ScanError, "Expected a Sobelow.Request or keyword options")
 
   @doc false
+  @spec select!(t()) :: [Sobelow.RulePack.Registry.rule()]
   def select!(request) do
     unless File.dir?(request.root), do: raise(ScanError, "Scan root is not a directory")
 

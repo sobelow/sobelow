@@ -8,6 +8,8 @@ defmodule Sobelow.Identity do
 
   # Exact duplicates cannot be distinguished reliably across edits. Include
   # both count and ordinal so adding or removing a copy requires re-review.
+  @doc "Assign relative paths and versioned semantic IDs, numbering exact duplicates together."
+  @spec assign([Sobelow.Finding.t()], Path.t()) :: [Sobelow.Finding.t()]
   def assign(findings, root) do
     root = prefixes(root)
 
@@ -19,6 +21,8 @@ defmodule Sobelow.Identity do
 
   # Earlier inline event paths skipped the call and argument descriptors.
   # Reconstruct those review keys without making new IDs depend on a trace.
+  @doc "Pair earlier inline event review IDs with their current semantic IDs."
+  @spec legacy_event_ids([Sobelow.Finding.t()], Path.t()) :: [{String.t(), String.t()}]
   def legacy_event_ids(findings, root) do
     root = prefixes(root)
 
@@ -44,11 +48,15 @@ defmodule Sobelow.Identity do
 
   # Legacy findings can contain either a display path or an absolute path
   # with its leading slash removed. Normalize both only for the v2 view.
+  @doc "Prepare absolute and display path prefixes for a scan root."
+  @spec prefixes(Path.t()) :: {Path.t(), Path.t(), Path.t()}
   def prefixes(root) do
     absolute = Path.expand(root)
     {absolute, Utils.normalize_path(absolute) <> "/", Utils.normalize_path(root) <> "/"}
   end
 
+  @doc "Convert a finding path to its review path relative to the scan root."
+  @spec relative(Path.t(), Path.t() | {Path.t(), Path.t(), Path.t()}) :: Path.t()
   def relative(path, root) when is_binary(root), do: relative(path, prefixes(root))
 
   def relative(path, {absolute, expanded, display}) do
@@ -61,12 +69,16 @@ defmodule Sobelow.Identity do
 
   # A finding can keep its identity while its caller changes. Compare the
   # reviewed evidence separately, without recording raw traces in a baseline.
+  @doc "Return confidence, basis and an optional path digest for a baseline review."
+  @spec review_context(Sobelow.Finding.t(), Path.t() | {Path.t(), Path.t(), Path.t()}) :: map()
   def review_context(finding, root) do
     {context, _} = review_evidence(finding, root)
     context
   end
 
   @doc false
+  @spec review_evidence(Sobelow.Finding.t(), Path.t() | {Path.t(), Path.t(), Path.t()}) ::
+          {map(), [[{Path.t(), String.t()}]]}
   def review_evidence(finding, root) do
     paths =
       for steps <- finding.code_flows do

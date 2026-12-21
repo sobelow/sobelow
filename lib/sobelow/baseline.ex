@@ -14,6 +14,9 @@ defmodule Sobelow.Baseline do
   below the display threshold. Supply a nonempty `:owner` and `:reason`.
   Optional `:expires` is the first inactive UTC date in ISO 8601 format.
   """
+  @spec export(Sobelow.Report.t(), keyword()) ::
+          {:ok, String.t()}
+          | {:error, Sobelow.ScanError.t() | Jason.EncodeError.t() | %Protocol.UndefinedError{}}
   def export(%{status: :complete} = report, options) do
     review = %{
       "owner" => options[:owner],
@@ -42,11 +45,13 @@ defmodule Sobelow.Baseline do
   def export(_, _), do: {:error, %ScanError{message: "A baseline requires a complete scan"}}
 
   @doc false
+  @spec read!(Sobelow.Request.t()) :: [map()]
   def read!(request), do: elem(read_with_digest!(request), 0)
 
   # Hash the exact bytes we evaluated. Two files can have identical review
   # IDs and notes but accept different evidence for the same helper.
   @doc false
+  @spec read_with_digest!(Sobelow.Request.t()) :: {[map()], String.t() | nil}
   def read_with_digest!(%{baseline: nil}), do: {[], nil}
 
   def read_with_digest!(request) do
@@ -79,6 +84,13 @@ defmodule Sobelow.Baseline do
   defp valid_date?(date), do: is_binary(date) and match?({:ok, _}, Date.from_iso8601(date))
 
   @doc false
+  @spec match(
+          [map()],
+          [Sobelow.Finding.t()],
+          Sobelow.Request.t(),
+          [String.t()],
+          Sobelow.Report.status()
+        ) :: {%{optional(String.t()) => map()}, map()}
   def match([], _, _, _, _), do: {%{}, @empty}
 
   def match(entries, findings, request, rules, status) do
