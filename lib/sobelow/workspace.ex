@@ -4,6 +4,13 @@ defmodule Sobelow.Workspace do
   alias Sobelow.Scan.Inputs
   alias Sobelow.ScanError
 
+  @type kind :: :single | :shared | {:child, Path.t()}
+
+  @doc """
+  Plan the shared umbrella root followed by its children, or a single project outside
+  workspace mode.
+  """
+  @spec projects(Sobelow.Request.t()) :: [{Sobelow.Request.t(), kind(), Path.t()}]
   def projects(%{workspace: false} = request), do: [{request, :single, "."}]
 
   def projects(request) do

@@ -6,6 +6,11 @@ defmodule Sobelow.Scan.SourceTree do
 
   # A recursive glob silently drops directories it cannot enumerate. Walk
   # once for both file types and retain the failure alongside readable inputs.
+  @doc """
+  Walk once and return sorted source and template paths, tracking unreadable and cyclic
+  entries.
+  """
+  @spec list(Path.t(), keyword()) :: {[Path.t()], [Path.t()]}
   def list(root, options \\ []) do
     plan = %{
       templates: Keyword.get(options, :templates, true),

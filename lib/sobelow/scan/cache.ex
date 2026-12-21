@@ -5,6 +5,10 @@ defmodule Sobelow.Scan.Cache do
 
   # The coordinator holds immutable inputs. Workers only contribute new
   # artifacts, so they never copy the entire previous generation into ETS.
+  @doc """
+  Make eligible artifacts available to the coordinator only for the duration of the callback.
+  """
+  @spec with_previous(Sobelow.Request.t(), (-> result)) :: result when result: term()
   def with_previous(%{incremental: %{projects: projects}} = request, fun),
     do: with_projects(request, projects, fun)
 
@@ -45,17 +49,28 @@ defmodule Sobelow.Scan.Cache do
     Scan.increment(:checks_only_files, length(skipped))
   end
 
+  @doc "Decide whether to retain syntax for a file after a feedback cache eviction."
+  @spec keep_syntax?(Path.t()) :: boolean()
   def keep_syntax?(path) do
     is_nil(Scan.Inputs.observer()) or not :ets.member(Scan.current(), {:checks_only, path})
   end
 
+  @doc "Return this scan's project-local input cache or an empty map."
+  @spec previous() :: map()
   def previous, do: Process.get({__MODULE__, Scan.current()}, %{})
   defp project(root, skip), do: {Path.expand(root), root, skip}
 
+  @doc "Mark one artifact from the previous generation for reuse."
+  @spec retain(term()) :: true
   def retain(key), do: :ets.insert(Scan.current(), {{:retained, key}, true})
+
+  @doc "Publish a newly computed artifact to the current scan."
+  @spec put(term(), term()) :: true
   def put(key, value), do: :ets.insert(Scan.current(), {{:artifact, key}, value})
 
   # Unused rows, including deleted files and unselected checks, expire here.
+  @doc "Collect retained and new artifacts for the current project when caching is enabled."
+  @spec finish() :: {{Path.t(), Path.t(), boolean()}, map()} | nil
   def finish do
     if Scan.env(:snapshot) do
       table = Scan.current()

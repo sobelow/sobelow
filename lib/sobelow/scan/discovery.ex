@@ -12,6 +12,10 @@ defmodule Sobelow.Scan.Discovery do
   alias Sobelow.Scan.{Inputs, Packed, SourceTree}
   alias Sobelow.Utils
 
+  @doc """
+  Discover source and template inputs, resolve routers and prepare the active project checks.
+  """
+  @spec prepare(Path.t(), [module()]) :: map()
   def prepare(project_root, categories) do
     app_name = Utils.get_app_name(project_root <> "mix.exs")
     if !is_binary(app_name), do: file_error()
