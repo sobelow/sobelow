@@ -103,20 +103,40 @@ defmodule Sobelow.Registry do
           |> Map.put("Vuln.Plug", Module.concat("Sobelow", "Vuln.CookieRCE"))
   @lookup Map.put(@active, "Misc.FilePath", Module.concat("Sobelow", "Misc.FilePath"))
 
+  @type input :: :function | :render | :router | :endpoint | :config | :tls | :dependency
+
+  @doc "List categories in their CLI and execution order."
+  @spec categories() :: [module()]
   def categories, do: @categories
+
+  @doc "List canonical category and rule names, excluding compatibility aliases."
+  @spec names() :: [String.t()]
   def names, do: @names
+
+  @doc "Resolve a canonical name or a historical alias without creating atoms from input."
+  @spec lookup(String.t()) :: module() | nil
   def lookup(name), do: Map.get(@lookup, name)
 
   # ID lookup is for documentation. Keep names and aliases for selection
   # and inline skips unchanged, and never convert a caller's text to an atom.
+  @doc "Resolve a help request by SARIF ID, rule name or category."
+  @spec details(String.t()) :: module() | nil
   def details("SBLW" <> _ = id) do
     Enum.find(Map.keys(@parents), &(&1.id() == id))
   end
 
   def details(name), do: lookup(name)
+
+  @doc "Check whether a name can participate in rule selection."
+  @spec active?(String.t()) :: boolean()
   def active?(name), do: Map.has_key?(@active, name)
+
+  @doc "Fetch the parent category of a registered check."
+  @spec category(module()) :: module()
   def category(module), do: Map.fetch!(@parents, module)
 
+  @doc "Return the input shape expected by a registered check."
+  @spec input(module()) :: input()
   def input(module) do
     case Map.fetch!(@inputs, module) do
       {input, _, :project} -> input
@@ -126,6 +146,8 @@ defmodule Sobelow.Registry do
   end
 
   # SQL and two-path file calls set their own argument on the finding.
+  @doc "Return a fixed zero-based argument index, or nil when the check chooses it per finding."
+  @spec argument(module()) :: non_neg_integer() | nil
   def argument(module) do
     case Map.fetch!(@inputs, module) do
       {_, index, :project} -> index
@@ -134,15 +156,21 @@ defmodule Sobelow.Registry do
     end
   end
 
+  @doc "List a category's checks in registry order."
+  @spec checks(module()) :: [module()]
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 
   # A project phase supplements the ordinary per-definition check. Both
   # engines use this inventory after category, --only and --ignore selection.
+  @doc "Select checks for a phase, including supplemental project passes."
+  @spec with_input([module()], input() | :project) :: [module()]
   def with_input(checks, :project),
     do: Enum.filter(checks, &match?({_, _, :project}, Map.fetch!(@inputs, &1)))
 
   def with_input(checks, input), do: Enum.filter(checks, &(input(&1) == input))
 
+  @doc "Expand selections and explicit ignores into the modules to skip."
+  @spec ignored([String.t()], [String.t()]) :: [module()]
   def ignored(only, ignore) do
     ignored = Enum.map(ignore, &lookup/1)
 

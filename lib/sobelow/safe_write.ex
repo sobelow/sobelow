@@ -5,6 +5,10 @@ defmodule Sobelow.SafeWrite do
   # An atomic directory claim also coordinates independent CLI VMs. Fail rather
   # than steal a lock: after an uncatchable interruption an orphan must be
   # removed by the operator once no writer is running.
+  @doc """
+  Hold the destination's lock directory for a write, releasing it even if the callback raises.
+  """
+  @spec transaction!(Path.t(), (-> result)) :: result when result: term()
   def transaction!(path, fun) do
     lock = path <> ".sobelow-lock"
 
@@ -27,6 +31,8 @@ defmodule Sobelow.SafeWrite do
 
   # A report must not overwrite its review input, including via a hard link,
   # a file symlink, or two names for the same parent of a new file.
+  @doc "Check whether two paths name the same file or would create the same destination."
+  @spec same_file?(Path.t(), Path.t()) :: boolean()
   def same_file?(left, right) do
     Path.expand(left) == Path.expand(right) or same_inode?(left, right) or
       same_destination?(target(left, 0), target(right, 0))
@@ -48,6 +54,8 @@ defmodule Sobelow.SafeWrite do
     end
   end
 
+  @doc "Sync a temporary file beside the destination and replace the resolved target by rename."
+  @spec write(Path.t(), iodata()) :: :ok | {:error, atom()}
   def write(path, contents) do
     with {:ok, target, mode} <- target(path, 0) do
       suffix = :crypto.strong_rand_bytes(12) |> Base.encode16(case: :lower)
@@ -73,6 +81,8 @@ defmodule Sobelow.SafeWrite do
     with :ok <- result, do: close
   end
 
+  @doc "Write atomically and raise a scan error on failure."
+  @spec write!(Path.t(), iodata()) :: :ok
   def write!(path, contents) do
     case write(path, contents) do
       :ok ->

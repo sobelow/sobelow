@@ -6,6 +6,7 @@ defmodule Sobelow.IO do
   # Project inputs can be links. Follow links to regular files while
   # keeping pipes and devices out of the synchronous read path.
   @doc false
+  @spec read_file(Path.t()) :: {:ok, binary()} | {:error, File.posix()}
   def read_file(path) do
     case stat(path) do
       {:ok, %{type: :regular}} -> File.read(path)
@@ -19,6 +20,7 @@ defmodule Sobelow.IO do
   # directly so parallel workers do not queue behind one file server.
   # Recheck the type at read time even after discovery.
   @doc false
+  @spec stat(Path.t()) :: {:ok, File.Stat.t()} | {:error, File.posix()}
   def stat(path) do
     if Sobelow.Scan.incremental?() do
       with {:ok, info} <- :file.read_file_info(path, [:raw, time: :posix]) do
@@ -29,19 +31,27 @@ defmodule Sobelow.IO do
     end
   end
 
+  @doc "Print an error on standard error in both Mix and escript sessions."
+  @spec error(IO.ANSI.ansidata()) :: :ok
   def error(message) do
     IO.puts(:stderr, IO.ANSI.format([:red, :bright, message]))
   end
 
+  @doc "Write a warning to standard error so machine-readable output stays separate."
+  @spec warn(IO.ANSI.ansidata()) :: :ok
   def warn(message) do
     IO.puts(:stderr, IO.ANSI.format([:yellow, message]))
   end
 
+  @doc "Prompt for confirmation, accepting an empty line as yes and treating EOF as no."
+  @spec yes?(String.t()) :: boolean()
   def yes?(message) do
     answer = IO.gets(message <> " [Yn] ")
     is_binary(answer) and String.trim(answer) in ["", "y", "Y", "yes", "YES", "Yes"]
   end
 
+  @doc "Print an ANSI-aware message to standard output."
+  @spec info(IO.ANSI.ansidata()) :: :ok
   def info(message) do
     IO.puts(IO.ANSI.format(message))
   end
