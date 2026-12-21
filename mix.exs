@@ -13,8 +13,13 @@ defmodule Sobelow.Mixfile do
       build_embedded: Mix.env() == :prod,
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      dialyzer: [plt_add_apps: [:mix, :ex_unit]],
       test_coverage: [tool: ExCoveralls],
-      test_ignore_filters: [~r{^test/(?:fixtures|integration|support)/}, ~r{_helper\.exs$}],
+      test_ignore_filters: [
+        "test/plumbline/standard.exs",
+        ~r{^test/(?:fixtures|integration|support)/},
+        ~r{_helper\.exs$}
+      ],
       package: package(),
       description: "Security-focused static analysis for Elixir & the Phoenix framework",
       name: "Sobelow",
@@ -48,6 +53,10 @@ defmodule Sobelow.Mixfile do
   defp elixirc_paths(_), do: ["lib"]
 
   defp deps do
+    # Keep a single dependency graph in mix.lock. Only the current toolchain
+    # can compile Plumbline, and a production build never needs it.
+    plumbline_envs = if Version.match?(System.version(), "~> 1.20"), do: [:dev, :test], else: []
+
     [
       # "Prod" Dependencies
       {:jason, "~> 1.0"},
@@ -55,6 +64,7 @@ defmodule Sobelow.Mixfile do
       # Dev / Test Dependencies
       {:ex_doc, "~> 0.37", only: :dev},
       {:credo, "~> 1.7.19", only: [:dev, :test], runtime: false},
+      {:plumbline, "== 0.9.0", only: plumbline_envs, runtime: false},
       {:excoveralls, "~> 0.18", only: :test}
     ]
   end
@@ -65,7 +75,7 @@ defmodule Sobelow.Mixfile do
       maintainers: ["Griffin Byatt", "Holden Oullette"],
       # UsageRules syncs the rules and opt-in skill from the installed package.
       files:
-        ~w(lib mix.exs .formatter.exs README.md AGENT_INTEGRATION.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md usage-rules/skills/sobelow),
+        ~w(lib mix.exs .formatter.exs .formatter-legacy.exs README.md AGENT_INTEGRATION.md EDITOR.md RULE_PACKS.md CHANGELOG.md LICENSE usage-rules.md usage-rules/skills/sobelow),
       links: %{
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
         "GitHub" => @source_url
@@ -90,14 +100,23 @@ defmodule Sobelow.Mixfile do
   end
 
   defp aliases do
-    [
-      "test.all": [
-        "hex.audit",
-        "format --check-formatted",
-        "compile --warnings-as-errors",
-        "deps.unlock --check-unused",
-        "credo --all --strict"
+    # Mix added formatter exclusions in Elixir 1.19.
+    formatter =
+      if Version.match?(System.version(), "< 1.19.0") do
+        [format: ["format --dot-formatter .formatter-legacy.exs"]]
+      else
+        []
+      end
+
+    formatter ++
+      [
+        "test.all": [
+          "hex.audit",
+          "format --check-formatted",
+          "compile --warnings-as-errors",
+          "deps.unlock --check-unused",
+          "credo --all --strict"
+        ]
       ]
-    ]
   end
 end
