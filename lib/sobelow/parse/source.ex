@@ -3,11 +3,16 @@ defmodule Sobelow.Parse.Source do
 
   alias Sobelow.Parse.{Directives, Literals}
 
+  @doc "Load a quoted source file, returning an empty tuple on a recoverable parse failure."
+  @spec ast(Path.t(), :direct | :compact) :: Macro.t() | {}
   def ast(filepath, storage \\ :direct), do: elem(load(filepath, storage), 0)
 
+  @doc "Look up the source positions of plain string literals by value."
+  @spec literals(Path.t()) :: %{optional(String.t()) => [{pos_integer(), pos_integer()}]}
   def literals(filepath), do: elem(load(filepath), 2)
 
   @doc false
+  @spec ast_with_skip_warnings(Path.t()) :: Macro.t() | {}
   def ast_with_skip_warnings(filepath) do
     {ast, warnings, _} = load(filepath)
     emit_warnings(filepath, warnings)
@@ -16,6 +21,8 @@ defmodule Sobelow.Parse.Source do
 
   # An unchanged source can supply metadata without copying its AST and
   # lexical index into ETS again. Replay the same warnings and coverage.
+  @doc "Build or reuse file metadata and replay skip warnings and scan coverage."
+  @spec prepare(Path.t(), (Macro.t() | {} -> result)) :: result when result: term()
   def prepare(filepath, build) do
     result =
       Sobelow.Snapshot.fetch(:metadata, filepath, fn ->
@@ -138,6 +145,7 @@ defmodule Sobelow.Parse.Source do
 
   @doc false
   # Some errors are reported as a `{prefix, suffix}` pair around the offending token.
+  @spec format_error(term(), term()) :: String.t()
   def format_error({prefix, suffix}, token), do: "#{prefix}#{token}#{suffix}"
   def format_error(err, token) when is_binary(err), do: "#{err}#{token}"
   def format_error(err, token), do: "#{inspect(err)}#{token}"
@@ -145,6 +153,7 @@ defmodule Sobelow.Parse.Source do
   @doc false
   # Elixir >= 1.13 reports the error location as a keyword list of metadata.
   # Older versions report a bare line number.
+  @spec format_location(term()) :: String.t()
   def format_location(location) when is_list(location) do
     line = Keyword.get(location, :line)
     column = Keyword.get(location, :column)

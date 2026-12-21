@@ -39,6 +39,8 @@ defmodule Sobelow.Parse.Variables do
     :|
   ]
 
+  @doc "Flatten variable labels or render a field access while retaining the finding node."
+  @spec normalize_finding({Macro.t(), Macro.t()}) :: {Macro.t(), [Macro.t()] | String.t()}
   def normalize_finding({finding, opts}) when is_list(opts) do
     {finding, List.flatten(opts)}
   end
@@ -56,6 +58,8 @@ defmodule Sobelow.Parse.Variables do
 
   # New checks can retain an unknown value even when legacy extraction has no
   # variable label (for example a module attribute). Never rewrite finding ASTs.
+  @doc "Collect variable labels, including a fallback for unrecognized dynamic expressions."
+  @spec dynamic_vars(Macro.t()) :: [Macro.t()]
   def dynamic_vars(value) do
     normalized =
       Macro.prewalk(value, fn
@@ -93,6 +97,8 @@ defmodule Sobelow.Parse.Variables do
 
   # Binary/iodata checks need segment values and dynamic sizes, not type labels.
   # Normalize only the input used for labels; retain original finding ASTs.
+  @doc "Extract segment values and dynamic sizes from binary and iodata expressions."
+  @spec binary_input_vars(Macro.t()) :: [Macro.t()]
   def binary_input_vars(value) do
     value
     |> Macro.prewalk(fn
@@ -153,6 +159,8 @@ defmodule Sobelow.Parse.Variables do
   defp dynamic_labels({key, value}), do: dynamic_labels([key, value])
   defp dynamic_labels(value), do: value |> parse_opts() |> List.wrap() |> List.flatten()
 
+  @doc "Pair interpolated word sigils that produce atoms with their dynamic inputs."
+  @spec atom_sigil_findings(Macro.t()) :: [{Macro.t(), [Macro.t()]}]
   def atom_sigil_findings(fun) do
     bare =
       fun
@@ -166,6 +174,8 @@ defmodule Sobelow.Parse.Variables do
         do: {call, dynamic_vars(contents)}
   end
 
+  @doc "Extract variable labels from a call, interpolation or capture."
+  @spec extract_opts(Macro.t()) :: Macro.t()
   def extract_opts({:send_resp, _, nil}), do: []
   def extract_opts({:send_resp, _, opts}), do: parse_opts(List.last(opts))
 
@@ -192,6 +202,8 @@ defmodule Sobelow.Parse.Variables do
   def extract_opts(_), do: []
 
   # Extract the tainted argument at the check's zero-based argument index.
+  @doc "Extract variable labels from a single argument by its zero-based index."
+  @spec extract_opts(Macro.t(), integer()) :: Macro.t()
   def extract_opts({_, _, nil}, _idx), do: []
 
   def extract_opts({_, _, opts}, idx) do
@@ -257,6 +269,8 @@ defmodule Sobelow.Parse.Variables do
   defp parse_opts(opts) when is_list(opts), do: Enum.map(opts, &parse_opts/1)
   defp parse_opts(_), do: []
 
+  @doc "Return parameter names and the function name and line, unwrapping guards."
+  @spec get_fun_declaration(Macro.t()) :: {[atom()], Sobelow.Finding.declaration()}
   def get_fun_declaration(ast) do
     Sobelow.FunctionAnalysis.fetch(ast, :declaration, fn -> do_get_fun_declaration(ast) end)
   end
@@ -292,6 +306,8 @@ defmodule Sobelow.Parse.Variables do
   defp get_params({var, _, nil}), do: [var]
   defp get_params(_), do: []
 
+  @doc "Find the values supplied by pipelines to a given call."
+  @spec get_pipe_val(Macro.t(), Macro.t()) :: [Macro.t()]
   def get_pipe_val(ast, pipe_fun) do
     Sobelow.FunctionAnalysis.fetch(ast, {:pipe_value, pipe_fun}, fn ->
       {_, acc} = Macro.prewalk(ast, [], &get_pipe_val(&1, &2, pipe_fun))
@@ -299,6 +315,8 @@ defmodule Sobelow.Parse.Variables do
     end)
   end
 
+  @doc "Collect inputs to a matched pipe target during traversal."
+  @spec get_pipe_val(Macro.t(), [Macro.t()], Macro.t()) :: {Macro.t(), [Macro.t()]}
   def get_pipe_val({:|>, _, [{:|>, _, opts}, pipefun]}, acc, pipefun) do
     key = extract_opts(List.last(opts))
     {[], [key | acc]}
@@ -355,10 +373,14 @@ defmodule Sobelow.Parse.Variables do
     []
   end
 
+  @doc "Read the recorded line number or zero when the metadata omits it."
+  @spec get_fun_line(Macro.t()) :: non_neg_integer()
   def get_fun_line({_, meta, _}) when is_list(meta) do
     Keyword.get(meta, :line, 0)
   end
 
+  @doc "Read the recorded column number or zero when the metadata omits it."
+  @spec get_fun_column(Macro.t()) :: non_neg_integer()
   def get_fun_column({_, meta, _}) when is_list(meta) do
     Keyword.get(meta, :column, 0)
   end

@@ -6,6 +6,8 @@ defmodule Sobelow.Parse.Directives do
 
   # Parse the original bytes. Only synthesize the old marker in statement lists
   # after parsing. A trailing directive, sigil or heredoc cannot change syntax.
+  @doc "Attach skip markers after parsing and report the lines of malformed directives."
+  @spec parse(String.t(), keyword()) :: {:ok, Macro.t(), [pos_integer()]} | {:error, tuple()}
   def parse(content, opts) do
     if function_exported?(Code, :string_to_quoted_with_comments, 2) do
       with {:ok, ast, comments} <- apply(Code, :string_to_quoted_with_comments, [content, opts]) do
@@ -19,6 +21,8 @@ defmodule Sobelow.Parse.Directives do
   # Elixir 1.12 has no public comment reader. Only whole lines immediately
   # before an actual declaration (possibly across blank/comment lines) qualify.
   @doc false
+  @spec parse_lines(String.t(), keyword()) ::
+          {:ok, Macro.t(), [pos_integer()]} | {:error, tuple()}
   def parse_lines(content, opts) do
     with {:ok, ast} <- Code.string_to_quoted(content, opts) do
       comments =

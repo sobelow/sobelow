@@ -3,6 +3,8 @@ defmodule Sobelow.Parse.XMLOptions do
 
   # Deliberately require explicit options, not version-dependent defaults.
   # Last duplicate wins, just as xmerl's left-to-right option parsing does.
+  @doc "Check literal XML parser options for entity expansion or external access."
+  @spec risky?(:scan | :sax, Macro.t()) :: boolean()
   def risky?(:scan, options) when is_list(options) do
     option(options, :allow_entities) == true
   end
