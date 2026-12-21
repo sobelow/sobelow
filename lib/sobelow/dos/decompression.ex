@@ -37,9 +37,10 @@ defmodule Sobelow.DOS.Decompression do
     {:zlib, :inflate, [2, 3]}
   ]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -53,6 +54,8 @@ defmodule Sobelow.DOS.Decompression do
 
   # gunzip(data), uncompress(data), unzip(data): input index 0.
   # inflate(stream, data, options): input index 1; stream and options are not data.
+  @doc "Locate dynamic compressed data, accounting for the stream handle in inflate calls."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

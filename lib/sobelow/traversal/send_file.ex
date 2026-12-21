@@ -14,11 +14,12 @@ defmodule Sobelow.Traversal.SendFile do
   @uid 21
   @finding_type "Traversal.SendFile: Directory Traversal in `send_file`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -27,6 +28,8 @@ defmodule Sobelow.Traversal.SendFile do
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)
+  @doc "Find dynamic file paths in the third argument of `send_file`."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 2, :send_file, :Conn)
   end

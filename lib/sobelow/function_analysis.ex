@@ -4,6 +4,8 @@ defmodule Sobelow.FunctionAnalysis do
 
   # A worker retains only the current function's analysis. Public parsing
   # helpers still walk normally when used outside this scope or on a subtree.
+  @doc "Scope the shared parser cache to one function and restore the previous cache on return."
+  @spec with_fun(Macro.t(), (-> result)) :: result when result: term()
   def with_fun(ast, fun) do
     previous = Process.get(@key)
     Process.put(@key, {ast, %{}})
@@ -15,6 +17,8 @@ defmodule Sobelow.FunctionAnalysis do
     end
   end
 
+  @doc "Reuse a computation only while analysing the same function."
+  @spec fetch(Macro.t(), term(), (-> result)) :: result when result: term()
   def fetch(ast, key, fun) do
     case Process.get(@key) do
       {^ast, cache} ->
@@ -34,6 +38,9 @@ defmodule Sobelow.FunctionAnalysis do
     end
   end
 
+  @doc "Return indexed candidates or signal that the caller should walk the AST."
+  @spec candidates(Macro.t(), :bare | :qualified, atom() | [atom()]) ::
+          {:ok, [Macro.t()]} | :error
   def candidates(ast, kind, type) when is_atom(type) do
     case Process.get(@key) do
       {^ast, _} -> {:ok, Map.get(fetch(ast, kind, fn -> index(ast, kind) end), type, [])}
@@ -43,6 +50,8 @@ defmodule Sobelow.FunctionAnalysis do
 
   def candidates(_ast, _kind, _type), do: :error
 
+  @doc "Resolve the variable aliases in effect at a node when the function is indexed."
+  @spec confidence_aliases(Macro.t(), Macro.t()) :: {:ok, %{optional(atom()) => atom()}} | :error
   def confidence_aliases(ast, node) do
     case Process.get(@key) do
       {^ast, _} ->

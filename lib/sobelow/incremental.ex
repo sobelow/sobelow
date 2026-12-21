@@ -30,16 +30,26 @@ defmodule Sobelow.Incremental do
   alias Sobelow.{Registry, Scan, Snapshot}
   alias Sobelow.Scan.{Cache, Packed}
 
-  @schema {1, Mix.Project.config()[:version], %Snapshot{}.version}
+  @schema 1
+  @package_version Mix.Project.config()[:version]
   @derive {Inspect, only: [:version]}
   defstruct [:version, projects: %{}]
   @opaque t :: %__MODULE__{}
 
+  # Only a standalone incremental cache can be reused outside the feedback
+  # session that owns a saved observation.
   @doc false
+  @spec previous(term()) :: t() | nil
+  def previous(%__MODULE__{} = cache), do: cache
+  def previous(_), do: nil
+
+  @doc false
+  @spec prepare(Sobelow.Request.t()) :: Sobelow.Request.t()
   def prepare(%{incremental: false} = request), do: request
 
   def prepare(request) do
-    version = {@schema, implementation()}
+    schema = {@schema, @package_version, %Snapshot{}.version}
+    version = {schema, implementation()}
 
     case request.incremental do
       %__MODULE__{version: ^version} -> request
@@ -50,6 +60,7 @@ defmodule Sobelow.Incremental do
   # Catch recompilation in the same VM, even when the package version
   # stays the same. A bare code path may have no loaded application spec.
   @doc false
+  @spec implementation() :: binary()
   def implementation do
     modules =
       Application.spec(:sobelow, :modules) ||
@@ -69,6 +80,7 @@ defmodule Sobelow.Incremental do
   end
 
   @doc false
+  @spec collect(Sobelow.Report.t(), Sobelow.Request.t(), [map()]) :: Sobelow.Report.t()
   def collect(report, %{incremental: false}, _), do: report
 
   def collect(report, request, segments) do
@@ -90,6 +102,8 @@ defmodule Sobelow.Incremental do
   end
 
   @doc false
+  @spec functions(Sobelow.Program.t(), (map(), ([Path.t()] -> map()) -> [Sobelow.Finding.t()])) ::
+          [[Sobelow.Finding.t()]]
   def functions(program, run) do
     cond do
       not Scan.incremental?() ->
@@ -108,6 +122,7 @@ defmodule Sobelow.Incremental do
   defp run_all(files, run), do: Scan.map(files, fn file -> run.(file, &Scan.templates/1) end)
 
   @doc false
+  @spec reliable?() :: boolean()
   def reliable? do
     Enum.all?(Scan.report().diagnostics, &(&1.status in [:missing_router, :invalid_directive]))
   end

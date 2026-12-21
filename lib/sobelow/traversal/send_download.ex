@@ -14,9 +14,10 @@ defmodule Sobelow.Traversal.SendDownload do
   @uid 20
   @finding_type "Traversal.SendDownload: Directory Traversal in `send_download`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -25,6 +26,8 @@ defmodule Sobelow.Traversal.SendDownload do
   end
 
   ## send_download(conn, {:file, path})
+  @doc "Identify file-backed download arguments, excluding in-memory binary downloads."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {findings, params, {fun_name, line_no}} =
       Parse.get_fun_vars_and_meta(fun, 1, :send_download, :Controller)

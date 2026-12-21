@@ -17,6 +17,12 @@ defmodule Sobelow.Crypto do
   use Sobelow.FindingType
 
   @doc false
+  @spec findings(
+          [{Macro.t(), atom() | String.t(), Sobelow.Finding.confidence()}],
+          Macro.t(),
+          map(),
+          String.t()
+        ) :: [Sobelow.Finding.t()]
   def findings(results, fun, meta_file, finding_type) do
     {params, declaration} = Sobelow.Parse.get_fun_declaration(fun)
 
@@ -26,5 +32,7 @@ defmodule Sobelow.Crypto do
     end)
   end
 
+  @doc "Return the category overview printed by the CLI."
+  @spec details() :: String.t()
   def details, do: @moduledoc
 end

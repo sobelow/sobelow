@@ -5,6 +5,11 @@ defmodule Sobelow.Editor.Stdio do
   # Content-Length can ask the VM to read in a single request.
   @max_bytes 16 * 1024 * 1024
 
+  @doc """
+  Read one bounded frame, distinguishing invalid JSON from framing errors and end of input.
+  """
+  @spec read(IO.device(), pos_integer() | nil) ::
+          {:ok, term()} | {:error, Jason.DecodeError.t()} | :error | :eof
   def read(input, length \\ nil) do
     case IO.binread(input, :line) do
       :eof when is_nil(length) -> :eof
@@ -42,6 +47,8 @@ defmodule Sobelow.Editor.Stdio do
     end
   end
 
+  @doc "Write a JSON-RPC packet with its encoded byte length."
+  @spec write(IO.device(), map()) :: :ok
   def write(output, packet) do
     bytes = Jason.encode_to_iodata!(Map.put(packet, :jsonrpc, "2.0"))
 

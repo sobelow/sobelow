@@ -8,8 +8,22 @@ defmodule Sobelow.Parse.Flow do
   alias Sobelow.Scan.Packed
   alias Sobelow.Utils
 
+  @type prepared :: %{
+          module: [atom()],
+          name: atom(),
+          arities: Range.t(),
+          entry: {Path.t(), non_neg_integer(), non_neg_integer()} | nil,
+          value: Packed.t() | map()
+        }
+
+  @doc "Return evidence paths by call for a single argument position."
+  @spec for_argument(map(), non_neg_integer() | nil) :: %{
+          optional(Macro.t()) => [[Sobelow.Finding.location()]]
+        }
   def for_argument(meta, index), do: meta |> Map.get(:argument_flows, %{}) |> Map.get(index, %{})
 
+  @doc "Collect candidate helper and entry definitions with their lexical scopes."
+  @spec definitions(Macro.t(), Path.t(), map()) :: [map()]
   def definitions(ast, file, scopes) do
     modules(ast, [], file, scopes)
   end
@@ -120,6 +134,8 @@ defmodule Sobelow.Parse.Flow do
 
   # Keep only the arity range and entry location in the project index.
   # The evaluator opens a definition when it reaches that entry or helper.
+  @doc "Preserve lookup keys and entry locations while packing definitions for isolated scans."
+  @spec prepare([map()]) :: [prepared()]
   def prepare(definitions) do
     for fun <- definitions do
       %{
@@ -138,6 +154,8 @@ defmodule Sobelow.Parse.Flow do
     {fun.file, Sobelow.Parse.get_fun_line(fun.head), Sobelow.Parse.get_fun_column(fun.head)}
   end
 
+  @doc "Attach argument flows and LiveView assignments to the files and templates they reach."
+  @spec attach([map()], map()) :: {[map()], map()}
   def attach(files, templates) do
     entries = for file <- files, fun <- file.flow_definitions, fun.entry, do: fun
     {flows, sockets} = evaluate(files, entries)

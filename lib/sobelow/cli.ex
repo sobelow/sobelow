@@ -4,6 +4,17 @@ defmodule Sobelow.CLI do
   alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
   alias Sobelow.Parse.UncheckedTerms.Limits
 
+  @type command :: %{
+          settings: map(),
+          options: keyword(),
+          conf_file: Path.t(),
+          snapshot: {:ok, binary()} | {:error, :enoent} | nil,
+          explicit_out: Path.t() | nil
+        }
+  @type result :: Report.t() | :ok | :unknown_rule | nil
+
+  @doc "Dispatch a parsed command and return the report or the result of a CLI action."
+  @spec run(command()) :: result()
   def run(%{settings: settings, options: opts} = command) do
     validate_actions!(opts)
 
@@ -39,6 +50,8 @@ defmodule Sobelow.CLI do
     end
   end
 
+  @doc "Print text or JSON rule documentation without starting a scan."
+  @spec details(map()) :: :ok | :unknown_rule
   def details(%{details: name, format: format}) when format in ["json", "json-v2"] do
     case Sobelow.Registry.details(name) do
       nil ->

@@ -4,11 +4,15 @@ defmodule Sobelow.Parse.Flow.LiveView do
   alias Sobelow.{Finding, Lexical, Utils}
   alias Sobelow.Parse.Flow.{Choices, Value}
 
+  @doc "Identify LiveView modules from their use declarations."
+  @spec module?([Macro.t()]) :: boolean()
   def module?(forms),
     do:
       Utils.has_use_type?(forms, :live_view) or
         Enum.any?(forms, &match?({:use, _, [{:__aliases__, _, [:Phoenix, :LiveView]} | _]}, &1))
 
+  @doc "Check whether a call can be resolved to a LiveView or Component assignment."
+  @spec assign?(Macro.t(), atom() | [atom()], atom(), map()) :: boolean()
   def assign?({:assign, _, _} = call, _, :assign, %{kind: :live_view}),
     do: Lexical.live_assign?(call)
 
@@ -17,6 +21,8 @@ defmodule Sobelow.Parse.Flow.LiveView do
 
   def assign?(_, _, _, _), do: false
 
+  @doc "Apply a literal-key assignment to known socket alternatives and record its origin."
+  @spec assign([Value.t()], Macro.t(), map()) :: Value.t()
   def assign([socket, [%{[] => {:literal, key}}], value], node, fun) when is_atom(key) do
     sockets = Enum.filter(Choices.expand(socket), &(Map.get(&1, []) == :socket))
     step = Finding.flow_location(fun.file, node, "assign stores the event value in @#{key}")
@@ -30,6 +36,8 @@ defmodule Sobelow.Parse.Flow.LiveView do
 
   def assign(_, _, _), do: Value.unknown()
 
+  @doc "Collect assigns from sockets returned by an event callback."
+  @spec returned(map(), Value.t(), map()) :: map()
   def returned(%{kind: :live_view, name: :handle_event} = fun, results, sockets) do
     assigns =
       for shape <- Choices.expand(results),
@@ -49,6 +57,8 @@ defmodule Sobelow.Parse.Flow.LiveView do
   defp socket_position(:reply, {:tuple, 3}), do: 2
   defp socket_position(_, _), do: nil
 
+  @doc "Connect event assigns to matching inline renders and external templates."
+  @spec templates([map()], map(), map()) :: {map(), map()}
   def templates(renders, sockets, templates) do
     views = Enum.group_by(renders, &{&1.file, &1.module})
 
@@ -85,6 +95,10 @@ defmodule Sobelow.Parse.Flow.LiveView do
     end)
   end
 
+  @doc "Trace raw output expressions back to socket assignments by field path."
+  @spec raw_flows([Macro.t()], Value.t(), Path.t()) :: %{
+          optional(Macro.t()) => [[Sobelow.Finding.location()]]
+        }
   def raw_flows(_calls, [], _file), do: %{}
 
   def raw_flows(calls, assigns, file) do

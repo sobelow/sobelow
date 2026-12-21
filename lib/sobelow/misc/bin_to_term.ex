@@ -45,13 +45,14 @@ defmodule Sobelow.Misc.BinToTerm do
   @uid 14
   @finding_type "Misc.BinToTerm: Unsafe `binary_to_term`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # Confidence describes decoder options independently of provenance.
   @doc false
   def confidence_policy(_finding), do: :rule
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     piped = piped_calls(fun)
 
@@ -65,6 +66,7 @@ defmodule Sobelow.Misc.BinToTerm do
   end
 
   @doc false
+  @spec project_findings([map()]) :: [Sobelow.Finding.t()]
   def project_findings(files) do
     files
     |> Parse.UncheckedTerms.project_handoffs()
@@ -110,6 +112,8 @@ defmodule Sobelow.Misc.BinToTerm do
   end
 
   # Both decoders take (binary, options): input index 0, options index 1.
+  @doc "Collect Erlang decodes and Plug decodes without a recognized safe option."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {erlang, params, declaration} =
       Parse.get_erlang_fun_vars_and_meta(fun, 0, :binary_to_term, :erlang)

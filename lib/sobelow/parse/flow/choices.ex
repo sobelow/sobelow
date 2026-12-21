@@ -1,19 +1,31 @@
 defmodule Sobelow.Parse.Flow.Choices do
   @moduledoc false
 
-  alias Sobelow.Parse.Flow.Limits
+  alias Sobelow.Parse.Flow.{Bounds, Limits}
 
-  @fields Limits.bound(:fields)
-  @variants Limits.bound(:variants)
-  @storage Limits.bound(:choice_fields)
+  @fields Bounds.fetch!(:fields)
+  @variants Bounds.fetch!(:variants)
+  @storage Bounds.fetch!(:choice_fields)
 
   # Independent fields share the enclosing shape. Width and depth describe
   # a single possible value. Storage counts every retained field across all
   # alternatives, so nesting a choice cannot bypass the allocation bound.
   defstruct [:rows, :width, :depth, :storage]
 
+  @type t :: %__MODULE__{
+          rows:
+            Sobelow.Parse.Flow.Value.t()
+            | {:atom, [atom()]}
+            | {atom() | {:tuple, non_neg_integer()}, Sobelow.Parse.Flow.Value.t()},
+          width: non_neg_integer(),
+          depth: non_neg_integer(),
+          storage: non_neg_integer()
+        }
+
   # Store a single value inline as before. For multiple alternatives only
   # the selected field needs a choice, regardless of its siblings.
+  @doc "Store a single field inline or retain its alternatives together in a choice."
+  @spec field(Sobelow.Parse.Flow.Value.t()) :: Sobelow.Parse.Flow.Value.shape()
   def field([shape]), do: shape
   def field(rows), do: %{[] => %{measure(rows) | rows: rows}}
 
@@ -40,6 +52,8 @@ defmodule Sobelow.Parse.Flow.Choices do
     end)
   end
 
+  @doc "Replace an oversized shape with an unknown value and report its limit."
+  @spec check(Sobelow.Parse.Flow.Value.shape()) :: Sobelow.Parse.Flow.Value.shape()
   def check(shape) do
     case dimensions(shape) do
       {width, _, _} when width > @fields -> overflow(:fields)
@@ -53,12 +67,16 @@ defmodule Sobelow.Parse.Flow.Choices do
     %{[] => :unknown}
   end
 
+  @doc "Return the additional field depth stored by a choice, or zero for an ordinary tag."
+  @spec depth(term()) :: non_neg_integer()
   def depth(%__MODULE__{depth: depth}), do: depth
   def depth(_), do: 0
 
   # On a wide join, factor consecutive records with the same constructor
   # or a run of atom tags into an ordered table. Limit both the number of
   # rows and the total storage. Never recursively group tables at a join.
+  @doc "Combine consecutive alternatives with a common constructor while preserving row order."
+  @spec compact(Sobelow.Parse.Flow.Value.t()) :: Sobelow.Parse.Flow.Value.t()
   def compact(values) when length(values) > @variants * @variants, do: values
 
   def compact(values) do
@@ -99,6 +117,8 @@ defmodule Sobelow.Parse.Flow.Choices do
     end
   end
 
+  @doc "Restore the alternatives stored in each top-level choice."
+  @spec expand(Sobelow.Parse.Flow.Value.t()) :: Sobelow.Parse.Flow.Value.t()
   def expand([%{[] => %__MODULE__{} = choices}]), do: rows(choices)
   def expand([_] = values), do: values
   def expand(values), do: Enum.flat_map(values, &expand([&1]))
@@ -109,6 +129,8 @@ defmodule Sobelow.Parse.Flow.Choices do
   defp rows(%__MODULE__{rows: {tag, fields}}), do: Enum.map(fields, &Map.put(&1, [], tag))
   defp rows(%__MODULE__{rows: values}), do: expand(values)
 
+  @doc "Transform stored fields without changing their constructor or literal atom rows."
+  @spec step(t(), (Sobelow.Parse.Flow.Value.t() -> Sobelow.Parse.Flow.Value.t())) :: t()
   def step(%__MODULE__{rows: {:atom, _}} = choices, _fun), do: choices
 
   def step(%__MODULE__{rows: {tag, fields}} = choices, fun),

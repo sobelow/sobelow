@@ -13,15 +13,18 @@ defmodule Sobelow.XSS.ContentDisposition do
   \A(UTF-8|ISO-8859-1)''((?:[!#$&+.^_\x60|~0-9A-Za-z-]|%[0-9A-Fa-f]{2})*)\z
   """ix
 
+  @doc "Recognize an attachment only when its parameters are valid and names are unique."
+  @spec attachment?(term()) :: boolean()
   def attachment?(value) when is_binary(value) do
     case Regex.run(@attachment, value, capture: :all_but_first) do
-      [parameters] -> parameters?(parameters, MapSet.new())
+      [parameters] -> parameters?(parameters, %{})
       _ -> false
     end
   end
 
   def attachment?(_value), do: false
 
+  @spec parameters?(binary(), %{optional(String.t()) => true}) :: boolean()
   defp parameters?("", _seen), do: true
 
   defp parameters?(parameters, seen) do
@@ -29,8 +32,8 @@ defmodule Sobelow.XSS.ContentDisposition do
       [name, value, rest] ->
         name = String.downcase(name)
 
-        not MapSet.member?(seen, name) and
-          valid_value?(name, value) and parameters?(rest, MapSet.put(seen, name))
+        not Map.has_key?(seen, name) and
+          valid_value?(name, value) and parameters?(rest, Map.put(seen, name, true))
 
       _ ->
         false

@@ -14,9 +14,10 @@ defmodule Sobelow.SQL.Stream do
   @uid 18
   @finding_type "SQL.Stream: SQL injection"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -25,6 +26,8 @@ defmodule Sobelow.SQL.Stream do
   end
 
   ## stream(repo, sql, params \\ [], opts \\ [])
+  @doc "Find dynamic statements passed to a qualified SQL stream call."
+  @spec parse_sql_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_sql_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 1, :stream, {:required, :SQL})
   end

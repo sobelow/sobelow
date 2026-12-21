@@ -12,9 +12,10 @@ defmodule Sobelow.XSS.HTML do
   @uid 29
   @finding_type "XSS.HTML: XSS in `html`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -22,6 +23,8 @@ defmodule Sobelow.XSS.HTML do
     |> Finding.multi_from_def(fun, parse_def(fun))
   end
 
+  @doc "Find dynamic bodies passed to the controller HTML helper."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 1, :html, :Controller)
   end

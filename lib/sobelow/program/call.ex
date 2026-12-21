@@ -6,6 +6,20 @@ defmodule Sobelow.Program.Call do
   # semantics without rewriting an AST or changing historical fingerprints.
   defstruct [:original, :arguments, :name, :kind, :arity]
 
+  @type kind :: :direct | :pipe | :capture
+  @type t :: %__MODULE__{
+          original: Macro.t(),
+          arguments: [Macro.t()] | atom(),
+          name: atom(),
+          kind: kind(),
+          arity: non_neg_integer() | nil
+        }
+
+  @doc """
+  Resolve effective arguments for direct, piped and captured calls while keeping the original
+  node.
+  """
+  @spec new(Macro.t(), atom(), map(), map()) :: t()
   def new({_, _, args} = node, name, pipes, captures) do
     original = Map.get(captures, node, node)
 
@@ -21,6 +35,13 @@ defmodule Sobelow.Program.Call do
     %__MODULE__{original: original, arguments: arguments, name: name, kind: kind, arity: arity}
   end
 
+  @doc "Describe call ownership, kind and effective arity for evidence and identity."
+  @spec describe(Macro.t(), map(), map()) :: %{
+          name: atom(),
+          kind: kind(),
+          arity: non_neg_integer() | nil,
+          module: atom() | [atom()]
+        }
   def describe({:&, _, [{:/, _, [{fun, meta, _}, arity]}]} = capture, pipes, captures) do
     node = Sobelow.Parse.create_fun_cap(fun, meta, arity)
     describe(node, pipes, Map.put(captures, node, capture))

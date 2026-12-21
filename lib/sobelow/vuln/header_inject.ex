@@ -14,7 +14,7 @@ defmodule Sobelow.Vuln.HeaderInject do
   @uid 25
   @finding_type "Vuln.HeaderInject: Known Vulnerable Dependency - Update Plug"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # we could _probably_ remove some of these versions since if Sobelow is running,
   # it means there is a minimum version of Elixir on the system which the lower
@@ -22,6 +22,7 @@ defmodule Sobelow.Vuln.HeaderInject do
   @vuln_vsn ["<=1.3.4 and >=1.3.0", "<=1.2.4 and >=1.2.0", "<=1.1.8 and >=1.1.0", "<=1.0.5"]
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
     with {file, version} <- Vuln.dependency_version(root, "plug"),
          {:ok, version} <- Version.parse(version),

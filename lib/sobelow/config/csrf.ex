@@ -33,9 +33,10 @@ defmodule Sobelow.Config.CSRF do
   @uid 5
   @finding_type "Config.CSRF: Missing CSRF Protections"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 

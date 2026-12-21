@@ -256,7 +256,9 @@ defmodule Sobelow.EvidenceTest do
   test "oversized capture diagnostics survive reuse and unrelated checks still run" do
     temp_fixture_file("no_router", "lib/limits.ex", """
     defmodule Limits do
+      def allowed, do: &SomeModule.example/255
       def callback, do: &SomeModule.example/256
+      def larger, do: &SomeModule.example/257
       def read(path), do: File.read(path)
     end
     """)
@@ -265,7 +267,7 @@ defmodule Sobelow.EvidenceTest do
     assert {:ok, initial} = Sobelow.scan([snapshot: true] ++ opts)
     assert initial.status == :partial
     assert initial.exit_status == 2
-    assert [%{limit: :capture_arity, line: 2, value: 255}] = initial.diagnostics
+    assert [%{limit: :capture_arity, line: 3, value: 255}] = initial.diagnostics
     assert [%{rule: Sobelow.Traversal.FileModule}] = initial.findings
     assert {:ok, reused} = Sobelow.scan([snapshot: initial.snapshot] ++ opts)
     assert reused.diagnostics == initial.diagnostics

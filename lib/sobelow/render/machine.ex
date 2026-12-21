@@ -4,6 +4,8 @@ defmodule Sobelow.Render.Machine do
 
   alias Sobelow.Render.Fields
 
+  @doc "Group findings by confidence and encode the total count in the original JSON format."
+  @spec json([Finding.t()], String.t()) :: String.t()
   def json(findings, vsn) do
     groups = Enum.group_by(findings, & &1.confidence, &Map.new(Fields.json(&1)))
 
@@ -21,6 +23,9 @@ defmodule Sobelow.Render.Machine do
     )
   end
 
+  @doc "Encode a SARIF run with built-in and custom rules, diagnostics and execution status."
+  @spec sarif([Finding.t()], String.t(), Path.t(), [map()], boolean(), [map()]) ::
+          String.t()
   def sarif(findings, vsn, root, diagnostics, success, custom_rules) do
     Jason.encode!(
       %{
@@ -65,6 +70,8 @@ defmodule Sobelow.Render.Machine do
     Enum.flat_map([:high, :medium, :low], &Map.get(groups, &1, []))
   end
 
+  @doc "Return a short count message, remaining silent for zero findings."
+  @spec quiet(non_neg_integer()) :: String.t() | nil
   def quiet(total) do
     findings = if total > 1, do: "findings", else: "finding"
 
@@ -73,6 +80,8 @@ defmodule Sobelow.Render.Machine do
     end
   end
 
+  @doc "Sort and escape GitHub annotations, rewriting paths relative to the workspace."
+  @spec github([Finding.t()], Path.t(), Path.t()) :: String.t() | nil
   def github(findings, project_root, base) do
     paths = {Utils.normalize_path(project_root), project_root, base}
 
@@ -162,6 +171,8 @@ defmodule Sobelow.Render.Machine do
     end)
   end
 
+  @doc "Walk printable data, converting quoted variable tuples to their source representation."
+  @spec format_json(term()) :: term()
   def format_json(map) when is_map(map) do
     map |> Enum.map(fn {k, v} -> {k, format_json(v)} end) |> Enum.into(%{})
   end

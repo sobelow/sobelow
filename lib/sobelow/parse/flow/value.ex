@@ -4,17 +4,55 @@ defmodule Sobelow.Parse.Flow.Value do
   # An alternative stores a shape tag at [] and individual fields at key paths.
   # Flat paths bound copying on code such as x = {x, x}. Keep branch alternatives
   # separate so a tag from one tuple cannot select the payload of another.
-  alias Sobelow.Parse.Flow.{Choices, Limits}
-  @variants Limits.bound(:variants)
-  @fields Limits.bound(:fields)
-  @depth Limits.bound(:field_depth)
-  @steps Limits.bound(:steps)
+  alias Sobelow.Parse.Flow.{Bounds, Choices, Limits}
+
+  @type key :: atom() | String.t() | number()
+  @type step ::
+          Sobelow.Finding.location()
+          | {:input_site, Sobelow.Finding.location(), [key()]}
+          | {:kept, Sobelow.Finding.location()}
+          | {:kept, Sobelow.Finding.location(), key()}
+  @type tag ::
+          :unknown
+          | :absent
+          | :map
+          | :open_map
+          | :socket
+          | {:tuple, non_neg_integer()}
+          | {:literal, Macro.t()}
+          | {:input | :open_map, [step()]}
+          | {:optional, tag()}
+          | Choices.t()
+  @type shape :: %{optional([key()]) => tag()}
+  @type t :: [shape()]
+
+  @variants Bounds.fetch!(:variants)
+  @fields Bounds.fetch!(:fields)
+  @depth Bounds.fetch!(:field_depth)
+  @steps Bounds.fetch!(:steps)
+
+  @doc "Represent an expression whose value cannot be inferred."
+  @spec unknown() :: t()
   def unknown, do: tag(:unknown)
+
+  @doc "Start a request input without a recorded location."
+  @spec input() :: t()
   def input, do: [%{[] => {:input, []}}]
+
+  @doc "Start an input path that can record subsequent field selections at its source."
+  @spec input(Sobelow.Finding.location()) :: t()
   def input(site), do: tag({:input, [{:input_site, site, []}]})
+
+  @doc "Preserve the exact value of a known literal."
+  @spec literal(Macro.t()) :: t()
   def literal(value), do: [%{[] => {:literal, value}}]
+
+  @doc "Create one alternative with the given root tag."
+  @spec tag(tag()) :: t()
   def tag(shape), do: [%{[] => shape}]
 
+  @doc "Combine alternatives, compacting and bounding the result for the given operation."
+  @spec union([t()], atom()) :: t()
   def union(values, operation \\ :union), do: values |> Enum.concat() |> bounded(operation)
 
   defp bounded([], _), do: []
@@ -41,10 +79,14 @@ defmodule Sobelow.Parse.Flow.Value do
     Enum.take(inputs ++ others, @variants - 1) ++ unknown()
   end
 
+  @doc "Build a structured value from its root tag and keyed fields."
+  @spec aggregate(tag(), [{key(), t()}]) :: t()
   def aggregate(tag, entries) do
     Enum.reduce(entries, tag(tag), fn {key, value}, acc -> put(acc, key, value) end)
   end
 
+  @doc "Replace a field and its descendants in each possible container."
+  @spec put(t(), key(), t()) :: t()
   def put([], _, _), do: []
   def put(_, _, []), do: []
 
@@ -83,6 +125,8 @@ defmodule Sobelow.Parse.Flow.Value do
     |> Choices.check()
   end
 
+  @doc "Project a field from the alternatives and refine input paths with its key."
+  @spec field(t(), key()) :: t()
   def field([%{[] => tag} = shape], key) when not is_struct(tag, Choices),
     do: bounded([project(shape, key)], :field)
 
@@ -104,6 +148,8 @@ defmodule Sobelow.Parse.Flow.Value do
     end
   end
 
+  @doc "Add an evidence step to each tracked input within the path length bound."
+  @spec step(t(), step()) :: t()
   def step(values, location) do
     Enum.map(values, fn shape ->
       Map.new(shape, fn {key, tag} -> {key, advance(tag, location)} end)
@@ -144,6 +190,8 @@ defmodule Sobelow.Parse.Flow.Value do
     end)
   end
 
+  @doc "Return input trails with field selections rendered at their source locations."
+  @spec trails(t()) :: [[Sobelow.Finding.location()]]
   def trails(values),
     do: for(%{[] => {:input, trail}} <- values, do: Enum.map(trail, &location/1))
 
@@ -157,6 +205,8 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp location(site), do: site
 
+  @doc "Model selection or removal of literal keys, preserving retained subtrees and evidence."
+  @spec filter_fields(t(), :take | :drop, Macro.t(), Sobelow.Finding.location()) :: t()
   def filter_fields(maps, operation, keys, site) do
     case key_set(keys, %{}) do
       :unknown ->
@@ -245,6 +295,8 @@ defmodule Sobelow.Parse.Flow.Value do
   defp missing({:tuple, _}), do: :absent
   defp missing(_), do: :maybe
 
+  @doc "Evaluate a supported map operation or return an unknown value."
+  @spec map_call(atom(), [t()]) :: t()
   def map_call(:put, [map, [%{[] => {:literal, key}}], value]),
     do: put(Enum.filter(Choices.expand(map), &possible_map?/1), key, value)
 
@@ -290,6 +342,8 @@ defmodule Sobelow.Parse.Flow.Value do
   defp possible_map?(%{[] => {kind, _}}) when kind in [:input, :open_map], do: true
   defp possible_map?(shape), do: Map.get(shape, []) in [:map, :open_map, :socket, :unknown]
 
+  @doc "Carry input paths from parts of a string into its combined value."
+  @spec text([t()]) :: t()
   def text(values) do
     case Enum.flat_map(values, &trails/1) do
       [] -> unknown()
@@ -298,6 +352,7 @@ defmodule Sobelow.Parse.Flow.Value do
   end
 
   @doc false
+  @spec known?(shape(), Macro.t()) :: :yes | :no | :maybe
   def known?(shape, pattern) do
     case split([shape], pattern) do
       {[], _} -> :no
@@ -308,6 +363,8 @@ defmodule Sobelow.Parse.Flow.Value do
 
   # Each arm receives only its matching rows. Unknown conditions can leave
   # a row on both sides, including when a guard might reject the pattern.
+  @doc "Partition alternatives into possible pattern matches and possible remainders."
+  @spec split(t(), Macro.t()) :: {t(), t()}
   def split([], _), do: {[], []}
   def split(values, {:when, _, [_, false]}), do: {[], values}
   def split(values, {:when, _, [pattern, true]}), do: split(values, pattern)
@@ -360,6 +417,8 @@ defmodule Sobelow.Parse.Flow.Value do
 
   defp partition(shape, _), do: {[shape], [shape]}
 
+  @doc "Recognize a map entry with a literal key supported by the evaluator."
+  @spec literal_entry?(Macro.t()) :: boolean()
   def literal_entry?({key, _}), do: is_atom(key) or is_binary(key) or is_number(key)
   def literal_entry?(_), do: false
 

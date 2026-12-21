@@ -41,13 +41,46 @@ defmodule Sobelow.Report do
     diagnostics: []
   ]
 
-  @type t :: %__MODULE__{}
+  @typedoc "Coverage of the selected checks and their inputs."
+  @type status :: :complete | :partial | :empty | :failed
+
+  @typedoc "A completed scan, including results below the display threshold."
+  @type t :: %__MODULE__{
+          root: Path.t(),
+          status: status(),
+          exit_status: 0 | 1 | 2,
+          threshold: Sobelow.Request.level(),
+          exit: false | Sobelow.Request.level(),
+          strict: boolean(),
+          counts: %{optional(atom()) => non_neg_integer()},
+          stats: %{optional(atom()) => non_neg_integer()},
+          snapshot: Sobelow.Snapshot.t() | nil,
+          incremental: Sobelow.Incremental.t() | nil,
+          rules: [module()],
+          baseline: map(),
+          inputs: map(),
+          comparison: map(),
+          rule_ids: [String.t()],
+          custom_rule_descriptors: [map()],
+          projects: [map()],
+          findings: [Sobelow.Finding.t()],
+          suppressed: [
+            %{
+              finding: Sobelow.Finding.t(),
+              reason: :baseline | :inline | :fingerprint | :legacy_fingerprint,
+              review: map() | nil
+            }
+          ],
+          diagnostics: [map()]
+        }
 
   @doc """
   Render the same completed report multiple ways without repeating analysis.
   Returns a string, or `nil` when a format has nothing to display. Options are
   `:verbose` for text and `:github_workspace` for GitHub annotation paths.
   """
+  @spec render(t(), String.t()) :: String.t() | nil
+  @spec render(t(), String.t(), keyword()) :: String.t() | nil
   defdelegate render(report, format, options \\ []), to: Sobelow.Render
 
   @doc """
@@ -59,14 +92,19 @@ defmodule Sobelow.Report do
   may have different absolute roots. See `Sobelow.Verification` to bind
   a task to one working tree and evaluate a regression policy.
   """
+  @spec compare(t(), t()) :: {:ok, map()} | {:error, atom()}
   defdelegate compare(before, current), to: Comparison
 
   @doc "Findings selected for display, in deterministic file order."
+  @spec visible(t()) :: [Sobelow.Finding.t()]
   def visible(%__MODULE__{} = report) do
     Enum.filter(report.findings, &meets?(&1.confidence, report.threshold))
   end
 
   @doc false
+  @spec segment(String.t() | nil, Path.t(), [Sobelow.Finding.t()], [module()], MapSet.t(), [
+          Sobelow.RulePack.Registry.rule()
+        ]) :: map()
   def segment(app, path, results, rules, keys, external \\ []) do
     Scan.finish_discovery()
     coverage = Scan.report()
@@ -100,6 +138,7 @@ defmodule Sobelow.Report do
   end
 
   @doc false
+  @spec build(Sobelow.Request.t(), [map()], [map()], String.t() | nil) :: t()
   def build(request, segments, entries, baseline_sha256 \\ nil) do
     projects = Enum.map(segments, & &1.project)
     rules = segments |> Enum.flat_map(& &1.rules) |> Enum.uniq()

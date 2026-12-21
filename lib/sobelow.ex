@@ -35,6 +35,11 @@ defmodule Sobelow do
   defdelegate cancel(task), to: Sobelow.Engine
 
   @doc false
+  @spec exit_status(atom(), %{
+          high: non_neg_integer(),
+          medium: non_neg_integer(),
+          low: non_neg_integer()
+        }) :: 0 | 1 | nil
   def exit_status(exit_on, %{high: high, medium: medium, low: low}) do
     case exit_on do
       :high -> if high > 0, do: 1
@@ -45,6 +50,7 @@ defmodule Sobelow do
   end
 
   @doc false
+  @spec details(String.t()) :: :ok | :unknown_rule
   def details(name) do
     mod = Sobelow.Registry.details(name)
 
@@ -56,6 +62,8 @@ defmodule Sobelow do
     end
   end
 
+  @doc "Print help for every category followed by the active checks."
+  @spec all_details() :: :ok
   def all_details do
     (@submodules ++ finding_modules())
     |> Enum.map(&apply(&1, :details, []))
@@ -63,17 +71,22 @@ defmodule Sobelow do
     |> Enum.each(&IO.puts(&1))
   end
 
+  @doc "Return SARIF descriptors for all built-in rules in registry order."
+  @spec rules() :: [map()]
   def rules do
     @submodules
     |> Enum.flat_map(&apply(&1, :rules, []))
   end
 
+  @doc "List the active built-in check modules in category order."
+  @spec finding_modules() :: [module()]
   def finding_modules do
     @submodules
     |> Enum.flat_map(&apply(&1, :finding_modules, []))
   end
 
   @doc false
+  @spec save_config(Path.t(), {:ok, binary()} | {:error, atom()}, map()) :: :ok | nil
   def save_config(conf_file, snapshot, settings) do
     # Input paths are expanded before scanning and stored relative to the
     # project so committed configuration works in another checkout.
@@ -127,12 +140,17 @@ defmodule Sobelow do
   Look up a category, check or historical alias by name. Returns `nil` for
   an unknown name. Use `rules/0` to enumerate active checks.
   """
+  @spec get_mod(String.t()) :: module() | nil
   defdelegate get_mod(name), to: Sobelow.Registry, as: :lookup
 
+  @doc "Check whether a parsed definition contains at least one matching call."
+  @spec vuln?(Sobelow.Finding.definition()) :: boolean()
   def vuln?({vars, _, _}) do
     not Enum.empty?(vars)
   end
 
+  @doc "Print the installed Sobelow version."
+  @spec version() :: :ok
   def version do
     IO.puts(@v)
   end

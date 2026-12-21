@@ -29,9 +29,10 @@ defmodule Sobelow.RCE.File do
   @uid 41
   @finding_type "RCE.File: Code Execution in Erlang File Evaluation"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -45,6 +46,8 @@ defmodule Sobelow.RCE.File do
 
   # eval/script(filename, bindings \\ []): filename index 0.
   # path_eval/path_script(directories, filename, ...): indexes 0 and 1.
+  @doc "Check file and search path arguments to Erlang script evaluation calls."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

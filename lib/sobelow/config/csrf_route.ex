@@ -28,11 +28,12 @@ defmodule Sobelow.Config.CSRFRoute do
   @uid 4
   @finding_type "Config.CSRFRoute: CSRF via Action Reuse"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @state_changing_methods [:post, :put, :patch, :delete]
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
@@ -45,6 +46,8 @@ defmodule Sobelow.Config.CSRFRoute do
     |> Enum.sort()
   end
 
+  @doc "Stream findings for GET routes with a matching controller and state-changing action."
+  @spec route_findings(Macro.t(), Sobelow.Finding.t()) :: Enumerable.t()
   def route_findings(scope, finding) do
     scope
     |> Parse.get_funs_of_type([:get | @state_changing_methods])
@@ -79,6 +82,8 @@ defmodule Sobelow.Config.CSRFRoute do
 
   defp put_finding_details(_, acc, _), do: acc
 
+  @doc "Group routes by scope alias so equivalent controller names can be compared together."
+  @spec combine_scopes([Macro.t()]) :: [Macro.t()]
   def combine_scopes(scopes) do
     scopes
     |> Stream.flat_map(&get_alias_and_list/1)

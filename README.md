@@ -433,6 +433,14 @@ minimum**, and writes `cover/excoveralls.html`. CI uses this command on its newe
 Elixir/OTP entry; other entries run `mix test`. `mix test.all` checks formatting,
 compiler warnings, dependencies and Credo, and does not run the tests.
 
+On Elixir 1.20 / OTP 29, run `mix deps.get` and then
+`MIX_ENV=test mix plumbline.ci` to reproduce **Plumbline level 5 (Type checked)**.
+CI requires Doctor and Dialyzer to pass alongside the 97% native coverage
+floor, compile-connected cycle checks, public API contracts and scan decision
+scenarios. See the
+[contributor guide](https://github.com/sobelow/sobelow/blob/main/guides/README.md#plumbline-type-checked)
+for focused commands and how CI protects the standard.
+
 Coverage excludes the test harness. Test discovery ignores fixture applications.
 The compiled application paths exclude fixtures and benchmark scripts. Modules
 with no executable lines display as covered without adding lines to the total.

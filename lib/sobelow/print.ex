@@ -2,6 +2,8 @@ defmodule Sobelow.Print do
   @moduledoc false
   alias Sobelow.Parse
 
+  @doc "Render a text finding with optional source context and trace locations."
+  @spec text(Sobelow.Finding.t(), [String.t()] | nil, Path.t(), boolean() | nil) :: String.t()
   def text(finding, headers, root, verbose) do
     metadata = headers || default_headers(finding)
 
@@ -35,22 +37,32 @@ defmodule Sobelow.Print do
       function ++ [finding_variable(finding.vuln_variable)]
   end
 
+  @doc "Format one colored summary with a file and line number."
+  @spec compact(Sobelow.Finding.t()) :: String.t()
   def compact(finding) do
     {color, _} = finding_confidence(finding.confidence)
     "#{color}[+]#{IO.ANSI.reset()} #{finding.type} - #{finding.filename}:#{finding.vuln_line_no}"
   end
 
+  @doc "Format a single file and line diagnostic for Flycheck."
+  @spec flycheck(Sobelow.Finding.t()) :: String.t()
   def flycheck(finding), do: "#{finding.filename}:#{finding.vuln_line_no}: #{finding.type}"
 
+  @doc "Combine the type with its color-coded confidence label."
+  @spec finding_header(String.t(), Sobelow.Finding.confidence()) :: String.t()
   def finding_header(type, severity) do
     {color, confidence} = finding_confidence(severity)
     color <> type <> " - #{confidence} Confidence" <> IO.ANSI.reset()
   end
 
+  @doc "Format the file header without changing the supplied path."
+  @spec finding_file_name(Path.t()) :: String.t()
   def finding_file_name(filename) do
     "File: #{filename}"
   end
 
+  @doc "Format a line number or read it from a quoted expression."
+  @spec finding_line(non_neg_integer() | Macro.t()) :: String.t()
   def finding_line(line_no) when is_integer(line_no) do
     "Line: #{line_no}"
   end
@@ -59,6 +71,8 @@ defmodule Sobelow.Print do
     "Line: #{Parse.get_fun_line(finding)}"
   end
 
+  @doc "Format a definition label, preserving quoted function names."
+  @spec finding_fun_metadata(Macro.t(), non_neg_integer() | String.t()) :: String.t()
   def finding_fun_metadata({_, _, _} = name, line_no),
     do: finding_fun_metadata(Macro.to_string(name), line_no)
 
@@ -66,6 +80,8 @@ defmodule Sobelow.Print do
     "Function: #{fun_name}:#{line_no}"
   end
 
+  @doc "Render the variable label, including quoted expressions."
+  @spec finding_variable(Macro.t()) :: String.t()
   def finding_variable({_, _, _} = var) do
     {var, [], []} |> Macro.to_string() |> finding_variable()
   end
@@ -74,6 +90,8 @@ defmodule Sobelow.Print do
     "Variable: #{var}"
   end
 
+  @doc "Return the ANSI color and display label for a confidence grade."
+  @spec finding_confidence(Sobelow.Finding.confidence()) :: {String.t(), String.t()}
   def finding_confidence(severity) do
     case severity do
       :high -> {IO.ANSI.red(), "High"}
@@ -82,6 +100,8 @@ defmodule Sobelow.Print do
     end
   end
 
+  @doc "Return the separator between text findings."
+  @spec finding_break() :: String.t()
   def finding_break do
     "\n-----------------------------------------------\n"
   end
@@ -101,10 +121,15 @@ defmodule Sobelow.Print do
     "  #{Enum.join([file | position], ":")}  #{message}"
   end
 
+  @doc "Grade a template value as medium for a parameter or connection input, otherwise low."
+  @spec get_sev([atom()], Macro.t()) :: :medium | :low
   def get_sev(params, var) do
     do_get_sev(params, var, :medium, :low)
   end
 
+  @doc "Honor an explicit grade or infer the highest confidence across the matched variables."
+  @spec get_sev([atom()], Macro.t(), Sobelow.Finding.confidence() | nil | false) ::
+          Sobelow.Finding.confidence()
   def get_sev(params, vars, severity) when is_list(vars) do
     Enum.map(vars, &get_sev(params, &1, severity))
     |> get_highest_sev()
@@ -122,6 +147,8 @@ defmodule Sobelow.Print do
     severity
   end
 
+  @spec do_get_sev([atom()], Macro.t(), :medium, :low) :: :medium | :low
+  @spec do_get_sev([atom()], Macro.t(), :high, :medium) :: :high | :medium
   defp do_get_sev(params, var, high, low) do
     params = ["conn.params" | params]
 

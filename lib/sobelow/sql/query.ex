@@ -22,11 +22,12 @@ defmodule Sobelow.SQL.Query do
   @finding_type "SQL.Query: SQL injection"
   @query_funcs [:query, :query!]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -56,10 +57,17 @@ defmodule Sobelow.SQL.Query do
   end
 
   ## query(repo, sql, params \\ [], opts \\ [])
+  @doc """
+  Check the statement after the adapter's connection argument, including imports when
+  requested.
+  """
+  @spec parse_sql_def(Macro.t(), atom(), boolean()) :: Sobelow.Finding.definition()
   def parse_sql_def(fun, type, unqualified? \\ false) do
     Parse.get_fun_vars_and_meta(fun, 1, type, module(:SQL, unqualified?))
   end
 
+  @doc "Check the first argument of repository queries, including imports when requested."
+  @spec parse_repo_query_def(Macro.t(), atom(), boolean()) :: Sobelow.Finding.definition()
   def parse_repo_query_def(fun, type, unqualified? \\ false) do
     Parse.get_fun_vars_and_meta(fun, 0, type, module(:Repo, unqualified?))
   end

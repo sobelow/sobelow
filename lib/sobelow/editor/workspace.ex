@@ -4,6 +4,12 @@ defmodule Sobelow.Editor.Workspace do
   alias Sobelow.Editor.Diagnostics
   alias Sobelow.Scan.Scheduler
 
+  @doc """
+  Start a workspace and publish changed diagnostics, clearing files that no longer have
+  entries.
+  """
+  @spec open(keyword(), boolean(), (String.t(), [map()] -> term()), Diagnostics.scanner()) ::
+          pid()
   def open(options, related?, publish, scan \\ &Sobelow.scan/1) do
     {root, options} = Keyword.pop!(options, :root)
 
@@ -16,7 +22,12 @@ defmodule Sobelow.Editor.Workspace do
     Scheduler.open(run, &update(publish, &1, &2), failure)
   end
 
+  @doc "Schedule a scan of the latest saved workspace revision."
+  @spec refresh(pid()) :: :ok
   defdelegate refresh(pid), to: Scheduler
+
+  @doc "Stop the workspace and optionally clear its published diagnostics."
+  @spec close(pid(), boolean()) :: :ok
   def close(pid, clear? \\ true), do: Scheduler.close(pid, clear?)
 
   defp update(publish, previous, current) do

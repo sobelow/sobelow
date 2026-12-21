@@ -5,6 +5,10 @@ defmodule Sobelow.Parse.Literals do
   # receives the original literal back, so the resulting AST is unchanged.
   # Keep locations only for plain quoted binaries to preserve historical
   # fallback lines for escaped strings and heredocs.
+  @doc "Return the parse result alongside ordered source positions for plain string literals."
+  @spec index(String.t(), ((Macro.t(), keyword() -> {:ok, Macro.t()}) -> result)) ::
+          {result, %{optional(String.t()) => [{pos_integer(), pos_integer()}]}}
+        when result: term()
   def index(content, parse) do
     lines = content |> String.split("\n") |> List.to_tuple()
     key = make_ref()

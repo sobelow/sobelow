@@ -36,9 +36,10 @@ defmodule Sobelow.DOS.Zip do
   @archive_calls [{:zip, :unzip, [1, 2]}, {:zip, :extract, [1, 2]}, {:zip, :foldl, [3]}]
   @handle_calls [{:zip, :zip_get, [1, 2]}]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -55,6 +56,8 @@ defmodule Sobelow.DOS.Zip do
   # unzip(archive, options), extract(archive, options): input index 0.
   # zip_get(handle), zip_get(filename, handle): the handle is the last argument.
   # foldl(callback, accumulator, archive): archive at index 2; callback must inflate.
+  @doc "Find dynamic zip inputs, checking whether a fold callback reads file contents."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun), do: parse_calls(fun, @archive_calls ++ @handle_calls)
 
   defp parse_calls(fun, calls) do

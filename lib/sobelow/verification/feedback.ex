@@ -6,10 +6,20 @@ defmodule Sobelow.Verification.Feedback do
   alias Sobelow.Scan.Packed
   alias Sobelow.Verification.Capture
 
+  @type cache ::
+          nil
+          | Incremental.t()
+          | {reference(), Packed.t(), non_neg_integer(), Incremental.t() | nil}
+  @type result :: {:ok, Capture.t(), cache(), map()} | {:error, Sobelow.Verification.Result.t()}
+
   # Only an opt-in tool session may reuse a complete observation. The task
   # binding pins the request. Recheck the build, date, review file, every
   # directory, negative lookup and content digest before reissuing it.
   # External rule packs can depend on state outside the observed inputs.
+  @doc """
+  Revalidate a task’s cached observation or rescan and retain feedback within the byte limit.
+  """
+  @spec scan(Sobelow.Request.t(), reference(), cache(), non_neg_integer()) :: result()
   def scan(request, _, _, 0), do: Capture.feedback(request)
 
   def scan(%{rule_packs: [_ | _]} = request, _, _, _), do: Capture.feedback(request)
@@ -34,10 +44,8 @@ defmodule Sobelow.Verification.Feedback do
     end
   end
 
-  def scan(request, owner, %Incremental{} = previous, limit),
-    do: refresh(request, owner, previous, limit)
-
-  def scan(request, owner, _, limit), do: refresh(request, owner, nil, limit)
+  def scan(request, owner, cache, limit),
+    do: refresh(request, owner, Incremental.previous(cache), limit)
 
   defp refresh(request, owner, previous, limit, prior \\ []) do
     request = %{request | incremental: previous || true, max_cache_bytes: limit}

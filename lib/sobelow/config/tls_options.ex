@@ -3,6 +3,8 @@ defmodule Sobelow.Config.TLSOptions do
 
   alias Sobelow.{Finding, Lexical, Parse, Scan, Utils}
 
+  @doc "Check configuration and source calls while retaining inline suppression evidence."
+  @spec findings(module(), String.t(), Path.t(), [String.t()], [map()]) :: [Sobelow.Finding.t()]
   def findings(check, type, dir_path, configs, files) do
     settings =
       Enum.flat_map(configs, &scan_file(check, type, Path.join(dir_path, &1), MapSet.new()))

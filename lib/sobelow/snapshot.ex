@@ -21,18 +21,22 @@ defmodule Sobelow.Snapshot do
   @opaque t :: %__MODULE__{}
 
   @doc false
+  @spec with_previous(Sobelow.Request.t(), (-> result)) :: result when result: term()
   defdelegate with_previous(request, fun), to: Cache
 
   @doc false
+  @spec finish() :: {{Path.t(), Path.t(), boolean()}, map()} | nil
   defdelegate finish(), to: Cache
 
   @doc false
+  @spec collect(Sobelow.Request.t(), [map()]) :: t() | nil
   def collect(%{snapshot: false}, _), do: nil
   def collect(_, segments), do: %__MODULE__{projects: Map.new(segments, & &1.artifacts)}
 
   @doc false
   # Read and hash in parallel. Workers prepare changed files. Hits use the
   # coordinator's retained artifacts without sending them to a worker.
+  @spec prepare([Path.t()], atom(), (Path.t() -> result)) :: [result] when result: term()
   def prepare(paths, kind, fun) do
     cache = Cache.previous()
 
@@ -55,6 +59,7 @@ defmodule Sobelow.Snapshot do
   end
 
   @doc false
+  @spec derive(atom(), Path.t(), Macro.t() | {}, (-> result)) :: result when result: term()
   def derive(_, _, {}, fun), do: fun.()
 
   def derive(kind, path, _ast, fun) do
@@ -63,6 +68,7 @@ defmodule Sobelow.Snapshot do
   end
 
   @doc false
+  @spec fetch(atom(), Path.t(), (-> result)) :: result when result: term()
   def fetch(kind, path, fun) do
     if Scan.option(:snapshot, false) and Cache.keep_syntax?(path) do
       case digest(path) do
@@ -75,6 +81,7 @@ defmodule Sobelow.Snapshot do
   end
 
   @doc false
+  @spec digest(Path.t()) :: binary() | {:error, File.posix()}
   def digest(path) do
     Scan.fetch({:digest, Path.expand(path)}, fn ->
       with {:ok, content} <- Scan.source(path), do: :crypto.hash(:sha256, content)

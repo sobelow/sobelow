@@ -600,6 +600,8 @@ defmodule Sobelow.IncrementalTest do
 
   test "a stale cache version discards its associated checks", %{opts: opts} do
     {_, {snapshot, cache}} = compare(opts)
+    assert {{_, _, snapshot_version}, _} = cache.version
+    assert snapshot_version === snapshot.version
     obsolete = %{cache | version: :obsolete}
     {cold, _} = compare(opts, {snapshot, obsolete})
     assert cold.stats.files_checked == 3

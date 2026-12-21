@@ -23,6 +23,8 @@ defmodule Sobelow.RCE do
   @submodules Sobelow.Registry.checks(__MODULE__)
   use Sobelow.FindingType
 
+  @doc "Return the category overview printed by the CLI."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

@@ -10,6 +10,10 @@ defmodule Sobelow.Comparison do
 
   # This metadata stays on library reports. JSON v2 has its own stable
   # contract and deliberately omits evidence on suppressed rows.
+  @doc """
+  Record project selection and result counts so later comparisons can reject filtered reports.
+  """
+  @spec metadata(Sobelow.Request.t(), [map()], [Sobelow.Finding.t()], [map()]) :: map()
   def metadata(request, segments, visible, hidden) do
     exclusions =
       request.ignore_files
@@ -34,6 +38,8 @@ defmodule Sobelow.Comparison do
     }
   end
 
+  @doc "Validate both reports and compare the visible and suppressed occurrences together."
+  @spec compare(Sobelow.Report.t(), Sobelow.Report.t()) :: {:ok, map()} | {:error, atom()}
   def compare(left, right) do
     with {:ok, before} <- prepare(left),
          {:ok, current} <- prepare(right) do
@@ -43,6 +49,8 @@ defmodule Sobelow.Comparison do
 
   # Reduce a private report to exactly the data needed for comparisons.
   # A long-lived host can release AST, caches and review annotations now.
+  @doc "Validate a report and retain only the data needed for comparison."
+  @spec prepare(Sobelow.Report.t()) :: {:ok, map()} | {:error, atom()}
   def prepare(%Report{} = report) do
     with :ok <- validate(report) do
       reviews = states(report.baseline)
@@ -156,6 +164,8 @@ defmodule Sobelow.Comparison do
     %{file: file, line: line, column: column}
   end
 
+  @doc "Compare prepared reports with matching scopes and sort changes by source location."
+  @spec diff(map(), map()) :: {:ok, map()} | {:error, :incompatible_reports}
   def diff(%{scope: same} = left, %{scope: same} = right) do
     ids = Enum.uniq(Map.keys(left.rows) ++ Map.keys(right.rows))
 

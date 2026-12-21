@@ -27,20 +27,23 @@ defmodule Sobelow.Config.TLSVerify do
   @uid 34
   @finding_type "Config.TLSVerify: TLS Certificate Verification Disabled"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   alias Sobelow.Config.TLSOptions
 
   @doc false
+  @spec findings(Path.t(), [String.t()], [map()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs, files) do
     TLSOptions.findings(__MODULE__, @finding_type, dir_path, configs, files)
   end
 
   @doc false
+  @spec insecure_calls(Macro.t()) :: [Macro.t()]
   def insecure_calls(ast) do
     ast |> parse_def() |> Enum.map(&elem(&1, 0))
   end
 
   @doc false
+  @spec parse_def(Macro.t(), MapSet.t()) :: [{Macro.t(), Sobelow.Finding.confidence()}]
   def parse_def(ast, skipped_functions \\ MapSet.new()) do
     ast
     |> Parse.tls_option_calls(&insecure_option?/2, skipped_functions)

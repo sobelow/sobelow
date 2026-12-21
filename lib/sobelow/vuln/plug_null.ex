@@ -14,7 +14,7 @@ defmodule Sobelow.Vuln.PlugNull do
   @uid 26
   @finding_type "Vuln.PlugNull: Known Vulnerable Dependency - Update Plug"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # we could _probably_ remove some of these versions since if Sobelow is running,
   # it means there is a minimum version of Elixir on the system which the lower
@@ -22,6 +22,7 @@ defmodule Sobelow.Vuln.PlugNull do
   @vuln_vsn ~w(1.3.1 1.3.0 1.2.2 1.2.1 1.2.0 1.1.6 1.1.5 1.1.4 1.1.3 1.1.2 1.1.1 1.1.0 1.0.3 1.0.2 1.0.1 1.0.0)
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
     case Vuln.dependency_version(root, "plug") do
       {file, version} when version in @vuln_vsn ->

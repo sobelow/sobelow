@@ -16,9 +16,10 @@ defmodule Sobelow.Config.HSTS do
   @finding_type "Config.HSTS: HSTS Not Enabled"
   @ignored_files ["runtime.exs"]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Path.t(), [String.t()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs) do
     Enum.flat_map(configs -- @ignored_files, fn conf ->
       path = dir_path <> conf

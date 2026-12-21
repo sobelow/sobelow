@@ -14,7 +14,7 @@ defmodule Sobelow.Traversal.FileModule do
   @uid 19
   @finding_type "Traversal.FileModule: Directory Traversal in `File` function"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 
@@ -42,6 +42,7 @@ defmodule Sobelow.Traversal.FileModule do
   @double_file_funcs [:cp, :copy, :cp!, :copy!, :cp_r, :cp_r!, :ln, :ln!, :ln_s, :ln_s!]
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -72,10 +73,14 @@ defmodule Sobelow.Traversal.FileModule do
     first ++ second
   end
 
+  @doc "Find dynamic paths in the first argument of the selected file operation."
+  @spec parse_def(Macro.t(), atom()) :: Sobelow.Finding.definition()
   def parse_def(fun, type) do
     Parse.get_fun_vars_and_meta(fun, 0, type, [:File])
   end
 
+  @doc "Find dynamic destination paths for operations with two file arguments."
+  @spec parse_second_def(Macro.t(), atom()) :: Sobelow.Finding.definition()
   def parse_second_def(fun, type) do
     Parse.get_fun_vars_and_meta(fun, 1, type, [:File])
   end

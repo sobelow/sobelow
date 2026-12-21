@@ -43,9 +43,10 @@ defmodule Sobelow.DOS.XML do
     {:xmerl_sax_parser, :file, [2]}
   ]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -58,6 +59,8 @@ defmodule Sobelow.DOS.XML do
   end
 
   # string/stream/file(input, options): input at index 0, parser options at index 1.
+  @doc "Find dynamic XML data when the supplied parser options allow risky processing."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

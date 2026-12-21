@@ -5,6 +5,8 @@ defmodule Sobelow.Agent.Guidance do
 
   # Only trusted rule definitions supply text. Never fall back to a
   # finding's display type or variables, which can be project-derived.
+  @doc "Find remediation guidance for a built-in or registered rule by name or ID."
+  @spec lookup(String.t(), [map()]) :: {:ok, map()} | {:error, :unknown_rule}
   def lookup(key, custom) do
     case Enum.find(custom, &(key in [&1.id, &1.name])) do
       nil ->

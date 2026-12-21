@@ -3,6 +3,8 @@ defmodule Sobelow.Parse.Template do
 
   alias Sobelow.Parse.Calls
 
+  @doc "Load a template and collect raw output, returning empty metadata on a parse failure."
+  @spec get_meta_template_funs(Path.t()) :: %{raw: [Macro.t()], ast: Macro.t() | {}}
   def get_meta_template_funs(filepath) do
     case Sobelow.Scan.fetch({:template, Path.expand(filepath)}, fn -> template_ast(filepath) end) do
       {:ok, ast} -> get_meta_template_fun(ast)
@@ -47,6 +49,7 @@ defmodule Sobelow.Parse.Template do
   end
 
   @doc false
+  @spec get_heex_raw_funs(Macro.t(), Path.t()) :: [Macro.t()]
   def get_heex_raw_funs(ast, file \\ "inline HEEx") do
     {_, raw} =
       Macro.prewalk(ast, [], fn
@@ -130,6 +133,8 @@ defmodule Sobelow.Parse.Template do
     end)
   end
 
+  @doc "Pair the template AST with its raw calls and pipelines."
+  @spec get_meta_template_fun(Macro.t()) :: %{raw: [Macro.t()], ast: Macro.t()}
   def get_meta_template_fun(ast) do
     init_acc = %{raw: [], ast: ast}
     {_, acc} = Macro.prewalk(ast, init_acc, &get_meta_template_fun(&1, &2))
@@ -137,6 +142,8 @@ defmodule Sobelow.Parse.Template do
   end
 
   # Keep the entire pipe so taint extraction includes its left-hand value.
+  @doc "Accumulate bare and qualified raw output expressions during traversal."
+  @spec get_meta_template_fun(Macro.t(), map()) :: {Macro.t(), map()}
   def get_meta_template_fun({:|>, _, [_, {:raw, _, _}]} = ast, acc) do
     {ast, Map.update!(acc, :raw, &[ast | &1])}
   end
@@ -162,10 +169,14 @@ defmodule Sobelow.Parse.Template do
 
   def get_meta_template_fun(ast, acc), do: {ast, acc}
 
+  @doc "Extract the variable labels used by raw template expressions."
+  @spec get_template_vars([Macro.t()]) :: [Macro.t()]
   def get_template_vars(raw_funs) do
     Enum.map(template_raw_uses(raw_funs), &elem(&1, 0))
   end
 
+  @doc "Associate raw template variable labels with their original calls."
+  @spec template_raw_uses([Macro.t()]) :: [{Macro.t(), Macro.t()}]
   def template_raw_uses(raw_funs) do
     Enum.flat_map(raw_funs, fn ast ->
       {vars, _, _} = Calls.get_fun_vars_and_meta([ast], 0, :raw, :HTML)
@@ -174,6 +185,9 @@ defmodule Sobelow.Parse.Template do
     end)
   end
 
+  @doc "Split render assigns into reflected and remaining keys alongside the template."
+  @spec parse_render_opts(Macro.t(), [atom()], non_neg_integer()) ::
+          {Macro.t(), [atom()], [atom()]}
   def parse_render_opts({:render, _, opts}, params, idx) do
     vars = Enum.at(opts || [], idx + 1)
     vars = if Keyword.keyword?(vars), do: vars, else: []
@@ -198,6 +212,8 @@ defmodule Sobelow.Parse.Template do
     {template, reflected_var_keys, var_keys -- reflected_var_keys}
   end
 
+  @doc "Retain the latest keyword list encountered in a render expression."
+  @spec extract_render_opts(Macro.t(), keyword()) :: {Macro.t(), keyword()}
   def extract_render_opts(ast, acc) do
     if Keyword.keyword?(ast) do
       {ast, ast}
@@ -213,6 +229,8 @@ defmodule Sobelow.Parse.Template do
     Enum.member?(params, var)
   end
 
+  @doc "Recognize an assign that reads a parameter from the connection."
+  @spec conn_params?(Macro.t()) :: boolean()
   def conn_params?({_, {{:., _, [Access, :get]}, _, access_opts}}),
     do: conn_params?(access_opts)
 

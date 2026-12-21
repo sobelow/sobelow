@@ -5,6 +5,8 @@ defmodule Sobelow.Parse.ZipCallbacks do
 
   # Only inline, unguarded four-argument clauses are associated with ZIP's
   # content accessor. Delegation, accessor aliases and nested scopes are unknown.
+  @doc "Check whether an anonymous ZIP callback invokes its content reader."
+  @spec content_callback?(Macro.t()) :: boolean()
   def content_callback?({:fn, _, clauses}), do: Enum.any?(clauses, &content_clause?/1)
   def content_callback?(_), do: false
 

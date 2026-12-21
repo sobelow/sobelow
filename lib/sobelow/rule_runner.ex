@@ -7,6 +7,9 @@ defmodule Sobelow.RuleRunner do
   alias Sobelow.Rule.{Input, Match}
   alias Sobelow.RulePack.Registry
 
+  @doc "Group selected external rules by the input kinds available in this project."
+  @spec plan([Registry.rule()], Sobelow.Program.t(), Sobelow.Workspace.kind()) ::
+          {[Registry.rule()], %{optional(Input.kind()) => [Registry.rule()]}}
   def plan(rules, program, kind) do
     available =
       case {kind, program.routers} do
@@ -23,6 +26,10 @@ defmodule Sobelow.RuleRunner do
     {rules, by_input}
   end
 
+  @doc "Run function rules and attach the declaration, scope and graded argument evidence."
+  @spec functions([Registry.rule()], Macro.t(), map(), Path.t(), map() | nil, [String.t()]) :: [
+          Sobelow.Finding.t()
+        ]
   def functions([], _fun, _meta, _root, _scope, _skips), do: []
 
   def functions(rules, fun, meta, root, scope, skips) do
@@ -41,6 +48,8 @@ defmodule Sobelow.RuleRunner do
     end)
   end
 
+  @doc "Apply template rules to a successfully parsed template."
+  @spec templates([Registry.rule()], map(), Path.t()) :: [Sobelow.Finding.t()]
   def templates([], _meta, _root), do: []
   def templates(_rules, %{ast: [{}]}, _root), do: []
 
@@ -49,6 +58,8 @@ defmodule Sobelow.RuleRunner do
     invoke(rules, input, meta.filename, [], fn finding, _ -> finding end)
   end
 
+  @doc "Run pipeline rules on router declarations with their associated skip directives."
+  @spec pipelines([Registry.rule()], [Path.t()], Path.t()) :: [Sobelow.Finding.t()]
   def pipelines([], _routers, _root), do: []
 
   def pipelines(rules, routers, root) do

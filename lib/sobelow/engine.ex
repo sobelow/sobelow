@@ -8,6 +8,11 @@ defmodule Sobelow.Engine do
   alias Sobelow.{RuleRunner, ScanError, SkipFile, Workspace}
   alias Sobelow.Scan.{Cache, Inputs}
 
+  @doc """
+  Validate and run an isolated request with its deadline and optional verification observer.
+  """
+  @spec scan(Sobelow.Request.t() | keyword(), Sobelow.Scan.Inputs.observer() | nil) ::
+          {:ok, Sobelow.Report.t()} | {:error, Sobelow.ScanError.t()}
   def scan(input, observer \\ nil) do
     request = Request.validate!(input)
     run(request, request.timeout_ms, observer)
@@ -43,6 +48,8 @@ defmodule Sobelow.Engine do
   defp timeout(ms),
     do: {:error, %ScanError{message: "Scan timed out", reason: :timeout_ms, value: ms}}
 
+  @doc "Shut down a caller-owned task and discard even a just-completed scan result."
+  @spec cancel(Task.t()) :: {:error, Sobelow.ScanError.t()}
   def cancel(%Task{} = task) do
     Task.shutdown(task, :brutal_kill)
     {:error, %ScanError{message: "Scan cancelled", reason: :cancelled}}

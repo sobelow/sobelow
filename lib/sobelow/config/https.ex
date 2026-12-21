@@ -18,9 +18,10 @@ defmodule Sobelow.Config.HTTPS do
   @uid 9
   @finding_type "Config.HTTPS: HTTPS Not Enabled"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Path.t(), [String.t()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs) do
     path = dir_path <> "prod.exs"
 

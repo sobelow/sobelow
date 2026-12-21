@@ -2,13 +2,18 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   @moduledoc false
 
   alias Sobelow.Lexical
-  alias Sobelow.Parse.UncheckedTerms
+  alias Sobelow.Parse.{Propagation, UncheckedTerms}
   alias Sobelow.Scan
 
   # Build only the part of the call graph reachable from a request. Walk
   # backwards from potential decoders to select entries, even across cycles.
   # Keep helpers that can return a decoder, even through omitted arguments.
   # Input transformations still run wherever their return value is needed.
+  @doc """
+  Select request entries that can reach a decoder, retaining every entry on analysis failure.
+  """
+  @spec select([map()], Propagation.project(), (map() -> map())) ::
+          {[map()], MapSet.t() | :all}
   def select([], _, _), do: {[], MapSet.new()}
 
   def select(entries, %{functions: functions}, unpack) do
@@ -23,12 +28,12 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       by_name: functions |> Map.keys() |> Enum.group_by(fn {_, f, a} -> {:any, f, a} end)
     }
 
-    callers = visit(Map.keys(roots), MapSet.new(), %{}, index)
+    callers = visit(Map.keys(roots), %{}, %{}, index)
     live = reachable(callers)
-    selected = for {entry, id} <- Enum.with_index(entries), MapSet.member?(live, id), do: entry
+    selected = for {entry, id} <- Enum.with_index(entries), Map.has_key?(live, id), do: entry
     Scan.increment(:etf_entries, length(entries))
     Scan.increment(:etf_candidates, length(selected))
-    {selected, live}
+    {selected, MapSet.new(Map.keys(live))}
   rescue
     # An unsupported AST shape must never justify discarding a caller.
     _ ->
@@ -36,11 +41,15 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       {entries, :all}
   end
 
+  @doc "Test whether a graph vertex remains eligible for evaluation."
+  @spec possible?(MapSet.t() | :all, term()) :: boolean()
   def possible?(:all, _), do: true
   def possible?(live, key), do: MapSet.member?(live, key)
 
   # Find the first statement after the last potential decoder. Inspect
   # the suffix once, using the same call edges as the project pass.
+  @doc "Locate the last statement that may reach a decoder when reachability is available."
+  @spec handoff_tail([Macro.t()], map(), map()) :: non_neg_integer() | nil
   def handoff_tail(_, _, %{live: :all}), do: nil
 
   def handoff_tail(statements, entry, project) do
@@ -57,10 +66,21 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
 
   defp key(entry), do: {entry.module, entry.name, entry.arity}
 
+  @typep vertex ::
+           non_neg_integer()
+           | :decoder
+           | :default
+           | {:module, Propagation.owner() | nil}
+           | Propagation.signature()
+           | {:any, atom(), non_neg_integer()}
+  @typep visited :: %{optional(vertex()) => true}
+  @typep callers :: %{optional(vertex()) => [vertex()]}
+
+  @spec visit([vertex()], visited(), callers(), map()) :: callers()
   defp visit([], _, callers, _), do: callers
 
   defp visit([caller | rest], seen, callers, index) do
-    if MapSet.member?(seen, caller) do
+    if Map.has_key?(seen, caller) do
       visit(rest, seen, callers, index)
     else
       targets = edges(caller, index)
@@ -68,7 +88,7 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       reverse =
         Enum.reduce(targets, callers, &Map.update(&2, &1, [caller], fn xs -> [caller | xs] end))
 
-      visit(targets ++ rest, MapSet.put(seen, caller), reverse, index)
+      visit(targets ++ rest, Map.put(seen, caller, true), reverse, index)
     end
   end
 
@@ -77,20 +97,22 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   # Collect all possible literals before filtering, even those reached via
   # cycles or other variable receivers. A nonliteral default on a possible
   # path remains eligible so the evaluator can resolve it or warn.
+  @spec reachable(callers()) :: visited()
   defp reachable(callers) do
-    possible = ancestors([:decoder], MapSet.new(), callers, :all)
-    uncertain = Enum.filter(Map.get(callers, :default, []), &MapSet.member?(possible, &1))
-    ancestors([:decoder | uncertain], MapSet.new(), callers, :literals)
+    possible = ancestors([:decoder], %{}, callers, :all)
+    uncertain = Enum.filter(Map.get(callers, :default, []), &Map.has_key?(possible, &1))
+    ancestors([:decoder | uncertain], %{}, callers, :literals)
   end
 
+  @spec ancestors([vertex()], visited(), callers(), :all | :literals) :: visited()
   defp ancestors([], seen, _, _), do: seen
 
   defp ancestors([current | rest], seen, callers, mode) do
-    if MapSet.member?(seen, current) do
+    if Map.has_key?(seen, current) do
       ancestors(rest, seen, callers, mode)
     else
       parents = parents(current, Map.get(callers, current, []), callers, mode)
-      ancestors(parents ++ rest, MapSet.put(seen, current), callers, mode)
+      ancestors(parents ++ rest, Map.put(seen, current, true), callers, mode)
     end
   end
 
@@ -199,6 +221,13 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
 
   defp dynamic_target(_, _, _), do: nil
 
+  @doc "Prefer a local definition over an explicitly imported function of the same arity."
+  @spec local_owner(
+          Macro.t(),
+          {atom(), non_neg_integer()},
+          Propagation.owner(),
+          map()
+        ) :: atom() | Propagation.owner()
   def local_owner(node, {name, arity} = signature, owner, functions) do
     if Map.has_key?(functions, {owner, name, arity}),
       do: owner,

@@ -4,6 +4,8 @@ defmodule Sobelow.SkipFile do
 
   alias Sobelow.Scan.Inputs
 
+  @doc "Remove a project's skip file under a write lock, accepting an already absent file."
+  @spec clear(Path.t()) :: :ok
   def clear(project_root) do
     cfile = Path.join(project_root, @skips)
 
@@ -21,6 +23,8 @@ defmodule Sobelow.SkipFile do
     end)
   end
 
+  @doc "Read both skip formats into a set and record a diagnostic if reading fails."
+  @spec fingerprints(Path.t()) :: MapSet.t(String.t())
   def fingerprints(root) do
     path = Path.join(root, @skips)
 
@@ -39,6 +43,8 @@ defmodule Sobelow.SkipFile do
     end
   end
 
+  @doc "Persist visible findings once each, optionally preserving append-only skip files."
+  @spec mark_all(Path.t(), [Sobelow.Finding.t()], boolean()) :: :ok
   def mark_all(_root, [], _append?), do: :ok
 
   def mark_all(root, findings, append?) do

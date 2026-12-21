@@ -5,6 +5,8 @@ defmodule Sobelow.Agent.View do
 
   # Select fields explicitly. Never serialize reports, call AST, diagnostic
   # messages, review annotations, trace expressions or digests to a client.
+  @doc "Summarize a stored scan with a bounded page of findings and coverage information."
+  @spec scan(map(), map()) :: map()
   def scan(entry, args) do
     rows = entry.data.rows |> Map.values() |> Enum.sort_by(&order/1)
     {items, page} = page(rows, args)
@@ -45,8 +47,12 @@ defmodule Sobelow.Agent.View do
     }
   end
 
+  @doc "Map a local occurrence ID to the tool references for one scan."
+  @spec arguments(map(), String.t()) :: map()
   def arguments(entry, id), do: %{"scan" => entry.ref, "finding" => Map.fetch!(entry.refs, id)}
 
+  @doc "Show a finding and a page of its evidence locations without exposing trace expressions."
+  @spec explain(map(), map(), map()) :: map()
   def explain(entry, row, args) do
     steps =
       for {path, i} <- Enum.with_index(row.paths, 1),
@@ -76,6 +82,8 @@ defmodule Sobelow.Agent.View do
   defp limitation(_),
     do: "A possible path was observed. Confirm routing, branch conditions and other callers."
 
+  @doc "Page through changed occurrences and include the comparison counts and scan references."
+  @spec changes(map(), map(), map(), map()) :: map()
   def changes(diff, left, right, args) do
     changes = Enum.reject(diff.changes, &(&1.kind == :unchanged))
     {items, page} = page(changes, args)
@@ -92,6 +100,8 @@ defmodule Sobelow.Agent.View do
     |> Map.merge(page)
   end
 
+  @doc "Describe one changed occurrence, preferring the current scan for follow-up."
+  @spec change(map(), map(), map()) :: map()
   def change(row, left, right) do
     # Investigate the edited occurrence unless only the earlier one remains.
     focus = if row.after, do: right, else: left
@@ -131,6 +141,8 @@ defmodule Sobelow.Agent.View do
     }
   end
 
+  @doc "Limit diagnostic sites and prioritize conditions that prevent complete coverage."
+  @spec diagnostics([map()]) :: map()
   def diagnostics(items) do
     {blocking, other} =
       Enum.split_with(

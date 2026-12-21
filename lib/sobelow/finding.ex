@@ -1,5 +1,31 @@
 defmodule Sobelow.Finding do
-  @moduledoc false
+  @moduledoc """
+  One occurrence reported by a rule. `Sobelow.Report.visible/1` selects
+  findings for display. A report also retains suppressed occurrences with
+  their review information.
+
+  `confidence` records the grade and `evidence` describes its basis. A rule
+  that checks a particular argument can record its zero-based position and
+  the paths in `code_flows` that lead to the call.
+
+  The source fields can contain project code. Use `Sobelow.Report.render/3`
+  with the `"json-v2"` format for structured output without raw source.
+
+  The construction helpers support built-in checks. For custom rules in a
+  separate package, see `Sobelow.Rule` and `Sobelow.RulePack`.
+  """
+
+  @typedoc "The confidence assigned to a reported occurrence."
+  @type confidence :: :high | :medium | :low
+
+  @typedoc "A path, line, column and explanation for a single evidence step."
+  @type location :: {Path.t(), non_neg_integer(), non_neg_integer(), String.t()}
+
+  @typedoc "Function name and line, or a pair of empty strings outside a definition."
+  @type declaration :: {Macro.t(), non_neg_integer()} | {String.t(), String.t()}
+
+  @typedoc "Matched calls and variable labels, parameter names and the enclosing declaration."
+  @type definition :: {[{Macro.t(), term()}], [atom()], declaration()}
 
   defstruct [
     :type,
@@ -28,6 +54,36 @@ defmodule Sobelow.Finding do
     code_flows: []
   ]
 
+  @typedoc "A finding under construction or as returned in a completed report."
+  @type t :: %__MODULE__{
+          type: String.t() | nil,
+          filename: Path.t() | nil,
+          confidence: confidence() | false | nil,
+          vuln_line_no: non_neg_integer() | nil,
+          vuln_col_no: non_neg_integer() | nil,
+          vuln_variable: Macro.t(),
+          vuln_source: Macro.t(),
+          fun_source: Macro.t(),
+          fun_name: Macro.t(),
+          fun_line_no: non_neg_integer() | String.t() | nil,
+          fingerprint: String.t() | nil,
+          legacy_fingerprint: String.t() | nil,
+          rule: module() | nil,
+          rule_id: String.t() | nil,
+          argument: non_neg_integer() | nil,
+          evidence: atom(),
+          call: map() | nil,
+          scope: map() | nil,
+          semantic_id: String.t() | nil,
+          identity_variable: String.t() | nil,
+          path: Path.t() | nil,
+          suppression: :inline | :fingerprint | :legacy_fingerprint | nil,
+          attributes: map(),
+          code_flows: [[location()]]
+        }
+
+  @doc "Start a finding. Leave confidence unset to grade each matched argument separately."
+  @spec init(String.t(), Path.t(), confidence() | false | nil) :: t()
   def init(type, filename, confidence \\ nil) do
     %Sobelow.Finding{
       type: type,
@@ -36,6 +92,11 @@ defmodule Sobelow.Finding do
     }
   end
 
+  @doc """
+  Build one finding per call, retaining the original expression and any argument-specific
+  trace.
+  """
+  @spec multi_from_def(t(), Macro.t(), definition(), map(), non_neg_integer() | nil) :: [t()]
   def multi_from_def(
         %Sobelow.Finding{} = finding,
         fun,
@@ -72,6 +133,8 @@ defmodule Sobelow.Finding do
     end)
   end
 
+  @doc "Pair a trace message with the source file and the node's line and column."
+  @spec flow_location(Path.t(), Macro.t(), String.t()) :: location()
   def flow_location(filename, node, message) do
     {filename, Sobelow.Parse.get_fun_line(node), Sobelow.Parse.get_fun_column(node), message}
   end
@@ -130,15 +193,21 @@ defmodule Sobelow.Finding do
   defp track_alias(_, aliases), do: aliases
 
   # Public callers can still create findings from just a type string.
+  @doc "Resolve the rule, falling back to the historical type prefix for older callers."
+  @spec rule_module(t()) :: module() | nil
   def rule_module(%{rule: nil, type: type}) when is_binary(type) do
     type |> String.split(":", parts: 2) |> hd() |> Sobelow.get_mod()
   end
 
   def rule_module(finding), do: finding.rule
 
+  @doc "Use the rule pack identifier when supplied, otherwise ask the built-in rule for its ID."
+  @spec rule_id(t()) :: String.t()
   def rule_id(%{rule_id: id}) when is_binary(id), do: id
   def rule_id(%{rule: rule}), do: rule.id()
 
+  @doc "Attach the resolved rule and both generations of skip fingerprints."
+  @spec fetch_fingerprint(t()) :: t()
   def fetch_fingerprint(%Sobelow.Finding{} = finding) do
     %{
       finding
@@ -148,6 +217,10 @@ defmodule Sobelow.Finding do
     }
   end
 
+  @doc """
+  Hash the finding type, original source node, relative path and line for current skip files.
+  """
+  @spec fingerprint(t()) :: String.t()
   def fingerprint(%Sobelow.Finding{} = finding) do
     filename = Sobelow.Scan.relative_filename(finding.filename)
 
@@ -156,6 +229,8 @@ defmodule Sobelow.Finding do
     |> Integer.to_string(16)
   end
 
+  @doc "Reproduce the original skip identifier for projects with older skip files."
+  @spec legacy_fingerprint(t()) :: String.t()
   def legacy_fingerprint(%Sobelow.Finding{} = finding) do
     filename = Sobelow.Scan.relative_filename(finding.filename)
 
@@ -177,73 +252,13 @@ defmodule Sobelow.Finding do
 
   defp normalize(finding), do: finding
 
-  defmacro __using__(_) do
+  # Preserve the original entry point for external checks. Built-in checks
+  # depend only on the definition macro at compile time.
+  @doc "Define the rule metadata helpers for a check with a UID, finding type and module help."
+  @spec __using__(Macro.t()) :: Macro.t()
+  defmacro __using__(opts) do
     quote do
-      alias Sobelow.Finding
-      alias Sobelow.Parse
-      alias Sobelow.Utils
-
-      def details do
-        @moduledoc
-      end
-
-      def id do
-        "SBLW" <> String.pad_leading("#{@uid}", 3, "0")
-      end
-
-      def rule do
-        [name, description] = String.split(@finding_type, ":", parts: 2)
-
-        description = String.trim(description)
-
-        rule_details =
-          details()
-          |> String.split("\n\n")
-          |> Enum.map_join("\n\n", fn para -> String.replace(para, "\n", " ") end)
-
-        %{
-          id: id(),
-          name: name,
-          shortDescription: %{text: description},
-          fullDescription: %{text: description},
-          help: %{
-            text: rule_details,
-            markdown: rule_details
-          }
-        }
-      end
-
-      @doc false
-      @spec confidence_policy(struct()) :: :infer | :ceiling | :rule
-      def confidence_policy(_finding), do: :infer
-
-      defoverridable details: 0, confidence_policy: 1
-    end
-  end
-end
-
-defmodule Sobelow.FindingType do
-  @moduledoc false
-
-  defmacro __using__(_) do
-    quote do
-      def finding_modules do
-        @submodules
-      end
-
-      def details do
-        Enum.map(@submodules, fn sub ->
-          apply(sub, :details, [])
-        end)
-      end
-
-      def rules do
-        Enum.map(@submodules, fn sub ->
-          apply(sub, :rule, [])
-        end)
-      end
-
-      defoverridable details: 0
+      use Sobelow.Finding.Definition, unquote(opts)
     end
   end
 end

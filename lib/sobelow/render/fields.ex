@@ -6,6 +6,8 @@ defmodule Sobelow.Render.Fields do
 
   # The original JSON formats have different field sets for different kinds
   # of evidence. Keep those external contracts out of the checks themselves.
+  @doc "Select the historical JSON fields for this rule's evidence."
+  @spec json(Sobelow.Finding.t()) :: keyword()
   def json(finding) do
     base = [type: finding.type, file: finding.filename]
     line = [line: finding.vuln_line_no]
@@ -34,6 +36,8 @@ defmodule Sobelow.Render.Fields do
     end
   end
 
+  @doc "Return custom text headers, an empty list to omit them or nil for defaults."
+  @spec headers(Sobelow.Finding.t()) :: [String.t()] | nil
   def headers(finding) do
     file = Print.finding_file_name(finding.filename)
     line = Print.finding_line(finding.vuln_line_no)

@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Sobelow do
 
   alias Sobelow.Agent.CLI, as: AgentCLI
   alias Sobelow.Editor.Server
-  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Parse.UncheckedTerms.{Budgets, Limits}
 
   @moduledoc """
   Sobelow is a static analysis tool for discovering
@@ -135,7 +135,7 @@ defmodule Mix.Tasks.Sobelow do
   # replaces the scan or mutates its baseline. For example, a checked-in
   # `version: true` would exit 0 without scanning, and `mark_skip_all: true`
   # would change the baseline without an explicit CLI request.
-  @cli_only_actions Limits.keys() ++
+  @cli_only_actions Budgets.keys() ++
                       [
                         :workspace,
                         :baseline,
@@ -155,6 +155,10 @@ defmodule Mix.Tasks.Sobelow do
 
   # Only an escript owns its stdio and VM. Keep this mode separate from
   # option parsing, project configuration and the ordinary scan lifecycle.
+  @doc """
+  Dispatch escript arguments, including editor and agent modes that own the stdio connection.
+  """
+  @spec main([String.t()]) :: Sobelow.Report.t() | :ok | nil
   def main(["--lsp"]) do
     prepare_stdio()
     System.halt(Server.run(:user, :user))
@@ -194,6 +198,8 @@ defmodule Mix.Tasks.Sobelow do
     :logger.remove_handler(:default)
   end
 
+  @doc "Run a CLI action or scan and exit on an unsuccessful decision."
+  @spec run([String.t()]) :: :ok
   def run(argv) do
     case execute(argv) do
       :unknown_rule -> exit({:shutdown, 1})
@@ -203,6 +209,7 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   @doc false
+  @spec execute([String.t()]) :: Sobelow.CLI.result()
   def execute(argv) do
     argv |> parse() |> Sobelow.CLI.run()
   rescue
@@ -210,6 +217,7 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   @doc false
+  @spec parse([String.t()]) :: Sobelow.CLI.command()
   def parse(argv) do
     {opts, args, invalid} =
       OptionParser.parse(argv, aliases: @aliases, strict: @switches ++ Limits.switches())
@@ -264,6 +272,7 @@ defmodule Mix.Tasks.Sobelow do
     }
   end
 
+  @spec fail(String.t()) :: no_return()
   defp fail(message) do
     if Code.ensure_loaded?(Mix) do
       Mix.raise(message)
@@ -336,6 +345,7 @@ defmodule Mix.Tasks.Sobelow do
   end
 
   @doc false
+  @spec read_config_file(Path.t()) :: {:ok, keyword()} | {:error, String.t()}
   def read_config_file(conf_file) do
     case Sobelow.IO.read_file(conf_file) do
       {:ok, contents} -> parse_config_file(conf_file, contents)
@@ -372,6 +382,7 @@ defmodule Mix.Tasks.Sobelow do
   # release up to v0.14.1 wrote `version: false` into the file that
   # `--save-config` generated, so warning about it would fire for a great many
   # existing projects that have nothing wrong with them.
+  @spec config_settings(Path.t()) :: keyword()
   def config_settings(conf_file) do
     case read_config_snapshot(conf_file) do
       {:ok, contents} -> config_settings(conf_file, contents)

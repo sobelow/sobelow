@@ -20,6 +20,15 @@ defmodule Sobelow.CoverageCase do
       root: root,
       status: :complete,
       threshold: threshold,
+      strict: false,
+      exit: false,
+      exit_status: 0,
+      rules: [],
+      counts: %{},
+      stats: %{},
+      baseline: %{},
+      inputs: %{},
+      comparison: %{},
       findings: findings
     }
 

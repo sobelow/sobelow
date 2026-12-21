@@ -35,6 +35,7 @@ defmodule Sobelow.Vuln do
   # Read only literal version metadata. Projects often have a committed lockfile
   # but no `deps/` tree (for example in source archives or CI before deps.get).
   # Parsing the lockfile as AST avoids executing code from the scanned project.
+  @spec dependency_version(Path.t(), String.t()) :: {Path.t(), String.t()} | nil
   def dependency_version(root, package) do
     Sobelow.Scan.fetch({:dependency_version, Path.expand(root), package}, fn ->
       read_dependency_version(root, package)
@@ -110,6 +111,14 @@ defmodule Sobelow.Vuln do
   defp lock_entry?(_entry, _package), do: false
 
   @doc false
+  @spec finding(
+          Path.t(),
+          String.t() | Version.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: Sobelow.Finding.t()
   def finding(file, vsn, package, detail, cve, mod) do
     %Finding{
       type: "Vuln.#{mod}: Known Vulnerable Dependency - #{package} v#{vsn}",
@@ -121,6 +130,8 @@ defmodule Sobelow.Vuln do
     }
   end
 
+  @doc "Return the dependency category overview printed by the CLI."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

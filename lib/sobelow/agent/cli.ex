@@ -25,6 +25,8 @@ defmodule Sobelow.Agent.CLI do
   ]
   @statuses %{pass: 0, needs_review: 1, inconclusive: 2}
 
+  @doc "Parse client and operator arguments and return a configuration for the selected binary."
+  @spec config(Path.t(), [String.t()]) :: {:ok, String.t()} | :error
   def config(binary, [client | argv]) do
     case options(argv) do
       {:ok, opts, budget} ->
@@ -39,12 +41,20 @@ defmodule Sobelow.Agent.CLI do
   def config(_, []), do: :error
 
   # No project option merging. The operator alone supplies startup settings.
+  @doc """
+  Serve tools for one operator-selected workspace and return the host process exit status.
+  """
+  @spec run(String.t(), [String.t()], IO.device(), IO.device()) :: 0 | 1 | 2
   def run(mode, argv, input, output) do
     with {:ok, opts, budget} <- options(argv),
          {:ok, task} <- Verification.start(opts) do
       session = Agent.new(task, max_cache_bytes: budget)
-      if mode == "--agent", do: write(output, started(session))
-      loop(input, output, mode, session, :new)
+      if mode == "--agent", do: write(output, Agent.start_event(session))
+
+      case loop(input, output, mode, session, :new) do
+        :eof -> finish(mode, output, task)
+        :error -> 2
+      end
     else
       {:error, result} ->
         if mode == "--agent" do
@@ -83,25 +93,13 @@ defmodule Sobelow.Agent.CLI do
   defp level("low"), do: :low
   defp level(_), do: :invalid
 
-  defp started(session) do
-    %{
-      event: :start,
-      schema_version: 1,
-      ok: true,
-      start: session.start.ref,
-      coverage: :complete,
-      ci_exit: session.start.data.ci_exit,
-      ci_reason: Result.ci_reason(session.start.data.ci_exit)
-    }
-  end
-
   defp loop(input, output, mode, session, phase) do
     case IO.binread(input, :line) do
       :eof ->
-        finish(mode, output, session)
+        :eof
 
       {:error, _} ->
-        2
+        :error
 
       line ->
         {reply, next, state} = dispatch(mode, decode(line), session, phase)
@@ -134,8 +132,8 @@ defmodule Sobelow.Agent.CLI do
 
   defp finish("--mcp", _, _), do: 0
 
-  defp finish("--agent", output, session) do
-    result = Verification.finish(session.task)
+  defp finish("--agent", output, task) do
+    result = Verification.finish(task)
     summary = Verification.summary(result)
 
     completion =

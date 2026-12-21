@@ -13,6 +13,55 @@ env:
   MIX_ENV: test
 
 jobs:
+  plumbline:
+    name: Plumbline (Type checked)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Include the PR base or previous main commit for the trusted lock.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: 29
+          elixir-version: "1.20.x"
+
+      - name: Install the full dependency graph for the unused-lock check
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --check-locked
+          mix compile --warnings-as-errors
+
+      - name: Enforce the protected standard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          lock=test/plumbline/standard.lock
+          # Only a revision predating adoption has neither file. Let Git fail
+          # if the base revision is missing or its configuration lost the lock.
+          base_files=$(git ls-tree --name-only "$BASE_SHA" -- .plumbline.exs "$lock")
+          if [[ -n "$base_files" ]]; then
+            base_lock=$(mktemp)
+            trap 'rm -f "$base_lock"' EXIT
+            git show "$BASE_SHA:$lock" > "$base_lock"
+            export PLUMBLINE_BASE_LOCK="$base_lock"
+          fi
+
+          mix plumbline.ci
+
+          # Enforce the minimum even on the first PR, before a base lock exists.
+          mix run --no-compile --no-start -e '
+            report = Plumbline.report()
+            unless report.state == :measured and report.floor in 97..100 and
+                     Plumbline.Standards.covers?(report.protected, :type_checked) and
+                     Plumbline.Standards.covers?(report.measured, :type_checked) do
+              Mix.raise("Expected a fresh, protected Type checked result with at least 97% coverage")
+            end
+          '
+
   mix_test:
     name: mix test (Elixir ${{matrix.elixir}} | OTP ${{matrix.otp}})
     runs-on: ubuntu-24.04
@@ -43,13 +92,15 @@ jobs:
 
     steps:
       - name: Setup Elixir
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: ${{ matrix.otp }}
           elixir-version: ${{ matrix.elixir }}
 
       - name: Checkout Code
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Dependencies
         run: |

@@ -16,9 +16,10 @@ defmodule Sobelow.DOS.ListToAtom do
   @finding_type "DOS.ListToAtom: Unsafe `List.to_atom`"
   @erlang_finding_type "DOS.ListToAtom: Unsafe `:erlang.list_to_atom`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -34,11 +35,15 @@ defmodule Sobelow.DOS.ListToAtom do
   end
 
   ## List.to_atom(list)
+  @doc "Find dynamic inputs to `List.to_atom/1`."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 0, :to_atom, [:List])
   end
 
   ## :erlang.list_to_atom(list)
+  @doc "Find dynamic inputs to `:erlang.list_to_atom/1`."
+  @spec parse_def_erlang(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def_erlang(fun) do
     Parse.get_erlang_fun_vars_and_meta(fun, 0, :list_to_atom, :erlang)
   end

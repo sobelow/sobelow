@@ -11,16 +11,24 @@ defmodule Sobelow.Lexical do
     Controller: [:Phoenix, :Controller]
   }
 
+  @doc "Index lexical call information by the original function definition."
+  @spec functions(Macro.t()) :: %{optional(Macro.t()) => map()}
   def functions(ast), do: analyze(ast).functions
 
+  @doc "Associate each definition key with the calls in its lexical scope."
+  @spec function_scopes(Macro.t(), keyword()) :: map()
   def function_scopes(ast, opts \\ []) do
     scopes(analyze(ast, opts))
   end
 
+  @doc "Merge calls inside and outside definitions for file-wide checks."
+  @spec file_calls(Macro.t()) :: map()
   def file_calls(ast), do: all_calls(analyze(ast))
 
   # A source's scope table serves both per-definition and file-wide rules.
   # The latter include TLS calls outside definitions, e.g. in a config file.
+  @doc "Build or reuse the per-function scopes and file-wide call index."
+  @spec index(Path.t(), Macro.t(), :direct | :compact) :: %{scopes: map(), calls: map()}
   def index(path, ast, storage \\ :direct) do
     Sobelow.Scan.fetch({:lexical, Path.expand(path)}, storage, fn ->
       Sobelow.Snapshot.derive(:lexical, path, ast, fn ->
@@ -51,6 +59,8 @@ defmodule Sobelow.Lexical do
     acc
   end
 
+  @doc "Resolve calls against a temporary scope and restore the previous scope on exit."
+  @spec with_context(map() | nil, (-> result)) :: result when result: term()
   def with_context(context, fun) do
     previous = Process.get(@context_key)
     Process.put(@context_key, context)
@@ -62,8 +72,12 @@ defmodule Sobelow.Lexical do
     end
   end
 
+  @doc "Check whether the current process has a lexical context."
+  @spec active?() :: boolean()
   def active?, do: is_map(Process.get(@context_key))
 
+  @doc "Look up a qualified call’s resolved module segments."
+  @spec resolved_module(Macro.t()) :: [atom()] | nil
   def resolved_module(call) do
     case resolution(call) do
       %{module: module} -> module
@@ -71,6 +85,8 @@ defmodule Sobelow.Lexical do
     end
   end
 
+  @doc "Check whether imports allow a LiveView or Component assign call."
+  @spec live_assign?(Macro.t()) :: boolean()
   def live_assign?(call) do
     case resolution(call) do
       %{imports: imports} ->
@@ -88,6 +104,8 @@ defmodule Sobelow.Lexical do
   end
 
   # Only link an unqualified project helper when its import names one owner.
+  @doc "Return a unique explicitly selected import owner, or nil for ambiguous calls."
+  @spec imported_module(Macro.t(), {atom(), non_neg_integer() | nil}) :: atom() | [atom()]
   def imported_module(call, signature) do
     with %{imports: imports} <- resolution(call),
          [owner] <-
@@ -101,6 +119,8 @@ defmodule Sobelow.Lexical do
 
   # Kernel sigils are implicitly imported unless a local definition or an
   # explicit import selection establishes a different owner.
+  @doc "Check that a bare call has no known local or imported alternative to Kernel."
+  @spec kernel_call?(Macro.t()) :: boolean()
   def kernel_call?({name, _, args} = node) when is_atom(name) and is_list(args) do
     case resolution(node) do
       %{imports: _} = env -> not shadowed?(env, [:Kernel], {name, length(args)})
@@ -110,6 +130,8 @@ defmodule Sobelow.Lexical do
 
   def kernel_call?(_), do: false
 
+  @doc "Index inline template calls using the scope of their enclosing sigil."
+  @spec index_inline(Macro.t(), Macro.t()) :: Macro.t()
   def index_inline(ast, sigil) do
     case resolution(sigil) do
       %{aliases: _} = env ->
@@ -123,6 +145,8 @@ defmodule Sobelow.Lexical do
     ast
   end
 
+  @doc "Compare a resolved module to the target, returning nil when resolution is unavailable."
+  @spec matches?(Macro.t(), atom() | [atom()]) :: boolean() | nil
   def matches?(node, target) do
     case resolution(node) do
       %{module: module} when is_list(module) ->
@@ -138,6 +162,8 @@ defmodule Sobelow.Lexical do
     end
   end
 
+  @doc "Test ownership of a bare call with an arity adjustment for pipes and captures."
+  @spec unqualified?(Macro.t(), atom() | [atom()], integer()) :: boolean()
   def unqualified?({name, _, args} = node, target, extra \\ 0) do
     case resolution(node) do
       %{imports: imports, repo?: repo?} = env ->
@@ -157,6 +183,8 @@ defmodule Sobelow.Lexical do
     end
   end
 
+  @doc "Test whether a bare call matches an imported Erlang function at its effective arity."
+  @spec erlang_imported?(Macro.t(), atom(), integer()) :: boolean()
   def erlang_imported?({name, _, args} = node, module, extra \\ 0) when is_atom(module) do
     case resolution(node) do
       %{imports: imports} ->
@@ -241,6 +269,8 @@ defmodule Sobelow.Lexical do
 
   defp imported?(_, _), do: false
 
+  @doc "Identify calls whose import selection leaves their ownership uncertain."
+  @spec uncertain?(Macro.t()) :: boolean()
   def uncertain?({name, _, _} = node) when name in [:query, :query!, :stream] do
     case resolution(node) do
       %{imports: imports} ->

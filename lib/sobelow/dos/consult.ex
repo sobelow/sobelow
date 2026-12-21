@@ -24,9 +24,10 @@ defmodule Sobelow.DOS.Consult do
   @uid 37
   @finding_type "DOS.Consult: Potential Atom Exhaustion in Erlang Term Files"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -40,6 +41,8 @@ defmodule Sobelow.DOS.Consult do
 
   # consult(filename): index 0.
   # path_consult(directories, filename): indexes 0 and 1 influence file selection.
+  @doc "Check the file and search path arguments to Erlang term readers."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

@@ -30,18 +30,39 @@ defmodule Sobelow.Agent do
   @opaque t :: %__MODULE__{}
 
   @doc "Create a local session bound to a verified task start."
+  @spec new(Verification.t(), keyword()) :: t()
   def new(task, options \\ [])
   def new(task, []), do: new(task, max_cache_bytes: 0)
 
-  def new(%Verification{} = task, max_cache_bytes: limit) when is_integer(limit) and limit >= 0,
-    do: %__MODULE__{task: task, start: entry(task.initial), max_cache_bytes: limit}
-
-  def new(_, _), do: raise(ArgumentError, "expected a task and a non-negative max_cache_bytes")
+  def new(task, options) do
+    with [max_cache_bytes: limit] when is_integer(limit) and limit >= 0 <- options,
+         initial when not is_nil(initial) <- Verification.initial(task) do
+      %__MODULE__{task: task, start: entry(initial), max_cache_bytes: limit}
+    else
+      _ -> raise ArgumentError, "expected a task and a non-negative max_cache_bytes"
+    end
+  end
 
   @doc "Host-only statistics for the last successful feedback scan."
+  @spec stats(t()) :: map()
   def stats(%__MODULE__{stats: stats}), do: stats
 
+  @doc false
+  @spec start_event(t()) :: map()
+  def start_event(%__MODULE__{start: start}) do
+    %{
+      event: :start,
+      schema_version: 1,
+      ok: true,
+      start: start.ref,
+      coverage: :complete,
+      ci_exit: start.data.ci_exit,
+      ci_reason: Result.ci_reason(start.data.ci_exit)
+    }
+  end
+
   @doc "Tool names, descriptions and JSON Schema inputs shared by all adapters."
+  @spec tools() :: [map()]
   defdelegate tools(), to: Tools, as: :list
 
   @doc """
@@ -101,6 +122,7 @@ defmodule Sobelow.Agent do
   defp session_failure(result), do: failure(result)
 
   @doc false
+  @spec failure(Result.t()) :: map()
   def failure(result) do
     result
     |> Verification.summary()
@@ -109,7 +131,8 @@ defmodule Sobelow.Agent do
   end
 
   defp execute(session, "sobelow_rule", %{"rule" => key}) do
-    with {:ok, description} <- Guidance.lookup(key, session.task.initial.custom_rules) do
+    with {:ok, description} <-
+           Guidance.lookup(key, Verification.initial(session.task).custom_rules) do
       {:ok, description, session}
     end
   end

@@ -4,14 +4,28 @@ defmodule Sobelow.Scan.Scheduler do
 
   # Only the worker sees the evolving cache. The coordinator can accept
   # saves while a scan or an interactive request is still running.
+  @doc """
+  Start a linked coordinator and schedule an initial refresh. The worker owns the evolving
+  cache.
+  """
+  @spec open((term(), term() -> {term(), term()}), (term(), term() -> term()), (-> term())) ::
+          pid()
   def open(run, publish, failure) do
     {:ok, pid} = GenServer.start_link(__MODULE__, {run, publish, failure})
     refresh(pid)
     pid
   end
 
+  @doc "Request the latest saved revision, coalescing saves while a worker is busy."
+  @spec refresh(pid()) :: :ok
   def refresh(pid), do: GenServer.call(pid, :refresh, :infinity)
+
+  @doc "Ask an idle worker for a result, rejecting replies invalidated by edits or shutdown."
+  @spec request(pid(), term()) :: {:ok, term()} | {:error, :busy | :closed | :stale_scan}
   def request(pid, data), do: GenServer.call(pid, {:request, data}, :infinity)
+
+  @doc "Stop the workspace and optionally publish an empty result to clear diagnostics."
+  @spec close(pid(), boolean()) :: :ok
   def close(pid, clear?), do: GenServer.call(pid, {:close, clear?}, :infinity)
 
   @impl true

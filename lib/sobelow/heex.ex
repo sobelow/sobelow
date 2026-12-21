@@ -5,6 +5,8 @@ defmodule Sobelow.HEEx do
   @tag ~r/\A<(\/?)([\w.:-]+)/
   @disable_attribute ~r/\Aphx-no-curly-interpolation(?:\s|=|\/?>)/
 
+  @doc "Combine EEx and HEEx expressions, preserving the source file and starting line."
+  @spec ast(String.t(), Path.t(), pos_integer()) :: Macro.t()
   def ast(source, file, line \\ 1) do
     if not String.valid?(source), do: syntax_error(file, line, 1)
 

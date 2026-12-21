@@ -18,10 +18,11 @@ defmodule Sobelow.RCE.CodeModule do
   @uid 15
   @finding_type "RCE.CodeModule: Code execution in eval function"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   @code_funs [:eval_string, :eval_file, :eval_quoted]
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -32,6 +33,8 @@ defmodule Sobelow.RCE.CodeModule do
     end)
   end
 
+  @doc "Find dynamic first arguments to the selected `Code` function."
+  @spec parse_def(Macro.t(), atom()) :: Sobelow.Finding.definition()
   def parse_def(fun, code_fun) do
     Parse.get_fun_vars_and_meta(fun, 0, code_fun, [:Code])
   end

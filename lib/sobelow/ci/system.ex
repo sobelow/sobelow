@@ -14,9 +14,10 @@ defmodule Sobelow.CI.System do
   @uid 2
   @finding_type "CI.System: Command Injection via `System` function"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -31,10 +32,14 @@ defmodule Sobelow.CI.System do
     first ++ second
   end
 
+  @doc "Find dynamic executables passed to `System.cmd`."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 0, :cmd, [:System])
   end
 
+  @doc "Find dynamic commands passed to `System.shell`."
+  @spec parse_def_shell(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def_shell(fun) do
     Parse.get_fun_vars_and_meta(fun, 0, :shell, [:System])
   end

@@ -16,10 +16,11 @@ defmodule Sobelow.Config.CSWH do
   @uid 6
   @finding_type "Config.CSWH: Cross-Site Websocket Hijacking"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
   alias Sobelow.Config
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(endpoint) do
     ast = Parse.ast(endpoint)
 
@@ -99,6 +100,8 @@ defmodule Sobelow.Config.CSWH do
     |> Enum.reject(&is_nil/1)
   end
 
+  @doc "Classify one socket declaration without a project-level origin override."
+  @spec check_socket(Macro.t()) :: {boolean(), :high | :low}
   def check_socket(socket), do: check_socket_with_default(socket, nil)
 
   defp check_socket_with_default({_, _, [_, _, options]}, default),
@@ -154,7 +157,6 @@ defmodule Sobelow.Config.CSWH do
     end
   end
 
-  defp socket_finding(nil, _, _), do: nil
   defp socket_finding({false, _}, _, _), do: nil
 
   defp socket_finding({true, confidence}, socket, endpoint) do

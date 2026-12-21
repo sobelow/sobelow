@@ -14,11 +14,12 @@ defmodule Sobelow.Vuln.Coherence do
   @uid 22
   @finding_type "Vuln.Coherence: Known Vulnerable Dependency - Update Coherence"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @vuln_vsn ["<=0.5.1"]
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
     with {file, version} <- Vuln.dependency_version(root, "coherence"),
          {:ok, version} <- Version.parse(version),

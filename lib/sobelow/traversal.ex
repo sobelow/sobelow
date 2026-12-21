@@ -26,6 +26,8 @@ defmodule Sobelow.Traversal do
 
   use Sobelow.FindingType
 
+  @doc "Return the category overview printed by the CLI."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

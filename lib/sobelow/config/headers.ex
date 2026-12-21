@@ -31,9 +31,10 @@ defmodule Sobelow.Config.Headers do
   @uid 7
   @finding_type "Config.Headers: Missing Secure Browser Headers"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 

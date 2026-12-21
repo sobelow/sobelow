@@ -32,9 +32,10 @@ defmodule Sobelow.DOS.CompressedFile do
   @uid 50
   @finding_type "DOS.CompressedFile: Potential Resource Exhaustion in Compressed File Read"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -46,6 +47,8 @@ defmodule Sobelow.DOS.CompressedFile do
     end)
   end
 
+  @doc "Find dynamic paths opened with transparent decompression."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
     {Parse.compressed_file_findings(fun), params, declaration}

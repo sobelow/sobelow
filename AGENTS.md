@@ -53,7 +53,9 @@ lib/
     parse/variables.ex      Tainted arguments, function parameters and locations
     parse/template.ex       EEx/HEEx expressions and render assignments
     print.ex                Human-readable output and confidence grading
-    finding.ex              %Finding{} struct, fingerprints, `use Sobelow.Finding`
+    finding.ex              %Finding{} struct, fingerprints, external macro entry point
+    finding/definition.ex   Macro shared by built-in checks
+    finding_type.ex         Category definition macro
     config.ex               Config-file category + config parsing helpers
     <category>.ex           Category module (XSS, SQL, Traversal, RCE, ...)
     <category>/<check>.ex   Individual check
@@ -83,11 +85,19 @@ mix deps.get
 mix test                # unit + e2e
 mix test.all            # hex.audit, format, warnings-as-errors, unused deps, credo
 mix coveralls           # coverage report
+MIX_ENV=test mix plumbline.ci  # level 5 (Type checked) on Elixir 1.20 / OTP 29
 ```
 
 CI runs the matrix in `.github/workflows/elixir.yml`. `mix credo --all --strict`
 runs on **every** matrix entry and must be clean; formatting and
 `--warnings-as-errors` are enforced on the newest Elixir only.
+
+Use a full `mix deps.get` for [Plumbline Type checked](guides/README.md#plumbline-type-checked).
+Keep both coverage checks green. ExCoveralls requires 98% and Plumbline
+requires 97% using native coverage. Add docs and specs alongside functions
+and give each struct a type. Resolve Dialyzer warnings and unused filters.
+Preserve the approved contracts and `test/plumbline/standard.lock`. Do not
+regenerate them to clear a failure.
 
 The minimum supported Elixir is declared in `mix.exs` (`elixir: "~> 1.12"`). Do not
 use syntax or stdlib functions newer than that floor without also raising it — that
@@ -95,7 +105,7 @@ is a breaking change for downstream users and belongs in its own PR.
 
 ## Adding a check
 
-A check is a module that sets two attributes, calls `use Sobelow.Finding`, and
+A check sets two attributes, calls `use Sobelow.Finding.Definition`, and
 implements `findings/N`. This example follows
 `lib/sobelow/traversal/send_file.ex`.
 
@@ -114,11 +124,12 @@ defmodule Sobelow.Traversal.SendFile do
   @uid 21
   @finding_type "Traversal.SendFile: Directory Traversal in `send_file`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -127,6 +138,8 @@ defmodule Sobelow.Traversal.SendFile do
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)
+  @doc "Find dynamic file paths in the third argument of `send_file`."
+  @spec parse_def(Macro.t()) :: Finding.definition()
   def parse_def(fun) do
     # index 2 == the `file` argument
     Parse.get_fun_vars_and_meta(fun, 2, :send_file, :Conn)
@@ -134,8 +147,10 @@ defmodule Sobelow.Traversal.SendFile do
 end
 ```
 
-`use Sobelow.Finding` aliases `Finding`, `Parse` and `Utils` for you, and
-defines `details/0`, `id/0`, and `rule/0`.
+`use Sobelow.Finding.Definition` aliases `Finding`, `Parse` and `Utils`
+and defines `details/0`, `id/0`, and `rule/0`. External checks can still call
+`use Sobelow.Finding`. Built-in checks use the definition module to avoid
+a compile-time dependency on the runtime scanner.
 
 **Match the arity to the registered input kind.** Return a list of
 `%Sobelow.Finding{}` values. Most function checks take a definition and
@@ -162,7 +177,8 @@ that prefix. Preserve stable names, UIDs and legacy aliases.
 
 ### Register the check
 
-Add the module to its ordered group in `Sobelow.Registry`. Select its input
+Add the check name to its ordered group in `Sobelow.Registry`. For example,
+`{:SendFile, {:function, 2}}` belongs under `:Traversal`. Select its input
 kind and use `{:function, index}` for a fixed zero-based argument position.
 For checks that examine multiple positions, set `argument` on each finding.
 Use `{:function, index, :project}` for a function check that also implements
