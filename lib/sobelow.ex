@@ -46,12 +46,13 @@ defmodule Sobelow do
     Sobelow.Scanner.run(@submodules, @v)
   end
 
+  # The legacy scanner returns normally when a configured threshold is not met.
   @doc false
   @spec exit_status(atom(), %{
           high: non_neg_integer(),
           medium: non_neg_integer(),
           low: non_neg_integer()
-        }) :: 0 | 1
+        }) :: 0 | 1 | nil
   def exit_status(exit_on, %{high: high, medium: medium, low: low}) do
     case exit_on do
       :high -> if high > 0, do: 1
