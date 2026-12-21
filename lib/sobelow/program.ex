@@ -16,6 +16,20 @@ defmodule Sobelow.Program do
     :dependencies
   ]
 
+  @type t :: %__MODULE__{
+          root: Path.t(),
+          app_name: String.t() | nil,
+          files: [map()],
+          templates: map(),
+          routers: [Path.t()],
+          rules: [module()],
+          functions: [module()],
+          settings: [{module(), list()}],
+          dependencies: [module()]
+        }
+
+  @doc "Build the project inputs and ordered rule plan for one isolated scan segment."
+  @spec prepare(Sobelow.Request.t(), Sobelow.Workspace.kind()) :: t()
   def prepare(request, kind) do
     Scan.configure_request(request)
     root = request.root <> "/"
@@ -51,6 +65,11 @@ defmodule Sobelow.Program do
   end
 
   # Both engines construct the same inputs for a render-aware check.
+  @doc """
+  Assemble the registered arguments for a function or render check, including controller
+  context.
+  """
+  @spec function_arguments(module(), Macro.t(), map(), Path.t()) :: list()
   def function_arguments(check, fun, meta, root) do
     case Registry.input(check) do
       :function ->

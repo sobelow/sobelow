@@ -6,8 +6,18 @@ defmodule Sobelow.Scan.Inputs do
   # so new templates, config, children and dependencies invalidate old results.
   @key {__MODULE__, :observer}
 
+  @type observer :: {Path.t(), :ets.tid()}
+  @typep kind :: :read | :stat | :lstat | :ls | :unselected
+  @typep signature :: binary() | [String.t()] | atom() | {:link, Path.t()} | {:error, atom()}
+  @type manifest :: [{{kind(), Path.t()}, signature()}]
+  @typep stat_result :: {:ok, File.Stat.t()} | {:error, File.posix()}
+
+  @doc "Return the filesystem observer bound to this worker."
+  @spec observer() :: observer() | nil
   def observer, do: Process.get(@key)
 
+  @doc "Attach a verification observer during a callback and restore the previous one on exit."
+  @spec track(observer() | nil, (-> result)) :: result when result: term()
   def track(observer, fun) do
     previous = Process.put(@key, observer)
 
@@ -18,6 +28,14 @@ defmodule Sobelow.Scan.Inputs do
     end
   end
 
+  @doc """
+  Collect a manifest of reads and absent inputs, rejecting inconsistent or unauthorized
+  observations.
+  """
+  @spec capture(Path.t(), (observer() -> result)) ::
+          {:ok, result, manifest()}
+          | {:error, :stale_scan | :outside_workspace | :unreadable_input}
+        when result: term()
   def capture(root, fun) do
     table = :ets.new(__MODULE__, [:set, :public, write_concurrency: true])
 
@@ -50,6 +68,8 @@ defmodule Sobelow.Scan.Inputs do
     end)
   end
 
+  @doc "Recheck all observed paths and signatures before handing off a verification result."
+  @spec current?(Path.t(), manifest()) :: boolean()
   def current?(root, manifest) when length(manifest) >= 128 do
     # Validate content and all ancestors again, even for neighboring files.
     # Bound outstanding work and stop the stream on the first stale batch.
@@ -69,14 +89,39 @@ defmodule Sobelow.Scan.Inputs do
     end)
   end
 
+  @doc "Read regular file bytes, recording a content signature under verification."
+  @spec read_file(Path.t()) :: {:ok, binary()} | {:error, File.posix()}
   def read_file(path), do: access(:read, path)
+
+  @doc "List directory entries, tracking additions and removals under verification."
+  @spec ls(Path.t()) :: {:ok, [String.t()]} | {:error, File.posix()}
   def ls(path), do: access(:ls, path)
+
+  @doc "Inspect a selected input using the active workspace policy."
+  @spec stat(Path.t()) :: stat_result()
   def stat(path), do: access(:stat, path)
+
+  @doc """
+  Inspect a discovery candidate, allowing a direct in-root file link only when unselected.
+  """
+  @spec entry(Path.t(), boolean()) :: stat_result() | {:ok, %{type: :regular, link: Path.t()}}
   def entry(path, true), do: stat(path)
   def entry(path, false), do: access(:unselected, path)
+
+  @doc "Inspect a path without following its final symlink."
+  @spec lstat(Path.t()) :: stat_result()
   def lstat(path), do: access(:lstat, path)
+
+  @doc "Check whether a path can be inspected and record missing paths during verification."
+  @spec exists?(Path.t()) :: boolean()
   def exists?(path), do: match?({:ok, _}, stat(path))
+
+  @doc "Check for an accessible directory through the current observer."
+  @spec dir?(Path.t()) :: boolean()
   def dir?(path), do: match?({:ok, %{type: :directory}}, stat(path))
+
+  @doc "Check for an accessible regular file through the current observer."
+  @spec regular?(Path.t()) :: boolean()
   def regular?(path), do: match?({:ok, %{type: :regular}}, stat(path))
 
   defp access(kind, path) do

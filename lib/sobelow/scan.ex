@@ -10,6 +10,10 @@ defmodule Sobelow.Scan do
 
   # The CLI environment and the named collectors are shared within this VM.
   # Workers participate in their owner's scan, never in the top-level lock.
+  @doc """
+  Serialize top-level legacy scans in this VM while allowing nested calls by the same owner.
+  """
+  @spec exclusive((-> result)) :: result | :aborted when result: term()
   def exclusive(fun) do
     if Process.get(@lock_key) do
       fun.()
@@ -30,6 +34,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Give a callback a fresh ETS table and delete it when the scan ends."
+  @spec with_scan((-> result)) :: result when result: term()
   def with_scan(fun) do
     table = :ets.new(__MODULE__, [:set, :public, read_concurrency: true, write_concurrency: true])
 
@@ -40,9 +46,19 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Return the table attached to this process, if any."
+  @spec current() :: :ets.tid() | nil
   def current, do: Process.get(@key)
+
+  @doc "Check whether this process participates in a scan."
+  @spec active?() :: boolean()
   def active?, do: current() != nil
 
+  @doc """
+  Run a worker with the supplied scan state, restoring its previous table and options
+  afterward.
+  """
+  @spec attach(:ets.tid() | nil, (-> result)) :: result when result: term()
   def attach(table, fun) do
     previous = current()
     previous_options = Process.get(@options_key)
@@ -66,6 +82,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Bind legacy settings, enabled checks and existing skips before workers start."
+  @spec configure([module()], map(), [module()]) :: :ok
   def configure(categories, overrides \\ %{}, ignored_checks \\ []) do
     env = Map.merge(Map.new(Application.get_all_env(:sobelow)), overrides)
     ignored = Enum.uniq(Sobelow.ignored_modules() ++ ignored_checks)
@@ -75,6 +93,10 @@ defmodule Sobelow.Scan do
     bind(categories, env, ignored)
   end
 
+  @doc """
+  Bind isolated request and project options, leaving strictness for the final report decision.
+  """
+  @spec configure_request(Sobelow.Request.t(), map()) :: :ok
   def configure_request(request, project \\ %{}) do
     env = %{
       engine: :next,
@@ -113,11 +135,17 @@ defmodule Sobelow.Scan do
     :ok
   end
 
+  @doc "Check whether the attached scan uses the isolated engine."
+  @spec next?() :: boolean()
   def next?, do: match?(%{env: %{engine: :next}}, Process.get(@options_key))
 
+  @doc "Check whether the attached request permits reuse of function results."
+  @spec incremental?() :: boolean()
   def incremental?,
     do: match?(%{env: %{engine: :next, incremental: true}}, Process.get(@options_key))
 
+  @doc "Record a diagnostic in isolated mode or write a legacy warning to standard error."
+  @spec warn(String.t(), atom(), Path.t() | nil) :: true | :ok
   def warn(message, status \\ :warning, file \\ nil) do
     if next?() do
       diagnostic = %{file: file, status: status, message: String.trim(message)}
@@ -127,10 +155,18 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Store a diagnostic once in the current scan."
+  @spec diagnostic(map()) :: true
   def diagnostic(item), do: :ets.insert(current(), {{:diagnostic, item}, true})
 
   # A rule failure must be observable without including the term that caused
   # it. Parser exceptions can contain snippets of sensitive configuration.
+  @doc """
+  Retain a failure diagnostic and use the fallback for isolated scans. Legacy exceptions
+  propagate.
+  """
+  @spec protect(Path.t(), atom(), fallback, (-> result)) :: result | fallback
+        when result: term(), fallback: term()
   def protect(file, stage, fallback, fun) do
     fun.()
   rescue
@@ -143,13 +179,22 @@ defmodule Sobelow.Scan do
       end
   end
 
+  @doc "Count one rule evaluation when a scan is active."
+  @spec checked() :: integer() | nil
   def checked, do: increment(:checks_run)
+
+  @doc "Update this worker's counter and return its new value, or nil outside a scan."
+  @spec increment(atom(), integer()) :: integer() | nil
   def increment(key, amount \\ 1), do: if(table = current(), do: count(table, key, amount))
 
+  @doc "Store template metadata by path for concurrent render checks."
+  @spec index_templates(map()) :: true
   def index_templates(templates) do
     :ets.insert(current(), Enum.map(templates, fn {path, data} -> {{:template, path}, data} end))
   end
 
+  @doc "Read the available subset of the requested templates."
+  @spec templates([Path.t()]) :: map()
   def templates(paths) do
     for path <- paths,
         {_, data} <- :ets.lookup(current(), {:template, path}),
@@ -157,6 +202,10 @@ defmodule Sobelow.Scan do
         do: {path, data}
   end
 
+  @doc """
+  Read from the attached options or use the application environment outside a configured scan.
+  """
+  @spec env(atom()) :: term()
   def env(key) do
     case Process.get(@options_key) do
       %{env: env} -> Map.get(env, key)
@@ -164,6 +213,10 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc """
+  Return the bound exclusion list, evaluating the fallback only when settings are unavailable.
+  """
+  @spec ignored((-> [module()])) :: [module()]
   def ignored(fallback) do
     case Process.get(@options_key) do
       %{ignored: ignored} -> ignored
@@ -171,6 +224,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Return the selected checks for a category, computing them on demand if absent."
+  @spec allowed_checks(module(), (-> [module()])) :: [module()]
   def allowed_checks(category, fallback) do
     case Process.get(@options_key) do
       %{checks: checks} -> Map.get_lazy(checks, category, fallback)
@@ -178,6 +233,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Look up a saved skip in the attached table or the named legacy collector."
+  @spec ignored_fingerprint?(String.t()) :: boolean()
   def ignored_fingerprint?(fingerprint) do
     case Process.get(@options_key) do
       options when is_map(options) -> :ets.member(current(), {:ignored_fingerprint, fingerprint})
@@ -185,6 +242,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Return the path prefix used by historical skip identities."
+  @spec normalized_root() :: Path.t()
   def normalized_root do
     case Process.get(@options_key) do
       %{root: root} -> root
@@ -192,6 +251,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Cache the normalized filename relative to the current scan root."
+  @spec relative_filename(Path.t()) :: Path.t()
   def relative_filename(filename) do
     fetch({:relative_filename, filename}, fn ->
       normalized_root()
@@ -202,6 +263,8 @@ defmodule Sobelow.Scan do
 
   # Preparation is bounded and ordered. The same scan cache/diagnostics are
   # attached to each worker, and source/template checks still run in phases.
+  @doc "Prepare items in order with bounded workers that share the scan and input observer."
+  @spec map([input], (input -> output)) :: [output] when input: term(), output: term()
   def map([], _fun), do: []
   def map([value], fun), do: [fun.(value)]
 
@@ -226,6 +289,8 @@ defmodule Sobelow.Scan do
     end)
   end
 
+  @doc "Cache the first published result for a key, optionally packing large isolated inputs."
+  @spec fetch(term(), :direct | :compact, (-> value)) :: value when value: term()
   def fetch(key, storage \\ :direct, fun) do
     if table = current() do
       case :ets.lookup(table, {:cache, key}) do
@@ -259,12 +324,18 @@ defmodule Sobelow.Scan do
   defp cached({_, :packed, value}), do: Packed.read(value)
   defp cached({_, value}), do: value
 
+  @doc "Read a source through the input observer and cache the result under its expanded path."
+  @spec source(Path.t()) :: {:ok, binary()} | {:error, File.posix()}
   def source(path), do: fetch({:source, Path.expand(path)}, fn -> Inputs.read_file(path) end)
 
+  @doc "Compare an expanded path with the configured exclusions."
+  @spec ignored_file?(Path.t(), [Path.t()]) :: boolean()
   def ignored_file?(path, ignored_files) do
     Path.expand(path) in ignored_files
   end
 
+  @doc "Register initial coverage for each new path and return the original paths."
+  @spec discover([Path.t()], (Path.t() -> boolean())) :: [Path.t()]
   def discover(paths, ignored?) do
     if table = current() do
       Enum.each(paths, fn path ->
@@ -276,6 +347,9 @@ defmodule Sobelow.Scan do
     paths
   end
 
+  @doc "Update file coverage without erasing an earlier ignore or parse diagnosis."
+  @spec record(Path.t(), atom(), String.t() | nil, non_neg_integer() | keyword() | map() | nil) ::
+          :ok
   def record(path, status, message \\ nil, position \\ nil) do
     if table = current() do
       key = {:file, Path.expand(path)}
@@ -301,12 +375,16 @@ defmodule Sobelow.Scan do
         do: {key, position[key]}
   end
 
+  @doc "Mark pending files as unselected and return the number of transitions."
+  @spec finish_discovery() :: non_neg_integer()
   def finish_discovery do
     :ets.select_replace(current(), [
       {{{:file, :"$1"}, :pending, nil}, [], [{{{{:file, :"$1"}}, :unselected, nil}}]}
     ])
   end
 
+  @doc "Summarize file coverage and return diagnostics sorted by file, status and message."
+  @spec report() :: %{counts: map(), diagnostics: [map()]}
   def report do
     files = if table = current(), do: :ets.match_object(table, {{:file, :_}, :_, :_}), else: []
 
@@ -337,6 +415,8 @@ defmodule Sobelow.Scan do
     %{counts: Map.put(counts, :discovered, length(files)), diagnostics: diagnostics}
   end
 
+  @doc "Print legacy parse warnings and optionally a summary of coverage counts."
+  @spec print_summary(boolean() | nil) :: :ok | nil
   def print_summary(enabled?) do
     %{counts: counts, diagnostics: diagnostics} = report()
 
@@ -360,6 +440,8 @@ defmodule Sobelow.Scan do
     end
   end
 
+  @doc "Sum counters across workers in this scan."
+  @spec stats() :: %{optional(atom()) => integer()}
   def stats do
     if table = current() do
       table
