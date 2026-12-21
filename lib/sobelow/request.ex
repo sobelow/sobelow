@@ -32,11 +32,11 @@ defmodule Sobelow.Request do
       report.exit_status
   """
 
-  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Parse.UncheckedTerms.{Budgets, Limits}
   alias Sobelow.{Registry, ScanError}
 
-  @budgets Limits.keys()
-  @defaults Limits.defaults()
+  @budgets Budgets.keys()
+  @defaults Budgets.defaults()
 
   defstruct root: ".",
             baseline: nil,

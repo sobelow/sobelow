@@ -30,7 +30,8 @@ defmodule Sobelow.Incremental do
   alias Sobelow.{Registry, Scan, Snapshot}
   alias Sobelow.Scan.{Cache, Packed}
 
-  @schema {1, Mix.Project.config()[:version], %Snapshot{}.version}
+  @schema 1
+  @package_version Mix.Project.config()[:version]
   @derive {Inspect, only: [:version]}
   defstruct [:version, projects: %{}]
   @opaque t :: %__MODULE__{}
@@ -39,7 +40,8 @@ defmodule Sobelow.Incremental do
   def prepare(%{incremental: false} = request), do: request
 
   def prepare(request) do
-    version = {@schema, implementation()}
+    schema = {@schema, @package_version, %Snapshot{}.version}
+    version = {schema, implementation()}
 
     case request.incremental do
       %__MODULE__{version: ^version} -> request

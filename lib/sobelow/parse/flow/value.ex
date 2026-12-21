@@ -4,11 +4,13 @@ defmodule Sobelow.Parse.Flow.Value do
   # An alternative stores a shape tag at [] and individual fields at key paths.
   # Flat paths bound copying on code such as x = {x, x}. Keep branch alternatives
   # separate so a tag from one tuple cannot select the payload of another.
-  alias Sobelow.Parse.Flow.{Choices, Limits}
-  @variants Limits.bound(:variants)
-  @fields Limits.bound(:fields)
-  @depth Limits.bound(:field_depth)
-  @steps Limits.bound(:steps)
+  alias Sobelow.Parse.Flow.{Bounds, Choices, Limits}
+
+  @variants Bounds.fetch!(:variants)
+  @fields Bounds.fetch!(:fields)
+  @depth Bounds.fetch!(:field_depth)
+  @steps Bounds.fetch!(:steps)
+
   def unknown, do: tag(:unknown)
   def input, do: [%{[] => {:input, []}}]
   def input(site), do: tag({:input, [{:input_site, site, []}]})

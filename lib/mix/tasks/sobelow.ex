@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Sobelow do
 
   alias Sobelow.Agent.CLI, as: AgentCLI
   alias Sobelow.Editor.Server
-  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Parse.UncheckedTerms.{Budgets, Limits}
 
   @moduledoc """
   Sobelow is a static analysis tool for discovering
@@ -143,7 +143,7 @@ defmodule Mix.Tasks.Sobelow do
     :baseline_reason,
     :baseline_expires
   ]
-  @next_options @review_options ++ Limits.keys()
+  @next_options @review_options ++ Budgets.keys()
   @cli_only_actions @next_options ++
                       [
                         :engine,

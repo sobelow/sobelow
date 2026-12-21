@@ -54,11 +54,24 @@ defmodule Sobelow.SnapshotTest do
     assert Enum.any?(skipped.suppressed, &(&1.reason == :legacy_fingerprint))
     assert skipped.stats.snapshot_hits == warmed.stats.snapshot_hits
 
-    for snapshot <- [skipped.snapshot, %{initial.snapshot | version: :obsolete}] do
-      cold = compare([root: root], snapshot)
-      assert cold.suppressed == []
-      assert cold.stats.ast_parses == initial.stats.ast_parses
+    cold = compare([root: root], skipped.snapshot)
+    assert cold.suppressed == []
+    assert cold.stats.ast_parses == initial.stats.ast_parses
+  end
+
+  test "only an exact snapshot version can reuse unchanged inputs", %{root: root} do
+    options = [root: root]
+    %{snapshot: snapshot, stats: stats} = compare(options, true)
+    assert stats.ast_parses > 0
+    {schema, elixir, otp} = snapshot.version
+
+    for version <- [:obsolete, {schema * 1.0, elixir, otp}] do
+      cold = compare(options, %{snapshot | version: version})
+      assert cold.stats.ast_parses == stats.ast_parses
+      assert Map.get(cold.stats, :snapshot_hits, 0) == 0
     end
+
+    assert compare(options, snapshot).stats.snapshot_hits > 0
   end
 
   test "same size and mtime edits relink an untouched file and deleted inputs disappear", %{

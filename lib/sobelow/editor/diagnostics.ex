@@ -2,9 +2,9 @@ defmodule Sobelow.Editor.Diagnostics do
   @moduledoc false
 
   alias Sobelow.{Identity, Incremental, Report, ScanError, Snapshot}
-  alias Sobelow.Parse.UncheckedTerms.Limits
+  alias Sobelow.Parse.UncheckedTerms.{Budgets, Limits}
 
-  @options Limits.keys() ++
+  @options Budgets.keys() ++
              ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts
     workspace baseline router incremental max_cache_bytes timeout_ms)a
 

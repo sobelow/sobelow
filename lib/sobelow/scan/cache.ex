@@ -3,15 +3,16 @@ defmodule Sobelow.Scan.Cache do
 
   alias Sobelow.{Scan, Snapshot}
 
-  @snapshot_version %Snapshot{}.version
-
   # The coordinator holds immutable inputs. Workers only contribute new
   # artifacts, so they never copy the entire previous generation into ETS.
   def with_previous(%{incremental: %{projects: projects}} = request, fun),
     do: with_projects(request, projects, fun)
 
-  def with_previous(%{snapshot: %Snapshot{version: @snapshot_version}} = request, fun),
-    do: with_projects(request, request.snapshot.projects, fun)
+  def with_previous(%{snapshot: %Snapshot{version: version, projects: projects}} = request, fun) do
+    if version === %Snapshot{}.version,
+      do: with_projects(request, projects, fun),
+      else: fun.()
+  end
 
   def with_previous(_, fun), do: fun.()
 
