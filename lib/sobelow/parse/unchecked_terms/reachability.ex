@@ -23,12 +23,12 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       by_name: functions |> Map.keys() |> Enum.group_by(fn {_, f, a} -> {:any, f, a} end)
     }
 
-    callers = visit(Map.keys(roots), MapSet.new(), %{}, index)
+    callers = visit(Map.keys(roots), %{}, %{}, index)
     live = reachable(callers)
-    selected = for {entry, id} <- Enum.with_index(entries), MapSet.member?(live, id), do: entry
+    selected = for {entry, id} <- Enum.with_index(entries), Map.has_key?(live, id), do: entry
     Scan.increment(:etf_entries, length(entries))
     Scan.increment(:etf_candidates, length(selected))
-    {selected, live}
+    {selected, MapSet.new(Map.keys(live))}
   rescue
     # An unsupported AST shape must never justify discarding a caller.
     _ ->
@@ -57,10 +57,20 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
 
   defp key(entry), do: {entry.module, entry.name, entry.arity}
 
+  @typep vertex ::
+           non_neg_integer()
+           | :decoder
+           | :default
+           | {:module, [atom()] | nil}
+           | {[atom()] | :any | nil, atom(), non_neg_integer()}
+  @typep visited :: %{optional(vertex()) => true}
+  @typep callers :: %{optional(vertex()) => [vertex()]}
+
+  @spec visit([vertex()], visited(), callers(), map()) :: callers()
   defp visit([], _, callers, _), do: callers
 
   defp visit([caller | rest], seen, callers, index) do
-    if MapSet.member?(seen, caller) do
+    if Map.has_key?(seen, caller) do
       visit(rest, seen, callers, index)
     else
       targets = edges(caller, index)
@@ -68,7 +78,7 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
       reverse =
         Enum.reduce(targets, callers, &Map.update(&2, &1, [caller], fn xs -> [caller | xs] end))
 
-      visit(targets ++ rest, MapSet.put(seen, caller), reverse, index)
+      visit(targets ++ rest, Map.put(seen, caller, true), reverse, index)
     end
   end
 
@@ -77,20 +87,22 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   # Collect all possible literals before filtering, even those reached via
   # cycles or other variable receivers. A nonliteral default on a possible
   # path remains eligible so the evaluator can resolve it or warn.
+  @spec reachable(callers()) :: visited()
   defp reachable(callers) do
-    possible = ancestors([:decoder], MapSet.new(), callers, :all)
-    uncertain = Enum.filter(Map.get(callers, :default, []), &MapSet.member?(possible, &1))
-    ancestors([:decoder | uncertain], MapSet.new(), callers, :literals)
+    possible = ancestors([:decoder], %{}, callers, :all)
+    uncertain = Enum.filter(Map.get(callers, :default, []), &Map.has_key?(possible, &1))
+    ancestors([:decoder | uncertain], %{}, callers, :literals)
   end
 
+  @spec ancestors([vertex()], visited(), callers(), :all | :literals) :: visited()
   defp ancestors([], seen, _, _), do: seen
 
   defp ancestors([current | rest], seen, callers, mode) do
-    if MapSet.member?(seen, current) do
+    if Map.has_key?(seen, current) do
       ancestors(rest, seen, callers, mode)
     else
       parents = parents(current, Map.get(callers, current, []), callers, mode)
-      ancestors(parents ++ rest, MapSet.put(seen, current), callers, mode)
+      ancestors(parents ++ rest, Map.put(seen, current, true), callers, mode)
     end
   end
 

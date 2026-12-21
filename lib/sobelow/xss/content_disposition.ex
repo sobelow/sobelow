@@ -15,13 +15,14 @@ defmodule Sobelow.XSS.ContentDisposition do
 
   def attachment?(value) when is_binary(value) do
     case Regex.run(@attachment, value, capture: :all_but_first) do
-      [parameters] -> parameters?(parameters, MapSet.new())
+      [parameters] -> parameters?(parameters, %{})
       _ -> false
     end
   end
 
   def attachment?(_value), do: false
 
+  @spec parameters?(binary(), %{optional(String.t()) => true}) :: boolean()
   defp parameters?("", _seen), do: true
 
   defp parameters?(parameters, seen) do
@@ -29,8 +30,8 @@ defmodule Sobelow.XSS.ContentDisposition do
       [name, value, rest] ->
         name = String.downcase(name)
 
-        not MapSet.member?(seen, name) and
-          valid_value?(name, value) and parameters?(rest, MapSet.put(seen, name))
+        not Map.has_key?(seen, name) and
+          valid_value?(name, value) and parameters?(rest, Map.put(seen, name, true))
 
       _ ->
         false

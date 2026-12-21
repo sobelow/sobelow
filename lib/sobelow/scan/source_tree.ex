@@ -16,7 +16,7 @@ defmodule Sobelow.Scan.SourceTree do
     case Inputs.stat(root) do
       {:ok, %{type: :directory} = stat} ->
         root
-        |> directory(stat, MapSet.new(), plan)
+        |> directory(stat, %{}, plan)
         |> Enum.sort()
         |> Enum.split_with(&String.ends_with?(&1, [".ex", ".exs"]))
 
@@ -35,17 +35,20 @@ defmodule Sobelow.Scan.SourceTree do
     end
   end
 
+  @typep ancestors :: %{optional({integer(), integer(), integer()}) => true}
+
   # Preserve intentionally linked sources under their original paths. A
   # directory can occur in separate branches, never in its own ancestry.
+  @spec directory(Path.t(), File.Stat.t(), ancestors(), map()) :: [Path.t()]
   defp directory(path, stat, ancestors, plan) do
     key = {stat.major_device, stat.minor_device, stat.inode}
 
-    if stat.inode != 0 and MapSet.member?(ancestors, key) do
+    if stat.inode != 0 and Map.has_key?(ancestors, key) do
       failure(path, {:error, :eloop})
     else
       case Inputs.ls(path) do
         {:ok, names} ->
-          next = MapSet.put(ancestors, key)
+          next = Map.put(ancestors, key, true)
           entries(names, path, next, plan)
 
         error ->
@@ -56,6 +59,7 @@ defmodule Sobelow.Scan.SourceTree do
 
   # Parallelize only the metadata reads in a large directory. Recursion,
   # cycle detection and diagnostics stay on the coordinator in input order.
+  @spec entries([String.t()], Path.t(), ancestors(), map()) :: [Path.t()]
   defp entries(names, parent, ancestors, plan) do
     names = Enum.reject(names, &String.starts_with?(&1, "."))
 
@@ -73,6 +77,8 @@ defmodule Sobelow.Scan.SourceTree do
     {name, path, Inputs.entry(path, selected?(name, plan))}
   end
 
+  @spec entry({String.t(), Path.t(), {:ok, File.Stat.t()} | {:error, atom()}}, ancestors(), map()) ::
+          [Path.t()]
   defp entry({name, path, info}, ancestors, plan) do
     case info do
       {:ok, %{type: :directory} = stat} ->
