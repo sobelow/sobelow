@@ -48,7 +48,7 @@ defmodule Sobelow.Editor.Stdio do
   end
 
   @doc "Write a JSON-RPC packet with its encoded byte length."
-  @spec write(IO.device(), map()) :: :ok | {:error, term()}
+  @spec write(IO.device(), map()) :: :ok
   def write(output, packet) do
     bytes = Jason.encode_to_iodata!(Map.put(packet, :jsonrpc, "2.0"))
 

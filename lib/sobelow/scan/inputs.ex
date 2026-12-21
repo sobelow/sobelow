@@ -13,6 +13,7 @@ defmodule Sobelow.Scan.Inputs do
   @typedoc "The observed input paths and signatures used to check freshness at handoff."
   @type manifest :: [{{kind(), Path.t()}, signature()}]
   @typep stat_result :: {:ok, File.Stat.t()} | {:error, File.posix()}
+  @type entry_result :: stat_result() | {:ok, %{type: :regular, link: Path.t()}}
 
   @doc "Return the filesystem observer bound to this worker."
   @spec observer() :: observer() | nil
@@ -106,7 +107,7 @@ defmodule Sobelow.Scan.Inputs do
   @doc """
   Inspect a discovery candidate, allowing a direct in-root file link only when unselected.
   """
-  @spec entry(Path.t(), boolean()) :: stat_result() | {:ok, %{type: :regular, link: Path.t()}}
+  @spec entry(Path.t(), boolean()) :: entry_result()
   def entry(path, true), do: stat(path)
   def entry(path, false), do: access(:unselected, path)
 

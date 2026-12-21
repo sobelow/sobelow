@@ -459,6 +459,7 @@ defmodule Sobelow.Scan do
   defp count_miss(_table, {:ast, _, _}), do: :ok
   defp count_miss(table, _), do: count(table, :cache_misses)
   # Per-worker counters avoid serializing every cache hit on one hot ETS key.
+  @spec count(:ets.tid(), atom(), integer()) :: integer()
   defp count(table, key, amount \\ 1) do
     counter = {:stat, key, self()}
     :ets.update_counter(table, counter, {2, amount}, {counter, 0})

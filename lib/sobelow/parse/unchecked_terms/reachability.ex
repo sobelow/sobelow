@@ -2,7 +2,7 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   @moduledoc false
 
   alias Sobelow.Lexical
-  alias Sobelow.Parse.UncheckedTerms
+  alias Sobelow.Parse.{Propagation, UncheckedTerms}
   alias Sobelow.Scan
 
   # Build only the part of the call graph reachable from a request. Walk
@@ -12,7 +12,7 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   @doc """
   Select request entries that can reach a decoder, retaining every entry on analysis failure.
   """
-  @spec select([map()], Sobelow.Parse.Propagation.project(), (map() -> map())) ::
+  @spec select([map()], Propagation.project(), (map() -> map())) ::
           {[map()], MapSet.t() | :all}
   def select([], _, _), do: {[], MapSet.new()}
 
@@ -70,8 +70,9 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
            non_neg_integer()
            | :decoder
            | :default
-           | {:module, [atom()] | nil}
-           | {[atom()] | :any | nil, atom(), non_neg_integer()}
+           | {:module, Propagation.owner() | nil}
+           | Propagation.signature()
+           | {:any, atom(), non_neg_integer()}
   @typep visited :: %{optional(vertex()) => true}
   @typep callers :: %{optional(vertex()) => [vertex()]}
 
@@ -224,9 +225,9 @@ defmodule Sobelow.Parse.UncheckedTerms.Reachability do
   @spec local_owner(
           Macro.t(),
           {atom(), non_neg_integer()},
-          Sobelow.Parse.Propagation.owner(),
+          Propagation.owner(),
           map()
-        ) :: atom() | Sobelow.Parse.Propagation.owner()
+        ) :: atom() | Propagation.owner()
   def local_owner(node, {name, arity} = signature, owner, functions) do
     if Map.has_key?(functions, {owner, name, arity}),
       do: owner,

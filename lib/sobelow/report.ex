@@ -102,7 +102,7 @@ defmodule Sobelow.Report do
   end
 
   @doc false
-  @spec segment(Macro.t(), Path.t(), [Sobelow.Finding.t()], [module()], MapSet.t(), [
+  @spec segment(String.t() | nil, Path.t(), [Sobelow.Finding.t()], [module()], MapSet.t(), [
           Sobelow.RulePack.Registry.rule()
         ]) :: map()
   def segment(app, path, results, rules, keys, external \\ []) do
