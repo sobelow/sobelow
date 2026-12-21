@@ -24,6 +24,7 @@ defmodule Sobelow.Agent.Watch do
   alias Sobelow.Verification.Result
 
   @doc "Start a linked workspace. Accepts the same options as Sobelow.Agent.new/2."
+  @spec open(Sobelow.Verification.t(), (map() -> term()), keyword()) :: pid()
   def open(task, publish, options \\ []) when is_function(publish, 1) do
     initial = Agent.new(task, options)
 
@@ -36,12 +37,14 @@ defmodule Sobelow.Agent.Watch do
   end
 
   @doc "Schedule a refresh. Repeated saves coalesce while work is in progress."
+  @spec refresh(pid()) :: :ok
   defdelegate refresh(pid), to: Scheduler
 
   @doc """
   Call a tool in this workspace. Returns its response. On `:busy` or `:stale_scan`,
   wait for the newest feedback before retrying with its references.
   """
+  @spec call(pid(), String.t(), map()) :: map()
   def call(pid, name, arguments \\ %{}) do
     case Scheduler.request(pid, {name, arguments}) do
       {:ok, answer} -> answer
@@ -50,6 +53,7 @@ defmodule Sobelow.Agent.Watch do
   end
 
   @doc "Stop the worker and discard its session, pending work and cache."
+  @spec close(pid()) :: :ok
   def close(pid), do: Scheduler.close(pid, false)
 
   defp failure(reason), do: Agent.failure(Result.inconclusive(reason))

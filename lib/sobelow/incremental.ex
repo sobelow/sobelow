@@ -36,6 +36,13 @@ defmodule Sobelow.Incremental do
   defstruct [:version, projects: %{}]
   @opaque t :: %__MODULE__{}
 
+  # Only a standalone incremental cache can be reused outside the feedback
+  # session that owns a saved observation.
+  @doc false
+  @spec previous(term()) :: t() | nil
+  def previous(%__MODULE__{} = cache), do: cache
+  def previous(_), do: nil
+
   @doc false
   @spec prepare(Sobelow.Request.t()) :: Sobelow.Request.t()
   def prepare(%{incremental: false} = request), do: request

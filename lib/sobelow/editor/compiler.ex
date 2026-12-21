@@ -8,6 +8,8 @@ defmodule Sobelow.Editor.Compiler do
   # ElixirLS runs successive builds in short-lived processes. Keep
   # one cache per project with that server, including umbrella children.
   # Other Mix callers can still request diagnostics without starting a cache.
+  @doc "Build Mix diagnostics with a per-root cache when an editor process owns the build."
+  @spec diagnostics(Path.t(), keyword(), pid() | nil) :: [Diagnostic.t()]
   def diagnostics(root, options, nil), do: elem(scan(root, options, false), 0)
 
   def diagnostics(root, options, owner) do

@@ -32,6 +32,8 @@ defmodule Sobelow.Agent.Tools do
      Map.put(@target, "limit", @page["limit"]), []}
   ]
 
+  @doc "Return the tool catalog with a closed input schema for each tool."
+  @spec list() :: [map()]
   def list do
     for {name, description, fields, required} <- @definitions do
       schema = %{
@@ -55,6 +57,8 @@ defmodule Sobelow.Agent.Tools do
 
   defp dependencies(schema, _), do: schema
 
+  @doc "Build a versioned error response with a recovery hint when available."
+  @spec error(String.t(), atom()) :: map()
   def error(tool, reason) do
     result = %{schema_version: 1, ok: false, error: reason}
 
@@ -81,6 +85,8 @@ defmodule Sobelow.Agent.Tools do
 
   defp hint(_, _), do: nil
 
+  @doc "Check the tool name, required fields and allowed values before dispatch."
+  @spec validate(String.t(), term()) :: :ok | {:error, atom()}
   def validate(name, args) do
     case List.keyfind(@definitions, name, 0) do
       nil ->

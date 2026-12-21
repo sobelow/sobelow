@@ -15,7 +15,20 @@ defmodule Sobelow.Verification.Result do
     reasons: []
   ]
 
+  @typedoc "The host's decision, supporting evidence and private handoff proof."
+  @type t :: %__MODULE__{
+          decision: :pass | :needs_review | :inconclusive,
+          comparison: map() | nil,
+          ci_exit: 0 | 1 | 2 | nil,
+          coverage: Sobelow.Report.status() | :unavailable,
+          proof: {tuple(), struct()} | nil,
+          diagnostics: [map()],
+          reviews: map(),
+          reasons: [atom()]
+        }
+
   @doc false
+  @spec inconclusive(atom(), Sobelow.Verification.Capture.t() | nil) :: t()
   def inconclusive(reason, scan \\ nil) do
     %__MODULE__{
       decision: :inconclusive,
@@ -28,6 +41,7 @@ defmodule Sobelow.Verification.Result do
   end
 
   @doc false
+  @spec summary(t()) :: map()
   def summary(result) do
     %{
       schema_version: 1,
@@ -56,6 +70,8 @@ defmodule Sobelow.Verification.Result do
   end
 
   @doc false
+  @spec ci_reason(0 | 1 | 2 | nil) ::
+          :finding_threshold_met | :no_policy_failure | :incomplete_scan | :unavailable
   def ci_reason(1), do: :finding_threshold_met
   def ci_reason(0), do: :no_policy_failure
   def ci_reason(2), do: :incomplete_scan

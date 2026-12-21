@@ -18,10 +18,29 @@ defmodule Sobelow.Verification.Capture do
     :custom_rules
   ]
 
+  @type t :: %__MODULE__{
+          data: map(),
+          manifest: Inputs.manifest(),
+          skips: map(),
+          build: {binary(), [{module(), binary()}]},
+          modules: [module()],
+          day: Date.t(),
+          status: Sobelow.Report.status(),
+          diagnostics: [map()],
+          custom_rules: [map()]
+        }
+
+  @doc "Capture a fresh scan and keep only the evidence needed for verification."
+  @spec scan(Sobelow.Request.t()) :: {:ok, t()} | {:error, Result.t()}
   def scan(request) do
     with {:ok, capture, _, _} <- feedback(request), do: {:ok, capture}
   end
 
+  @doc """
+  Validate the workspace and capture a consistent report, input manifest and feedback cache.
+  """
+  @spec feedback(Sobelow.Request.t()) ::
+          {:ok, t(), Incremental.t() | nil, map()} | {:error, Result.t()}
   def feedback(request) do
     day = request.as_of || Date.utc_today()
 
@@ -107,6 +126,8 @@ defmodule Sobelow.Verification.Capture do
     end
   end
 
+  @doc "Recheck the build, review date, baseline and observed inputs at handoff."
+  @spec current?(Sobelow.Request.t(), t()) :: boolean()
   def current?(request, scan) do
     scan.build == build(scan.modules) and scan.day == (request.as_of || Date.utc_today()) and
       baseline?(request.baseline, scan.data.scope.inputs.baseline_sha256) and

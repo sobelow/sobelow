@@ -221,6 +221,12 @@ defmodule Sobelow.Agent.WatchTest do
     String.replace(json, ~r/"[FS][A-Za-z0-9_-]{16}"/, "\"ref\"")
   end
 
+  test "a map with the task fields cannot start a feedback session", ctx do
+    assert_raise ArgumentError, "expected a task and a non-negative max_cache_bytes", fn ->
+      Agent.new(Map.from_struct(ctx.task))
+    end
+  end
+
   test "feedback is opt-in, bounded and kept out of mandatory scans", ctx do
     assert_raise ArgumentError, fn -> Agent.new(ctx.task, max_cache_bytes: -1) end
     assert_raise ArgumentError, fn -> Agent.new(ctx.task, root: "/") end

@@ -4,6 +4,17 @@ defmodule Sobelow.Editor.Diagnostics do
   alias Sobelow.{Identity, Incremental, Report, ScanError, Snapshot}
   alias Sobelow.Parse.UncheckedTerms.{Budgets, Limits}
 
+  @type cache :: boolean() | Incremental.t() | Snapshot.t()
+  @type scanner :: (keyword() -> {:ok, Report.t()} | {:error, ScanError.t()})
+  @type entry :: %{
+          file: Path.t(),
+          line: non_neg_integer() | nil,
+          column: non_neg_integer() | nil,
+          code: String.t(),
+          message: String.t(),
+          steps: [map()]
+        }
+
   @options Budgets.keys() ++
              ~w(only ignore ignore_files threshold skip include_mix_tasks include_scripts
     workspace baseline router incremental max_cache_bytes timeout_ms)a
@@ -12,6 +23,10 @@ defmodule Sobelow.Editor.Diagnostics do
   @levels %{"high" => :high, "medium" => :medium, "low" => :low}
 
   # Only accept the documented keys. Never intern strings from the wire.
+  @doc """
+  Translate known client settings into scan options without creating atoms from user input.
+  """
+  @spec options(term()) :: keyword()
   def options(nil), do: []
 
   def options(values) when is_map(values) do
@@ -23,6 +38,8 @@ defmodule Sobelow.Editor.Diagnostics do
 
   def options(_), do: [invalid: true]
 
+  @doc "Scan saved files and return diagnostic entries and the cache for the next revision."
+  @spec scan(Path.t(), keyword(), cache(), scanner()) :: {[entry()], cache()}
   def scan(root, options, previous, scan \\ &Sobelow.scan/1) do
     with true <- Keyword.keyword?(options) and Keyword.keys(options) -- @options == [],
          opts = Keyword.put_new(options, :router, :none),
@@ -50,6 +67,8 @@ defmodule Sobelow.Editor.Diagnostics do
   defp cache(false, previous), do: {:snapshot, previous != false}
 
   # Both adapters consume exactly the same occurrences and coverage failures.
+  @doc "Combine visible findings and coverage warnings for both editor adapters."
+  @spec entries(Report.t()) :: [entry()]
   def entries(report) do
     findings =
       for item <- Report.visible(report) do
@@ -66,6 +85,8 @@ defmodule Sobelow.Editor.Diagnostics do
     findings ++ coverage(report)
   end
 
+  @doc "Return a workspace warning that contains no source or exception payload."
+  @spec failure(Path.t()) :: [entry()]
   def failure(root) do
     [
       warning(
@@ -142,6 +163,8 @@ defmodule Sobelow.Editor.Diagnostics do
   end
 
   # Editors without relatedInformation can still show the full ordered path.
+  @doc "Append an ordered evidence trace for clients that display only a message."
+  @spec describe(entry(), Path.t()) :: String.t()
   def describe(entry, root) do
     trace =
       Enum.map_join(entry.steps, "", fn step ->
@@ -151,16 +174,22 @@ defmodule Sobelow.Editor.Diagnostics do
     entry.message <> trace
   end
 
+  @doc "Format a project-relative path with a one-based line and column."
+  @spec location(map(), Path.t()) :: String.t()
   def location(site, root) do
     {line, column} = position(site)
     "#{Path.relative_to(site.file, root)}:#{line}:#{column}"
   end
 
+  @doc "Normalize missing or nonpositive coordinates to the first line or column."
+  @spec position(map()) :: {pos_integer(), pos_integer()}
   def position(site), do: {positive(site.line), positive(site.column)}
 
   defp positive(value) when is_integer(value) and value > 0, do: value
   defp positive(_), do: 1
 
+  @doc "Group diagnostics by file URI with UTF-16 positions and optional related information."
+  @spec by_uri([entry()], Path.t(), boolean()) :: %{optional(String.t()) => [map()]}
   def by_uri(entries, root, related?) do
     entries =
       if related? do
@@ -181,6 +210,8 @@ defmodule Sobelow.Editor.Diagnostics do
     Enum.group_by(entries, &uri(&1.file), &diagnostic(&1, lines))
   end
 
+  @doc "Encode a filesystem path as a file URI while preserving its separators."
+  @spec uri(Path.t()) :: String.t()
   def uri(path), do: "file://" <> URI.encode(path, &(&1 == ?/ or URI.char_unreserved?(&1)))
 
   defp diagnostic(entry, lines) do
