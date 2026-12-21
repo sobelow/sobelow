@@ -166,7 +166,7 @@ defmodule Sobelow.Scanner do
     exit_on = Sobelow.get_env(:exit_on)
     status = Sobelow.exit_status(exit_on, FindingLog.counts())
 
-    if exit_on do
+    if exit_on && !is_nil(status) do
       System.halt(status)
     end
   end
