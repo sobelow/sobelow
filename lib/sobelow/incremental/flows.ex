@@ -8,6 +8,8 @@ defmodule Sobelow.Incremental.Flows do
   # The evaluator reads definitions through Index. Each request builds a
   # fresh index from the currently eligible files. A contribution is valid
   # exactly while its source and every observed definition still match.
+  @doc "Reuse valid entry observations and merge their argument flows and socket assignments."
+  @spec evaluate([map()], [Sobelow.Parse.Flow.prepared()], Index.storage()) :: {map(), map()}
   def evaluate(files, entries, index) do
     paths = Map.new(files, &{&1.filename, &1.file_path})
 

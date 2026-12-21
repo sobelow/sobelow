@@ -5,6 +5,7 @@ defmodule Sobelow.FindingLog do
   alias Sobelow.Render.Machine
 
   @type entry :: {String.t() | keyword() | nil, Sobelow.Finding.t(), [String.t()] | nil}
+  @typedoc "Legacy findings grouped by confidence for the output renderers."
   @type log :: %{high: [entry()], medium: [entry()], low: [entry()]}
 
   @doc "Start the named collector for a legacy scan."

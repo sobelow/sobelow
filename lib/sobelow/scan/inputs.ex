@@ -6,9 +6,11 @@ defmodule Sobelow.Scan.Inputs do
   # so new templates, config, children and dependencies invalidate old results.
   @key {__MODULE__, :observer}
 
+  @typedoc "Verification root and the table that records filesystem observations."
   @type observer :: {Path.t(), :ets.tid()}
   @typep kind :: :read | :stat | :lstat | :ls | :unselected
   @typep signature :: binary() | [String.t()] | atom() | {:link, Path.t()} | {:error, atom()}
+  @typedoc "The observed input paths and signatures used to check freshness at handoff."
   @type manifest :: [{{kind(), Path.t()}, signature()}]
   @typep stat_result :: {:ok, File.Stat.t()} | {:error, File.posix()}
 

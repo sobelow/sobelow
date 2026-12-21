@@ -3,11 +3,23 @@ defmodule Sobelow.RulePack.Registry do
 
   alias Sobelow.{Registry, ScanError}
 
+  @type rule :: %{
+          module: module(),
+          namespace: String.t(),
+          name: String.t(),
+          id: String.t(),
+          description: String.t(),
+          help: String.t(),
+          inputs: [Sobelow.Rule.Input.kind()]
+        }
+
   @version Mix.Project.config()[:version]
   @namespace ~r/\A[A-Z][A-Za-z0-9]*\z/
   @slug ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
   @kinds [:function, :template, :pipeline]
 
+  @doc "Validate precompiled rule packs and reject duplicate or reserved names and identifiers."
+  @spec register!([module()]) :: [rule()]
   def register!([]), do: []
 
   def register!(packs) do
@@ -25,8 +37,12 @@ defmodule Sobelow.RulePack.Registry do
     rules
   end
 
+  @doc "Check for a registered rule name or pack namespace."
+  @spec known?([rule()], String.t()) :: boolean()
   def known?(rules, name), do: Enum.any?(rules, &matches?(&1, name))
 
+  @doc "Select rules by name or namespace, applying exclusions last."
+  @spec select([rule()], [String.t()], [String.t()]) :: [rule()]
   def select(rules, only, ignore) do
     Enum.filter(rules, fn rule ->
       (only == [] or Enum.any?(only, &matches?(rule, &1))) and
@@ -36,6 +52,8 @@ defmodule Sobelow.RulePack.Registry do
 
   defp matches?(rule, name), do: name in [rule.name, rule.namespace]
 
+  @doc "Build a SARIF rule descriptor from the registered metadata and help text."
+  @spec descriptor(rule()) :: map()
   def descriptor(rule) do
     %{
       id: rule.id,
