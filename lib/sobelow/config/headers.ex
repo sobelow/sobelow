@@ -31,7 +31,7 @@ defmodule Sobelow.Config.Headers do
   @uid 7
   @finding_type "Config.Headers: Missing Secure Browser Headers"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
 

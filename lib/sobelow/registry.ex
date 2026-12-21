@@ -2,86 +2,93 @@ defmodule Sobelow.Registry do
   @moduledoc false
 
   # One ordered inventory drives CLI help, lookup, selection, SARIF and the
-  # execution plan. Never construct a module atom from project or CLI text.
-  @groups [
-    {Sobelow.XSS,
+  # execution plan. Categories read the registry at compile time, so keep
+  # their names as data here, independent of the check implementations.
+  # Only these fixed names may become modules, never project or CLI text.
+  @inventory [
+    {:XSS,
      [
-       {Sobelow.XSS.SendResp, {:function, 2}},
-       {Sobelow.XSS.ContentType, {:function, 1}},
-       {Sobelow.XSS.Raw, {:render, 0}},
-       {Sobelow.XSS.HTML, {:function, 1}}
+       {:SendResp, {:function, 2}},
+       {:ContentType, {:function, 1}},
+       {:Raw, {:render, 0}},
+       {:HTML, {:function, 1}}
      ]},
-    {Sobelow.SQL,
+    {:SQL,
      [
-       {Sobelow.SQL.Query, :function},
-       {Sobelow.SQL.Stream, {:function, 1}}
+       {:Query, :function},
+       {:Stream, {:function, 1}}
      ]},
-    {Sobelow.Traversal,
+    {:Traversal,
      [
-       {Sobelow.Traversal.SendFile, {:function, 2}},
-       {Sobelow.Traversal.FileModule, :function},
-       {Sobelow.Traversal.SendDownload, {:function, 1}}
+       {:SendFile, {:function, 2}},
+       {:FileModule, :function},
+       {:SendDownload, {:function, 1}}
      ]},
-    {Sobelow.RCE,
+    {:RCE,
      [
-       {Sobelow.RCE.EEx, {:function, 0}},
-       {Sobelow.RCE.CodeModule, {:function, 0}},
-       {Sobelow.RCE.File, :function},
-       {Sobelow.RCE.Compile, :function}
+       {:EEx, {:function, 0}},
+       {:CodeModule, {:function, 0}},
+       {:File, :function},
+       {:Compile, :function}
      ]},
-    {Sobelow.Misc,
+    {:Misc,
      [
-       {Sobelow.Misc.BinToTerm, {:function, 0, :project}}
+       {:BinToTerm, {:function, 0, :project}}
      ]},
-    {Sobelow.Config,
+    {:Config,
      [
-       {Sobelow.Config.CSRF, :router},
-       {Sobelow.Config.CSRFRoute, :router},
-       {Sobelow.Config.Headers, :router},
-       {Sobelow.Config.CSP, :router},
-       {Sobelow.Config.Secrets, :config},
-       {Sobelow.Config.HTTPS, :config},
-       {Sobelow.Config.HSTS, :config},
-       {Sobelow.Config.CSWH, :endpoint},
-       {Sobelow.Config.TLSVerify, :tls},
-       {Sobelow.Config.WeakTLS, :tls}
+       {:CSRF, :router},
+       {:CSRFRoute, :router},
+       {:Headers, :router},
+       {:CSP, :router},
+       {:Secrets, :config},
+       {:HTTPS, :config},
+       {:HSTS, :config},
+       {:CSWH, :endpoint},
+       {:TLSVerify, :tls},
+       {:WeakTLS, :tls}
      ]},
-    {Sobelow.CI,
+    {:CI,
      [
-       {Sobelow.CI.System, {:function, 0}},
-       {Sobelow.CI.OS, {:function, 0}}
+       {:System, {:function, 0}},
+       {:OS, {:function, 0}}
      ]},
-    {Sobelow.DOS,
+    {:DOS,
      [
-       {Sobelow.DOS.StringToAtom, {:function, 0}},
-       {Sobelow.DOS.ListToAtom, {:function, 0}},
-       {Sobelow.DOS.BinToAtom, {:function, 0}},
-       {Sobelow.DOS.DecodeAtoms, {:function, 0}},
-       {Sobelow.DOS.Consult, :function},
-       {Sobelow.DOS.ModuleConcat, :function},
-       {Sobelow.DOS.Zip, :function},
-       {Sobelow.DOS.Decompression, :function},
-       {Sobelow.DOS.Tar, :function},
-       {Sobelow.DOS.XML, :function},
-       {Sobelow.DOS.CompressedFile, :function},
-       {Sobelow.DOS.Regex, :function}
+       {:StringToAtom, {:function, 0}},
+       {:ListToAtom, {:function, 0}},
+       {:BinToAtom, {:function, 0}},
+       {:DecodeAtoms, {:function, 0}},
+       {:Consult, :function},
+       {:ModuleConcat, :function},
+       {:Zip, :function},
+       {:Decompression, :function},
+       {:Tar, :function},
+       {:XML, :function},
+       {:CompressedFile, :function},
+       {:Regex, :function}
      ]},
-    {Sobelow.Crypto,
+    {:Crypto,
      [
-       {Sobelow.Crypto.WeakHash, :function},
-       {Sobelow.Crypto.WeakCipher, :function},
-       {Sobelow.Crypto.WeakSignature, :function}
+       {:WeakHash, :function},
+       {:WeakCipher, :function},
+       {:WeakSignature, :function}
      ]},
-    {Sobelow.Vuln,
+    {:Vuln,
      [
-       {Sobelow.Vuln.PlugNull, :dependency},
-       {Sobelow.Vuln.CookieRCE, :dependency},
-       {Sobelow.Vuln.HeaderInject, :dependency},
-       {Sobelow.Vuln.Redirect, :dependency},
-       {Sobelow.Vuln.Coherence, :dependency},
-       {Sobelow.Vuln.Ecto, :dependency}
+       {:PlugNull, :dependency},
+       {:CookieRCE, :dependency},
+       {:HeaderInject, :dependency},
+       {:Redirect, :dependency},
+       {:Coherence, :dependency},
+       {:Ecto, :dependency}
      ]}
   ]
+
+  @groups Enum.map(@inventory, fn {category, checks} ->
+            parent = Module.concat("Sobelow", category)
+            {parent, Enum.map(checks, fn {name, kind} -> {Module.concat(parent, name), kind} end)}
+          end)
 
   @categories Enum.map(@groups, &elem(&1, 0))
   @parents for {category, pairs} <- @groups, {check, _} <- pairs, into: %{}, do: {check, category}
@@ -93,8 +100,8 @@ defmodule Sobelow.Registry do
            module |> Module.split() |> tl() |> Enum.join(".")
          end)
   @active Map.new(Enum.zip(@names, @modules))
-          |> Map.put("Vuln.Plug", Sobelow.Vuln.CookieRCE)
-  @lookup Map.put(@active, "Misc.FilePath", Sobelow.Misc.FilePath)
+          |> Map.put("Vuln.Plug", Module.concat("Sobelow", "Vuln.CookieRCE"))
+  @lookup Map.put(@active, "Misc.FilePath", Module.concat("Sobelow", "Misc.FilePath"))
 
   def categories, do: @categories
   def names, do: @names

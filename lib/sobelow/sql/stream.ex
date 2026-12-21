@@ -14,7 +14,7 @@ defmodule Sobelow.SQL.Stream do
   @uid 18
   @finding_type "SQL.Stream: SQL injection"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

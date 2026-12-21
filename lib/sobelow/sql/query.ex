@@ -22,7 +22,7 @@ defmodule Sobelow.SQL.Query do
   @finding_type "SQL.Query: SQL injection"
   @query_funcs [:query, :query!]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 

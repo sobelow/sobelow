@@ -27,7 +27,7 @@ defmodule Sobelow.XSS.SendResp do
   @unknown_headers {:unknown, :unknown}
 
   alias Sobelow.XSS.ContentDisposition
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # A request trace cannot override the response context.
   @doc false

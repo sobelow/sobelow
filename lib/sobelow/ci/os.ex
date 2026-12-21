@@ -14,7 +14,7 @@ defmodule Sobelow.CI.OS do
   @uid 1
   @finding_type "CI.OS: Command Injection in `:os.cmd`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

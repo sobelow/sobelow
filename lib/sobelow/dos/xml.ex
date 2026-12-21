@@ -43,7 +43,7 @@ defmodule Sobelow.DOS.XML do
     {:xmerl_sax_parser, :file, [2]}
   ]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

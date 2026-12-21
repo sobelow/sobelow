@@ -38,11 +38,11 @@ defmodule Sobelow.ExtensionTest do
 
     updated =
       Enum.reduce(@probes, File.read!(registry), fn {group, check, input}, source ->
-        opening = ~r/\{Sobelow\.#{group},\s*\[/
+        opening = ~r/\{:#{group},\s*\[/
         assert length(Regex.scan(opening, source)) == 1
 
         Regex.replace(opening, source, fn prefix ->
-          prefix <> "\n       {Sobelow.#{group}.#{check}, #{input}},"
+          prefix <> "\n       {:#{check}, #{input}},"
         end)
       end)
 

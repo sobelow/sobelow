@@ -14,7 +14,7 @@ defmodule Sobelow.Traversal.SendFile do
   @uid 21
   @finding_type "Traversal.SendFile: Directory Traversal in `send_file`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   alias Sobelow.Parse.Flow
 

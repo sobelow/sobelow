@@ -16,7 +16,7 @@ defmodule Sobelow.Config.HSTS do
   @finding_type "Config.HSTS: HSTS Not Enabled"
   @ignored_files ["runtime.exs"]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 

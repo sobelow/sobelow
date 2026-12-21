@@ -28,7 +28,7 @@ defmodule Sobelow.Config.CSRFRoute do
   @uid 4
   @finding_type "Config.CSRFRoute: CSRF via Action Reuse"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @state_changing_methods [:post, :put, :patch, :delete]
 

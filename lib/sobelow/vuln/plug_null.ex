@@ -14,7 +14,7 @@ defmodule Sobelow.Vuln.PlugNull do
   @uid 26
   @finding_type "Vuln.PlugNull: Known Vulnerable Dependency - Update Plug"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   # we could _probably_ remove some of these versions since if Sobelow is running,
   # it means there is a minimum version of Elixir on the system which the lower

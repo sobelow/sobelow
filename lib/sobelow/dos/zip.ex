@@ -36,7 +36,7 @@ defmodule Sobelow.DOS.Zip do
   @archive_calls [{:zip, :unzip, [1, 2]}, {:zip, :extract, [1, 2]}, {:zip, :foldl, [3]}]
   @handle_calls [{:zip, :zip_get, [1, 2]}]
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

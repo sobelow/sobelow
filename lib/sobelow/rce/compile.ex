@@ -25,7 +25,7 @@ defmodule Sobelow.RCE.Compile do
   @uid 43
   @finding_type "RCE.Compile: Code Execution in Compilation or Loading"
   @file_functions [:compile_file, :require_file]
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

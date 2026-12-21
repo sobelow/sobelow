@@ -14,7 +14,7 @@ defmodule Sobelow.Traversal.SendDownload do
   @uid 20
   @finding_type "Traversal.SendDownload: Directory Traversal in `send_download`"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 

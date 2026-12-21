@@ -14,7 +14,7 @@ defmodule Sobelow.Vuln.Ecto do
   @uid 24
   @finding_type "Vuln.Ecto: Known Vulnerable Dependency - Update Ecto"
 
-  use Sobelow.Finding
+  use Sobelow.Finding.Definition
 
   @vuln_vsn ["2.2.0"]
 
