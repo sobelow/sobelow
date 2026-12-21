@@ -221,7 +221,9 @@ defmodule Sobelow.ETFLimitsTest do
 
   test "limits are validated and pinned across reports, tasks and concurrent scans",
        %{root: root, opts: opts} do
-    assert Map.take(Request.new!(opts), Limits.keys()) == Limits.defaults()
+    defaults = %{etf_depth: 5, etf_clauses: 12, etf_evaluations: 256, etf_branches: 256}
+    assert Limits.defaults() == defaults
+    assert Map.take(Request.new!(opts), Limits.keys()) == defaults
 
     for {key, cap} <- [etf_depth: 32, etf_clauses: 64, etf_evaluations: 4096, etf_branches: 4096] do
       assert Map.fetch!(Request.new!([{key, cap} | opts]), key) == cap

@@ -3,18 +3,16 @@ defmodule Sobelow.Parse.UncheckedTerms.Limits do
 
   alias Sobelow.Misc.BinToTerm
   alias Sobelow.{Parse, Scan}
+  alias Sobelow.Parse.UncheckedTerms.Budgets
 
-  # These are independent per-entry budgets. Keep an upper bound even when
-  # a host explicitly authorizes more work on a large call chain.
-  @defaults %{etf_depth: 5, etf_clauses: 12, etf_evaluations: 256, etf_branches: 256}
-  @ceilings %{etf_depth: 32, etf_clauses: 64, etf_evaluations: 4096, etf_branches: 4096}
-  @keys Map.keys(@defaults)
+  @defaults Budgets.defaults()
+  @keys Budgets.keys()
   @state {__MODULE__, :entry}
 
-  def defaults, do: @defaults
-  def keys, do: @keys
+  defdelegate defaults(), to: Budgets
+  defdelegate keys(), to: Budgets
   def switches, do: Enum.map(@keys, &{&1, :integer})
-  def valid?(key, value), do: is_integer(value) and value in 1..Map.fetch!(@ceilings, key)
+  defdelegate valid?(key, value), to: Budgets
 
   def inputs(request, inputs) do
     case Map.take(request, @keys) do

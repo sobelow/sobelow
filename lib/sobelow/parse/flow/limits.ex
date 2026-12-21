@@ -4,19 +4,8 @@ defmodule Sobelow.Parse.Flow.Limits do
   alias Sobelow.{Parse, Scan}
 
   @entry {__MODULE__, :entry}
-  @variants 8
-  @fields 128
-  @bounds %{
-    helper_calls: 256,
-    helper_depth: 12,
-    variants: @variants,
-    fields: @fields,
-    choice_fields: @variants * @fields,
-    field_depth: 12,
-    steps: 48
-  }
 
-  def bound(kind), do: Map.fetch!(@bounds, kind)
+  defdelegate bound(kind), to: Sobelow.Parse.Flow.Bounds, as: :fetch!
 
   def at(entry, body) do
     previous = Process.put(@entry, {entry.file, Parse.get_fun_line(entry.head)})

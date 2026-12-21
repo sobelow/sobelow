@@ -1,11 +1,11 @@
 defmodule Sobelow.Parse.Flow.Choices do
   @moduledoc false
 
-  alias Sobelow.Parse.Flow.Limits
+  alias Sobelow.Parse.Flow.{Bounds, Limits}
 
-  @fields Limits.bound(:fields)
-  @variants Limits.bound(:variants)
-  @storage Limits.bound(:choice_fields)
+  @fields Bounds.fetch!(:fields)
+  @variants Bounds.fetch!(:variants)
+  @storage Bounds.fetch!(:choice_fields)
 
   # Independent fields share the enclosing shape. Width and depth describe
   # a single possible value. Storage counts every retained field across all

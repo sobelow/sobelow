@@ -133,13 +133,17 @@ defmodule Sobelow.Parse.Metadata do
     {file, contexts, Map.take(metadata, [:tls_options?, :decoder?, :capture_limit])}
   end
 
-  @max_capture_arity Calls.max_capture_arity()
-  defp metadata_pre({:&, location, [{:/, _, [_, n]}]} = node, metadata)
-       when is_integer(n) and n > @max_capture_arity do
-    {node, %{metadata | capture_limit: metadata.capture_limit || location[:line]}}
+  defp metadata_pre({:&, location, [{:/, _, [_, n]}]} = node, metadata) when is_integer(n) do
+    if n > Calls.max_capture_arity() do
+      {node, %{metadata | capture_limit: metadata.capture_limit || location[:line]}}
+    else
+      collect_metadata(node, metadata)
+    end
   end
 
-  defp metadata_pre(node, metadata) do
+  defp metadata_pre(node, metadata), do: collect_metadata(node, metadata)
+
+  defp collect_metadata(node, metadata) do
     {_, file} = collect(node, metadata.file)
 
     metadata = %{
