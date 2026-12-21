@@ -33,9 +33,12 @@ defmodule Sobelow.XSS.SendResp do
   @doc false
   def confidence_policy(_finding), do: :ceiling
 
+  @doc "Send findings about response bodies to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     Finding.init(@finding_type, meta_file.filename, nil)
     |> Finding.multi_from_def(fun, parse_def(fun))
@@ -43,11 +46,14 @@ defmodule Sobelow.XSS.SendResp do
     |> Enum.reject(&nil_confidence?/1)
   end
 
+  @doc "Find dynamic bodies passed to `send_resp` before evaluating response headers."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 2, :send_resp, :Conn)
   end
 
   @doc false
+  @spec get_content_type(Macro.t()) :: Macro.t()
   def get_content_type({:put_resp_content_type, _, opts}), do: content_type_arg(opts)
   def get_content_type({{_, _, [_, :put_resp_content_type]}, _, opts}), do: content_type_arg(opts)
 
@@ -67,6 +73,7 @@ defmodule Sobelow.XSS.SendResp do
   defp content_type_arg(_), do: nil
 
   @doc false
+  @spec set_confidence(Sobelow.Finding.t()) :: Sobelow.Finding.t()
   def set_confidence(%Finding{} = finding) do
     {type, disposition} = response_headers(finding)
 
@@ -284,6 +291,7 @@ defmodule Sobelow.XSS.SendResp do
   end
 
   @doc false
+  @spec nil_confidence?(term()) :: boolean()
   def nil_confidence?(%Finding{confidence: nil}), do: true
   def nil_confidence?(_), do: false
 end

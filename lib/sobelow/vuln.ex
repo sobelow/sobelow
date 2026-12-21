@@ -31,6 +31,8 @@ defmodule Sobelow.Vuln do
   # only with `emit_warnings`; the tokenizer ignores options it doesn't know.
   @lockfile_parse_opts [emit_warnings: false, warn_on_unnecessary_quotes: false]
 
+  @doc "Run the selected dependency checks using the project's local version metadata."
+  @spec get_vulns(Path.t()) :: :ok
   def get_vulns(root) do
     allowed = Sobelow.allowed_checks(__MODULE__, @submodules)
 
@@ -43,6 +45,7 @@ defmodule Sobelow.Vuln do
   # Read only literal version metadata. Projects often have a committed lockfile
   # but no `deps/` tree (for example in source archives or CI before deps.get).
   # Parsing the lockfile as AST avoids executing code from the scanned project.
+  @spec dependency_version(Path.t(), String.t()) :: {Path.t(), String.t()} | nil
   def dependency_version(root, package) do
     Sobelow.Scan.fetch({:dependency_version, Path.expand(root), package}, fn ->
       read_dependency_version(root, package)
@@ -121,11 +124,28 @@ defmodule Sobelow.Vuln do
   defp lock_entry?({name, _}, package) when is_atom(name), do: Atom.to_string(name) == package
   defp lock_entry?(_entry, _package), do: false
 
+  @doc "Send a dependency finding to the legacy collector."
+  @spec print_finding(
+          Path.t(),
+          String.t() | Version.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: :ok
   def print_finding(file, vsn, package, detail, cve \\ "TBA", mod) do
     finding(file, vsn, package, detail, cve, mod) |> Print.add_finding()
   end
 
   @doc false
+  @spec finding(
+          Path.t(),
+          String.t() | Version.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: Sobelow.Finding.t()
   def finding(file, vsn, package, detail, cve, mod) do
     %Finding{
       type: "Vuln.#{mod}: Known Vulnerable Dependency - #{package} v#{vsn}",
@@ -137,6 +157,8 @@ defmodule Sobelow.Vuln do
     }
   end
 
+  @doc "Return the dependency category overview printed by the CLI."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

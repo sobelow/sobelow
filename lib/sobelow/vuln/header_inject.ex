@@ -21,9 +21,12 @@ defmodule Sobelow.Vuln.HeaderInject do
   # versions of Plug wouldn't support - will leave for now to reflect CVE
   @vuln_vsn ["<=1.3.4 and >=1.3.0", "<=1.2.4 and >=1.2.0", "<=1.1.8 and >=1.1.0", "<=1.0.5"]
 
+  @doc "Report a matching plug version through the legacy collector."
+  @spec run(Path.t()) :: :ok
   def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
     with {file, version} <- Vuln.dependency_version(root, "plug"),
          {:ok, version} <- Version.parse(version),

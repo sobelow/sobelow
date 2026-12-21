@@ -19,9 +19,12 @@ defmodule Sobelow.Config.CSWH do
   use Sobelow.Finding.Definition
   alias Sobelow.Config
 
+  @doc "Report WebSocket origin settings that merit review in an endpoint."
+  @spec run(Path.t()) :: :ok
   def run(endpoint), do: findings(endpoint) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(endpoint) do
     ast = Parse.ast(endpoint)
 
@@ -100,6 +103,8 @@ defmodule Sobelow.Config.CSWH do
     |> Enum.reject(&is_nil/1)
   end
 
+  @doc "Classify one socket declaration without a project-level origin override."
+  @spec check_socket(Macro.t()) :: {boolean(), :high | :low}
   def check_socket(socket), do: check_socket_with_default(socket, nil)
 
   defp check_socket_with_default({_, _, [_, _, options]}, default),

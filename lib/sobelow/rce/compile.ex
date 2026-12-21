@@ -27,9 +27,12 @@ defmodule Sobelow.RCE.Compile do
   @file_functions [:compile_file, :require_file]
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about runtime compilation to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -47,6 +50,8 @@ defmodule Sobelow.RCE.Compile do
 
   # Source APIs: input index 0; index 1 is only a diagnostic filename.
   # File APIs: filename index 0, relative root index 1.
+  @doc "Find dynamic source or quoted input passed to a runtime compiler."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

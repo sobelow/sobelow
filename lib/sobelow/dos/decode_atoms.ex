@@ -28,9 +28,12 @@ defmodule Sobelow.DOS.DecodeAtoms do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about decoder key conversions to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -39,6 +42,8 @@ defmodule Sobelow.DOS.DecodeAtoms do
   end
 
   # All supported decoders take (input, options): input index 0, options index 1.
+  @doc "Find dynamic inputs to decoders configured to create atoms from keys."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
     piped = fun |> Parse.get_pipe_funs() |> Enum.map(fn {:|>, _, [_, call]} -> call end)

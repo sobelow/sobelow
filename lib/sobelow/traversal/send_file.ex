@@ -18,9 +18,12 @@ defmodule Sobelow.Traversal.SendFile do
 
   alias Sobelow.Parse.Flow
 
+  @doc "Send findings about file responses to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -29,6 +32,8 @@ defmodule Sobelow.Traversal.SendFile do
   end
 
   ## send_file(conn, status, file, offset \\ 0, length \\ :all)
+  @doc "Find dynamic file paths in the third argument of `send_file`."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 2, :send_file, :Conn)
   end

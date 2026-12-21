@@ -13,6 +13,8 @@ defmodule Sobelow.XSS.ContentDisposition do
   \A(UTF-8|ISO-8859-1)''((?:[!#$&+.^_\x60|~0-9A-Za-z-]|%[0-9A-Fa-f]{2})*)\z
   """ix
 
+  @doc "Recognize an attachment only when its parameters are valid and names are unique."
+  @spec attachment?(term()) :: boolean()
   def attachment?(value) when is_binary(value) do
     case Regex.run(@attachment, value, capture: :all_but_first) do
       [parameters] -> parameters?(parameters, %{})

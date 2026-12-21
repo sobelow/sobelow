@@ -25,15 +25,19 @@ defmodule Sobelow.Config.WeakTLS do
   use Sobelow.Finding.Definition
   alias Sobelow.Config.TLSOptions
 
+  @doc "Report calls selecting obsolete TLS protocol versions."
+  @spec run(Path.t(), [String.t()], [map()]) :: :ok
   def run(dir_path, configs, files),
     do: findings(dir_path, configs, files) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t(), [String.t()], [map()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs, files) do
     TLSOptions.findings(__MODULE__, @finding_type, dir_path, configs, files)
   end
 
   @doc false
+  @spec parse_def(Macro.t(), MapSet.t()) :: [{Macro.t(), :high}]
   def parse_def(ast, skipped_functions \\ MapSet.new()) do
     ast
     |> Parse.tls_option_calls(&weak_versions?/2, skipped_functions)

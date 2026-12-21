@@ -30,14 +30,19 @@ defmodule Sobelow.Crypto.WeakCipher do
   ]
   use Sobelow.Finding.Definition
 
+  @doc "Send weak cipher findings to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     fun |> parse_def() |> Sobelow.Crypto.findings(fun, meta_file, @finding_type)
   end
 
   # All supported APIs take the cipher at index 0.
+  @doc "Collect recognized weak cipher literals with their call and confidence."
+  @spec parse_def(Macro.t()) :: [{Macro.t(), atom() | String.t(), Sobelow.Finding.confidence()}]
   def parse_def(fun) do
     for {call, _, [algorithm | _]} <- Parse.calls_with_args(fun, @calls),
         confidence <- [confidence(algorithm)],

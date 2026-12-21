@@ -51,9 +51,12 @@ defmodule Sobelow.Misc.BinToTerm do
   @doc false
   def confidence_policy(_finding), do: :rule
 
+  @doc "Send findings about external term decoding to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     piped = piped_calls(fun)
 
@@ -67,6 +70,7 @@ defmodule Sobelow.Misc.BinToTerm do
   end
 
   @doc false
+  @spec project_findings([map()]) :: [Sobelow.Finding.t()]
   def project_findings(files) do
     files
     |> Parse.UncheckedTerms.project_handoffs()
@@ -116,6 +120,8 @@ defmodule Sobelow.Misc.BinToTerm do
   end
 
   # Both decoders take (binary, options): input index 0, options index 1.
+  @doc "Collect Erlang decodes and Plug decodes without a recognized safe option."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {erlang, params, declaration} =
       Parse.get_erlang_fun_vars_and_meta(fun, 0, :binary_to_term, :erlang)

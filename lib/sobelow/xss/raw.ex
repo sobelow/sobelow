@@ -26,18 +26,23 @@ defmodule Sobelow.XSS.Raw do
   # Preserve each expression as the original source for historical hashes.
   # Other render checks may inspect the full template AST instead.
   @doc false
+  @spec run(map()) :: :ok
   def run(meta_file), do: findings(meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(map()) :: [Sobelow.Finding.t()]
   def findings(meta_file) do
     Enum.flat_map(meta_file.raw, &findings([&1], meta_file, nil, nil))
   end
 
+  @doc "Report direct raw output and any template assignments linked to this controller."
+  @spec run(Macro.t(), map(), Path.t() | nil, String.t() | nil) :: :ok
   def run(fun, meta_file, root, controller) do
     findings(fun, meta_file, root, controller) |> Print.add_findings(__MODULE__)
   end
 
   @doc false
+  @spec findings(Macro.t(), map(), Path.t() | nil, String.t() | nil) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file, _, nil), do: direct(fun, meta_file)
 
   def findings(fun, meta_file, _web_root, controller) do
@@ -162,6 +167,8 @@ defmodule Sobelow.XSS.Raw do
     end
   end
 
+  @doc "Pair each render call with its assignments, accounting for piped connections."
+  @spec parse_render_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_render_def(fun) do
     {params, {fun_name, line_no}} = Parse.get_fun_declaration(fun)
 
@@ -182,6 +189,8 @@ defmodule Sobelow.XSS.Raw do
     {vars ++ pipevars, params, {fun_name, line_no}}
   end
 
+  @doc "Combine raw calls in ordinary code with raw expressions inside inline HEEx."
+  @spec parse_raw_def(Macro.t(), Path.t()) :: Sobelow.Finding.definition()
   def parse_raw_def(fun, file \\ "inline HEEx") do
     raw_findings(fun, Parse.get_heex_raw_funs(fun, file))
   end

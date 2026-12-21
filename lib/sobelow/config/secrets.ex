@@ -22,9 +22,12 @@ defmodule Sobelow.Config.Secrets do
 
   use Sobelow.Finding.Definition
 
+  @doc "Report hardcoded settings with secret or password keys."
+  @spec run(Path.t(), [String.t()]) :: :ok
   def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t(), [String.t()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs) do
     Enum.flat_map(configs, fn conf ->
       path = dir_path <> conf
@@ -47,6 +50,8 @@ defmodule Sobelow.Config.Secrets do
     end)
   end
 
+  @doc "Recognize a string wrapped in the dollar-brace environment placeholder syntax."
+  @spec env_var?(term()) :: boolean()
   def env_var?("${" <> rest) do
     String.ends_with?(rest, "}")
   end

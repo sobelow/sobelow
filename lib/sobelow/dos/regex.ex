@@ -42,9 +42,12 @@ defmodule Sobelow.DOS.Regex do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about dynamic regular expressions to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -57,6 +60,8 @@ defmodule Sobelow.DOS.Regex do
   end
 
   # compile(pattern, options): pattern at index 0, not matching subject/options.
+  @doc "Identify pattern fragments that reach a regex compiler without escaping."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

@@ -8,14 +8,20 @@ defmodule Sobelow.Finding.Definition do
       alias Sobelow.Print
       alias Sobelow.Utils
 
+      @doc "Return the rule help used by the CLI and SARIF."
+      @spec details() :: String.t()
       def details do
         @moduledoc
       end
 
+      @doc "Return the stable SARIF identifier derived from this rule's numeric UID."
+      @spec id() :: String.t()
       def id do
         "SBLW" <> String.pad_leading("#{@uid}", 3, "0")
       end
 
+      @doc "Build the SARIF rule descriptor from the finding type and help text."
+      @spec rule() :: map()
       def rule do
         [name, description] = String.split(@finding_type, ":", parts: 2)
 

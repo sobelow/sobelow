@@ -21,9 +21,12 @@ defmodule Sobelow.DOS.BinToAtom do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about binary-to-atom conversions to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -31,6 +34,8 @@ defmodule Sobelow.DOS.BinToAtom do
     |> Finding.multi_from_def(fun, parse_def(fun))
   end
 
+  @doc "Collect dynamic atom creation through Erlang calls and atom-producing sigils."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {calls, params, declaration} =
       Parse.get_erlang_fun_vars_and_meta(fun, 0, :binary_to_atom, :erlang)

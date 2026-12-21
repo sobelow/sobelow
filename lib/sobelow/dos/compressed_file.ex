@@ -34,9 +34,12 @@ defmodule Sobelow.DOS.CompressedFile do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about compressed file reads to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -48,6 +51,8 @@ defmodule Sobelow.DOS.CompressedFile do
     end)
   end
 
+  @doc "Find dynamic paths opened with transparent decompression."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
     {Parse.compressed_file_findings(fun), params, declaration}

@@ -36,9 +36,12 @@ defmodule Sobelow.Crypto.WeakHash do
   ]
   use Sobelow.Finding.Definition
 
+  @doc "Send weak hash findings to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     legacy = if meta_file.controller?, do: :medium, else: :low
     fun |> parse_def(legacy) |> Sobelow.Crypto.findings(fun, meta_file, @finding_type)
@@ -47,6 +50,10 @@ defmodule Sobelow.Crypto.WeakHash do
   # hash(algorithm, data), md5(data), hmac(algorithm, key, data);
   # mac(type, algorithm, key, data). Streaming initializers inspect algorithms only.
   # `legacy` is the confidence for legacy hashes, which depends on the module.
+  @doc "Classify hash and MAC calls using the supplied confidence for legacy digests."
+  @spec parse_def(Macro.t(), Sobelow.Finding.confidence()) :: [
+          {Macro.t(), atom() | String.t(), Sobelow.Finding.confidence()}
+        ]
   def parse_def(fun, legacy \\ :low) do
     for {call, name, args} <- Parse.calls_with_args(fun, @calls),
         {reason, confidence} <- [classify(name, args, legacy)],

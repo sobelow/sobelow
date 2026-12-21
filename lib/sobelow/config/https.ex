@@ -20,9 +20,12 @@ defmodule Sobelow.Config.HTTPS do
 
   use Sobelow.Finding.Definition
 
+  @doc "Report projects whose effective endpoint settings may allow unencrypted HTTP."
+  @spec run(Path.t(), [String.t()]) :: :ok
   def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t(), [String.t()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs) do
     path = dir_path <> "prod.exs"
 

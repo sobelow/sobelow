@@ -21,9 +21,12 @@ defmodule Sobelow.RCE.CodeModule do
   use Sobelow.Finding.Definition
   @code_funs [:eval_string, :eval_file, :eval_quoted]
 
+  @doc "Send findings about Code evaluation to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -34,6 +37,8 @@ defmodule Sobelow.RCE.CodeModule do
     end)
   end
 
+  @doc "Find dynamic first arguments to the selected `Code` function."
+  @spec parse_def(Macro.t(), atom()) :: Sobelow.Finding.definition()
   def parse_def(fun, code_fun) do
     Parse.get_fun_vars_and_meta(fun, 0, code_fun, [:Code])
   end

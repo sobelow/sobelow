@@ -28,5 +28,7 @@ defmodule Sobelow.Misc.FilePath do
       $ mix sobelow -i Misc.FilePath
   """
 
+  @doc "Explain the historical FilePath check and why it is no longer active."
+  @spec details() :: String.t()
   def details, do: @moduledoc
 end

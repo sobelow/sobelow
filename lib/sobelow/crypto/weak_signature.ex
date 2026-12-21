@@ -28,14 +28,19 @@ defmodule Sobelow.Crypto.WeakSignature do
   ]
   use Sobelow.Finding.Definition
 
+  @doc "Send weak signature findings to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     fun |> parse_def() |> Sobelow.Crypto.findings(fun, meta_file, @finding_type)
   end
 
   # Every supported API takes the digest at index 1.
+  @doc "Return signing calls with a literal MD5 or SHA-1 digest and their confidence."
+  @spec parse_def(Macro.t()) :: [{Macro.t(), atom() | String.t(), Sobelow.Finding.confidence()}]
   def parse_def(fun) do
     for {call, _, [_, digest | _]} <- Parse.calls_with_args(fun, @calls),
         digest in [:md5, :sha],
