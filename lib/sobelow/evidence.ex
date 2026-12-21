@@ -3,6 +3,8 @@ defmodule Sobelow.Evidence do
   alias Sobelow.{Lexical, Registry}
   alias Sobelow.Parse.{Calls, Flow}
 
+  @doc "Classify the initial evidence by the rule's registered input."
+  @spec basis(module()) :: :dependency_version | :template_expression | :rule | :configuration
   def basis(rule) do
     case Registry.input(rule) do
       :dependency -> :dependency_version
@@ -14,6 +16,9 @@ defmodule Sobelow.Evidence do
 
   # A render assignment is a useful link, but is not itself proof that the
   # value originated at a request. Keep that separate from request paths.
+  @doc "Attach argument paths and apply the rule’s confidence policy to the available evidence."
+  @spec grade(Sobelow.Finding.t(), Macro.t(), map(), :infer | :ceiling | :rule | nil) ::
+          Sobelow.Finding.t()
   def grade(finding, fun, meta, policy \\ nil)
 
   def grade(%{attributes: %{template: _}} = finding, _, _, _),

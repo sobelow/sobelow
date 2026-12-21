@@ -5,8 +5,11 @@ defmodule Sobelow.Parse.Flow.Limits do
 
   @entry {__MODULE__, :entry}
 
+  @spec bound(atom()) :: pos_integer()
   defdelegate bound(kind), to: Sobelow.Parse.Flow.Bounds, as: :fetch!
 
+  @doc "Attribute limit diagnostics to this entry for the duration of the callback."
+  @spec at(map(), (-> result)) :: result when result: term()
   def at(entry, body) do
     previous = Process.put(@entry, {entry.file, Parse.get_fun_line(entry.head)})
 
@@ -17,6 +20,8 @@ defmodule Sobelow.Parse.Flow.Limits do
     end
   end
 
+  @doc "Report the operation and attempted number of alternatives when a join overflows."
+  @spec variants(atom(), non_neg_integer()) :: true | nil
   def variants(operation, attempted) do
     report(
       :variants,
@@ -25,6 +30,8 @@ defmodule Sobelow.Parse.Flow.Limits do
     )
   end
 
+  @doc "Record a loss of precision for a named bound during an isolated scan."
+  @spec reached(atom()) :: true | nil
   def reached(kind), do: report(kind, %{}, "")
 
   # Report the first loss of precision once per entry and bound. A later

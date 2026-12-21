@@ -5,6 +5,9 @@ defmodule Sobelow.Parse.Flow.Branches do
 
   # Evaluate each possible arm with its own bindings. The expression returns
   # alternatives, while bindings introduced inside a clause stay inside it.
+  @doc "Evaluate matching clause arms while keeping branch bindings local."
+  @spec clauses([Macro.t()], Value.t(), Pattern.env(), Eval.context(), Eval.state(), atom()) ::
+          Eval.result()
   def clauses(clauses, subject, env, ctx, st, kind) do
     {_, results, st} =
       Enum.reduce(clauses, {subject, [], st}, fn
@@ -27,6 +30,16 @@ defmodule Sobelow.Parse.Flow.Branches do
     {Value.union(Enum.reverse(results), kind), env, st}
   end
 
+  @doc "Evaluate the branches allowed by the known condition values."
+  @spec conditional(
+          :if | :unless,
+          Macro.t(),
+          keyword(),
+          Macro.t(),
+          Pattern.env(),
+          Eval.context(),
+          Eval.state()
+        ) :: Eval.result()
   def conditional(kind, cond_ast, opts, node, env, ctx, st) do
     {condition, env, st} = Eval.eval(cond_ast, env, ctx, st)
 
@@ -60,6 +73,16 @@ defmodule Sobelow.Parse.Flow.Branches do
   defp truth(%{[] => tag}) when tag in [:map, :open_map, :socket], do: true
   defp truth(_), do: :unknown
 
+  @doc "Follow short-circuit semantics and retain possible left operand results."
+  @spec boolean(
+          :and | :or | :&& | :||,
+          Macro.t(),
+          Macro.t(),
+          Macro.t(),
+          Pattern.env(),
+          Eval.context(),
+          Eval.state()
+        ) :: Eval.result()
   def boolean(kind, left, right, node, env, ctx, st) do
     {lhs, env, st} = Eval.eval(left, env, ctx, st)
 
@@ -96,6 +119,11 @@ defmodule Sobelow.Parse.Flow.Branches do
   defp short_result(:&&, _), do: Value.union([Value.literal(false), Value.literal(nil)])
   defp short_result(:||, shape), do: [shape]
 
+  @doc """
+  Track successful matches and unmatched values through a with expression and its else arms.
+  """
+  @spec with_expr([Macro.t()], Macro.t(), Pattern.env(), Eval.context(), Eval.state()) ::
+          Eval.result()
   def with_expr(args, node, env, ctx, st) do
     {clauses, tail} = Enum.split(args, -1)
 
