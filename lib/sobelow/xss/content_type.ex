@@ -26,9 +26,12 @@ defmodule Sobelow.XSS.ContentType do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about response content types to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -37,6 +40,8 @@ defmodule Sobelow.XSS.ContentType do
   end
 
   ## put_resp_content_type(conn, content_type, charset \\ "utf-8")
+  @doc "Find dynamic media types passed to the response content type setter."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 1, :put_resp_content_type, :Conn)
   end

@@ -16,9 +16,12 @@ defmodule Sobelow.RCE.EEx do
   use Sobelow.Finding.Definition
   @eex_funs [:eval_string, :eval_file]
 
+  @doc "Send findings about EEx evaluation to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -29,6 +32,8 @@ defmodule Sobelow.RCE.EEx do
     end)
   end
 
+  @doc "Find dynamic template arguments to the selected `EEx` function."
+  @spec parse_def(Macro.t(), atom()) :: Sobelow.Finding.definition()
   def parse_def(fun, eex_fun) do
     Parse.get_fun_vars_and_meta(fun, 0, eex_fun, [:EEx])
   end

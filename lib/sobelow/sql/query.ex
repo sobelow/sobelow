@@ -26,9 +26,12 @@ defmodule Sobelow.SQL.Query do
 
   alias Sobelow.Parse.Flow
 
+  @doc "Send SQL and repository query findings to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -58,10 +61,17 @@ defmodule Sobelow.SQL.Query do
   end
 
   ## query(repo, sql, params \\ [], opts \\ [])
+  @doc """
+  Check the statement after the adapter's connection argument, including imports when
+  requested.
+  """
+  @spec parse_sql_def(Macro.t(), atom(), boolean()) :: Sobelow.Finding.definition()
   def parse_sql_def(fun, type, unqualified? \\ false) do
     Parse.get_fun_vars_and_meta(fun, 1, type, module(:SQL, unqualified?))
   end
 
+  @doc "Check the first argument of repository queries, including imports when requested."
+  @spec parse_repo_query_def(Macro.t(), atom(), boolean()) :: Sobelow.Finding.definition()
   def parse_repo_query_def(fun, type, unqualified? \\ false) do
     Parse.get_fun_vars_and_meta(fun, 0, type, module(:Repo, unqualified?))
   end

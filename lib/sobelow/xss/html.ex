@@ -14,9 +14,12 @@ defmodule Sobelow.XSS.HTML do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about HTML responses to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -24,6 +27,8 @@ defmodule Sobelow.XSS.HTML do
     |> Finding.multi_from_def(fun, parse_def(fun))
   end
 
+  @doc "Find dynamic bodies passed to the controller HTML helper."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 1, :html, :Controller)
   end

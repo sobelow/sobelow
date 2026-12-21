@@ -45,9 +45,12 @@ defmodule Sobelow.Config.CSP do
 
   use Sobelow.Finding.Definition
 
+  @doc "Report missing content security policies in router pipelines."
+  @spec run(Path.t()) :: :ok
   def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do
     meta_file = Parse.ast(router) |> Parse.get_meta_funs()
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
@@ -57,6 +60,9 @@ defmodule Sobelow.Config.CSP do
     end)
   end
 
+  @doc "Return the decision, confidence, header plug and original pipeline for a CSP check."
+  @spec check_vuln_pipeline(Macro.t(), map()) ::
+          {boolean(), Sobelow.Finding.confidence(), Macro.t(), Macro.t()}
   def check_vuln_pipeline({:pipeline, _, [_name, [do: block]]} = pipeline, meta_file) do
     {vuln?, conf, plug} =
       Config.get_plug_list(block)

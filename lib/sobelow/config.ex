@@ -39,6 +39,10 @@ defmodule Sobelow.Config do
   use Sobelow.FindingType
   @skip_files ["dev.exs", "test.exs", "dev.secret.exs", "test.secret.exs"]
 
+  @doc """
+  Run each selected configuration check on its routers, endpoints, settings or source files.
+  """
+  @spec fetch(Path.t(), [Path.t()], [Path.t()], [map()]) :: :ok
   def fetch(root, router, endpoints, files \\ []) do
     __MODULE__
     |> Sobelow.allowed_checks(@submodules)
@@ -47,6 +51,7 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec inputs([module()], Path.t(), [Path.t()], [Path.t()], [map()]) :: [{module(), list()}]
   def inputs(allowed, root, router, endpoints, files) do
     ignored_files = Sobelow.get_env(:ignored_files) || []
 
@@ -112,6 +117,8 @@ defmodule Sobelow.Config do
     end
   end
 
+  @doc "Return matching configuration entries or an empty list for a missing file."
+  @spec get_configs_by_file(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
   def get_configs_by_file(secret, file) do
     if Inputs.exists?(file) do
       get_configs(secret, file)
@@ -122,12 +129,16 @@ defmodule Sobelow.Config do
 
   # Config utils
 
+  @doc "List the router pipelines, including those with skip annotations."
+  @spec get_pipelines(Path.t()) :: [Macro.t()]
   def get_pipelines(filepath) do
     filepath
     |> get_pipelines_with_skips()
     |> Enum.map(fn {pipeline, _skips} -> pipeline end)
   end
 
+  @doc "Keep pipelines eligible for this check after category and rule skips."
+  @spec get_unskipped_pipelines(Path.t(), module()) :: [Macro.t()]
   def get_unskipped_pipelines(filepath, check_mod) do
     filepath
     |> get_pipelines_with_skips()
@@ -136,6 +147,8 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec pipeline_findings(Path.t(), module(), (Macro.t() -> Sobelow.Finding.t() | nil | false)) ::
+          [Sobelow.Finding.t()]
   def pipeline_findings(filepath, check, evaluate) do
     for {pipeline, skips} <- get_pipelines_with_skips(filepath),
         result = evaluate.(pipeline) do
@@ -144,6 +157,7 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec get_pipelines_with_skips(Path.t()) :: [{Macro.t(), [String.t()]}]
   def get_pipelines_with_skips(filepath) do
     Sobelow.Scan.fetch({:pipelines, Path.expand(filepath), Sobelow.get_env(:skip)}, fn ->
       filepath |> Parse.ast() |> Parse.get_pipelines_with_skips()
@@ -161,6 +175,8 @@ defmodule Sobelow.Config do
       end)
   end
 
+  @doc "Select direct plug declarations from a pipeline body."
+  @spec get_plug_list(Macro.t()) :: [Macro.t()]
   def get_plug_list(block) do
     case block do
       {:__block__, _, list} -> list
@@ -173,6 +189,11 @@ defmodule Sobelow.Config do
     end)
   end
 
+  @doc """
+  Check whether a session pipeline lacks CSRF protection or an HTML pipeline lacks secure
+  headers.
+  """
+  @spec vuln_pipeline?(Macro.t(), :csrf | :headers) :: boolean()
   def vuln_pipeline?({:pipeline, _, [_name, [do: block]]}, :csrf) do
     plugs = get_plug_list(block)
     has_csrf? = Enum.any?(plugs, &plug?(&1, :protect_from_forgery))
@@ -192,25 +213,37 @@ defmodule Sobelow.Config do
       end)
   end
 
+  @doc "Read an accepts declaration, expanding a literal word sigil when present."
+  @spec get_plug_accepts(Macro.t()) :: Macro.t()
   def get_plug_accepts({:plug, _, [:accepts, {:sigil_w, _, opts}]}), do: parse_accepts(opts)
   def get_plug_accepts({:plug, _, [:accepts, accepts]}), do: accepts
   def get_plug_accepts(_), do: []
 
+  @doc "Split a literal accepts sigil into formats. Dynamic expressions yield an empty list."
+  @spec parse_accepts(Macro.t()) :: [String.t()]
   def parse_accepts([{:<<>>, _, [accepts]}, []]) when is_binary(accepts),
     do: String.split(accepts)
 
   def parse_accepts(_), do: []
 
+  @doc "Match a plug declaration by name with or without options."
+  @spec plug?(Macro.t(), atom()) :: boolean()
   def plug?({:plug, _, [type]}, type), do: true
   def plug?({:plug, _, [type, _]}, type), do: true
   def plug?(_, _), do: false
 
+  @doc """
+  Search configuration key names by substring, reserving secret_key_base for the exact check.
+  """
+  @spec get_fuzzy_configs(String.t(), Path.t()) :: [{Macro.t(), keyword()}]
   def get_fuzzy_configs(key, filepath) do
     ast = Parse.ast(filepath)
     {_, acc} = Macro.prewalk(ast, [], &extract_fuzzy_configs(&1, &2, key))
     acc
   end
 
+  @doc "Pair each matching config expression with the requested key and its quoted value."
+  @spec get_configs(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
   def get_configs(key, filepath) do
     ast = Parse.ast(filepath)
     {_, acc} = Macro.prewalk(ast, [], &extract_configs(&1, &2, key))
@@ -218,6 +251,7 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec effective_app_configs(Path.t()) :: [keyword()]
   def effective_app_configs(filepath) do
     filepath
     |> settings()
@@ -234,6 +268,7 @@ defmodule Sobelow.Config do
   defp unrelated_app_config?(_group), do: false
 
   @doc false
+  @spec effective_endpoint_config(atom(), Path.t(), [atom()]) :: {:ok, Macro.t()} | :error
   def effective_endpoint_config(key, filepath, endpoint_module) do
     if Inputs.regular?(filepath) do
       filepath
@@ -307,6 +342,7 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec setting_status(Macro.t()) :: :disabled | :enabled | :unknown
   def setting_status(value) when value in [false, nil], do: :disabled
   def setting_status(true), do: :enabled
 
@@ -317,6 +353,7 @@ defmodule Sobelow.Config do
   def setting_status(_), do: :unknown
 
   @doc false
+  @spec hsts_status(Macro.t()) :: :disabled | :enabled | :unknown
   def hsts_status(value) do
     case setting_status(value) do
       :enabled when is_list(value) ->
@@ -335,6 +372,7 @@ defmodule Sobelow.Config do
   # `https` and `force_ssl` apply to the application being scanned. A setting
   # for another OTP app or an unrelated named module must not satisfy them.
   # Keep the historical two-argument `config :app, key: value` form too.
+  @spec get_app_configs(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
   def get_app_configs(key, filepath) do
     ast = Parse.ast(filepath)
     {_, acc} = Macro.prewalk(ast, [], &extract_app_configs(&1, &2, key))
@@ -342,6 +380,7 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec get_endpoint_configs(atom(), Path.t(), [atom()]) :: [{Macro.t(), atom(), Macro.t()}]
   def get_endpoint_configs(key, filepath, endpoint_module) do
     if Inputs.regular?(filepath) do
       ast = Parse.ast(filepath)
@@ -403,9 +442,11 @@ defmodule Sobelow.Config do
   end
 
   @doc false
+  @spec enabled_config?({Macro.t(), atom(), Macro.t()}) :: boolean()
   def enabled_config?({_, _, value}), do: value not in [false, nil]
 
   @doc false
+  @spec hsts_enabled?({Macro.t(), atom(), Macro.t()}) :: boolean()
   def hsts_enabled?({_, _, value}) do
     enabled_config?({nil, nil, value}) and
       (not is_list(value) or
@@ -454,16 +495,22 @@ defmodule Sobelow.Config do
     |> Enum.reject(&is_nil/1)
   end
 
+  @doc "Read the last literal version attribute without evaluating the Mix project."
+  @spec get_version(Path.t()) :: String.t() | []
   def get_version(filepath) do
     ast = Parse.ast(filepath)
     {_, acc} = Macro.prewalk(ast, [], &get_version(&1, &2))
     acc
   end
 
+  @doc "Update the version accumulator when a module attribute contains a literal string."
+  @spec get_version(Macro.t(), String.t() | []) :: {Macro.t(), String.t() | []}
   def get_version({:@, _, nil} = ast, acc), do: {ast, acc}
   def get_version({:@, _, [{:version, _, [vsn]}]}, _acc) when is_binary(vsn), do: {vsn, vsn}
   def get_version(ast, acc), do: {ast, acc}
 
+  @doc "Return the CLI overview of configuration checks."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

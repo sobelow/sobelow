@@ -19,9 +19,12 @@ defmodule Sobelow.DOS.ModuleConcat do
   @finding_type "DOS.ModuleConcat: Atom Creation in Dynamic Module Names"
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about module name construction to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -30,6 +33,8 @@ defmodule Sobelow.DOS.ModuleConcat do
   end
 
   # concat(names) and concat(left, right): every argument contributes to the atom.
+  @doc "Collect distinct variables from either argument of a module concatenation."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

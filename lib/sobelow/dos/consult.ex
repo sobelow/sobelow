@@ -26,9 +26,12 @@ defmodule Sobelow.DOS.Consult do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about term file reads to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -42,6 +45,8 @@ defmodule Sobelow.DOS.Consult do
 
   # consult(filename): index 0.
   # path_consult(directories, filename): indexes 0 and 1 influence file selection.
+  @doc "Check the file and search path arguments to Erlang term readers."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 

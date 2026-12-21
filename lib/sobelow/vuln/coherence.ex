@@ -18,9 +18,12 @@ defmodule Sobelow.Vuln.Coherence do
 
   @vuln_vsn ["<=0.5.1"]
 
+  @doc "Report a matching coherence version through the legacy collector."
+  @spec run(Path.t()) :: :ok
   def run(root), do: findings(root) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
     with {file, version} <- Vuln.dependency_version(root, "coherence"),
          {:ok, version} <- Version.parse(version),

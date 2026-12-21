@@ -26,6 +26,8 @@ defmodule Sobelow.Traversal do
 
   use Sobelow.FindingType
 
+  @doc "Run the selected path traversal checks for one definition, respecting inline skips."
+  @spec get_vulns(Macro.t(), map(), Path.t() | nil, [module()]) :: :ok
   def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do
     allowed = Sobelow.allowed_checks(__MODULE__, @submodules, skip_mods)
 
@@ -34,6 +36,8 @@ defmodule Sobelow.Traversal do
     end)
   end
 
+  @doc "Return the category overview printed by the CLI."
+  @spec details() :: String.t()
   def details do
     @moduledoc
   end

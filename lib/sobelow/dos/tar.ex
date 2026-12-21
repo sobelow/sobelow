@@ -28,9 +28,12 @@ defmodule Sobelow.DOS.Tar do
 
   use Sobelow.Finding.Definition
 
+  @doc "Send findings about tar archive inputs to the legacy collector."
+  @spec run(Macro.t(), map()) :: :ok
   def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
 
   @doc false
+  @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
@@ -43,6 +46,8 @@ defmodule Sobelow.DOS.Tar do
   end
 
   # extract(archive, options): archive filename, {:binary, data} or handle at index 0.
+  @doc "Find dynamic archive inputs passed to Erlang tar extraction."
+  @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
     {params, declaration} = Parse.get_fun_declaration(fun)
 
