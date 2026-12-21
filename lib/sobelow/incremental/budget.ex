@@ -6,6 +6,9 @@ defmodule Sobelow.Incremental.Budget do
   # the retained set based on worker completion order.
   @priority %{checks: 0, flow: 1, metadata: 2, handoffs: 3, template: 3}
 
+  @doc "Retain artifacts in priority order and return the cache, byte size and eviction count."
+  @spec fit(Sobelow.Incremental.t(), non_neg_integer() | :infinity) ::
+          {Sobelow.Incremental.t() | nil, non_neg_integer(), non_neg_integer()}
   def fit(cache, limit) do
     bytes = :erlang.external_size(cache)
 
