@@ -30,10 +30,7 @@ defmodule SobelowTest.E2E.CompileTest do
 
     assert [] = scan("basic", ignored: ["RCE"]) |> findings_for("RCE.Compile")
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["RCE.Compile"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW043", else: "RCE.Compile")
-    end
+    assert_rule_formats("RCE.Compile", "SBLW043")
   end
 
   test "unrelated Code aliases and excluded imports remain unreported" do

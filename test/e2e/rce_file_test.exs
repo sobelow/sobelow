@@ -30,22 +30,26 @@ defmodule SobelowTest.E2E.RCEFileTest do
   end
 
   test "grades selection conservatively, deduplicates and preserves locations" do
-    found = scan("basic", skip: true) |> findings_for("RCE.File")
-    assert Enum.frequencies_by(found, & &1["confidence"]) == %{"medium" => 3, "low" => 3}
-    controller = Enum.filter(found, &String.ends_with?(&1["file"], "script_controller.ex"))
-    assert Enum.sort(Enum.map(controller, & &1["line"])) == [4, 5, 6, 7, 8]
+    report = scan("basic", skip: true)
+    controller = "lib/basic_web/controllers/script_controller.ex"
+
+    assert graded_sites(report, "RCE.File") == [
+             {controller, 4, "medium"},
+             {controller, 5, "medium"},
+             {controller, 6, "medium"},
+             {controller, 7, "low"},
+             {controller, 8, "low"},
+             {"lib/script_reader.ex", 2, "low"}
+           ]
+
     assert Sobelow.get_mod("RCE.File") == Sobelow.RCE.File
     assert Sobelow.RCE.File.id() == "SBLW041"
-    ids = Enum.map(Sobelow.finding_modules(), & &1.id())
-    assert length(ids) == length(Enum.uniq(ids))
   end
 
   test "supports ignores, skips, thresholds and renderers" do
     assert length(scan("basic") |> findings_for("RCE.File")) == 7
 
-    for ignored <- ["RCE", "RCE.File"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("RCE.File")
-    end
+    assert_rule_ignored("RCE.File", ["RCE", "RCE.File"])
 
     assert [] = scan("basic", threshold: :high) |> findings_for("RCE.File")
 

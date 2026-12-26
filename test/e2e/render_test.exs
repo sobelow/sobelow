@@ -66,17 +66,23 @@ defmodule Sobelow.RenderTest do
   end
 
   test "CLI reports partial coverage without dropping findings" do
+    sarif_run = fn ->
+      output = capture_io(fn -> Mix.Tasks.Sobelow.run(@args ++ ~w(--format sarif)) end)
+      [run] = Jason.decode!(output)["runs"]
+      run
+    end
+
+    assert [_ | _] = expected = sarif_run.()["results"]
     temp_fixture_file("basic", "lib/invalid.ex", "def invalid(")
 
     stderr =
       capture_io(:stderr, fn ->
-        sarif = capture_io(fn -> Mix.Tasks.Sobelow.run(@args ++ ~w(--format sarif)) end)
-        [run] = Jason.decode!(sarif)["runs"]
+        run = sarif_run.()
 
         assert [%{"executionSuccessful" => false, "toolExecutionNotifications" => [_]}] =
                  run["invocations"]
 
-        assert run["results"] != []
+        assert run["results"] == expected
       end)
 
     assert stderr =~ "invalid.ex"

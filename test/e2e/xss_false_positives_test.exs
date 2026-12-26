@@ -13,9 +13,7 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
       """)
 
     assert [%{"line" => 5, "variable" => "arg", "confidence" => "low"}] =
-             scan("basic")
-             |> findings_for("XSS.Raw")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+             in_file(scan("basic"), "XSS.Raw", path)
   end
 
   test "the reported JSON header pattern is clean while HTML responses still report" do
@@ -40,9 +38,7 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
       """)
 
     assert [%{"line" => 14, "variable" => "params", "confidence" => "high"}] =
-             scan("basic")
-             |> findings_for("XSS.SendResp")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+             in_file(scan("basic"), "XSS.SendResp", path)
   end
 
   test "custom imported setters cannot hide XSS in the full scan" do
@@ -60,10 +56,7 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
       end
       """)
 
-    assert [%{"line" => 8, "confidence" => "high"}] =
-             scan("basic")
-             |> findings_for("XSS.SendResp")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert [%{"line" => 8, "confidence" => "high"}] = in_file(scan("basic"), "XSS.SendResp", path)
   end
 
   test "active and unknown MIME types report while JSON with another header stays clean" do
@@ -77,10 +70,7 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("XSS.SendResp")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
+    results = in_file(scan("basic"), "XSS.SendResp", path)
 
     assert [%{"line" => 3, "confidence" => "high"}, %{"line" => 4, "confidence" => "low"}] =
              results
@@ -103,17 +93,9 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
 
     path = temp_fixture_file("basic", "lib/raw_controller.ex", source)
 
-    assert [%{"line" => 3, "confidence" => "high"}] =
-             scan("basic")
-             |> findings_for("XSS.Raw")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert [%{"line" => 3, "confidence" => "high"}] = in_file(scan("basic"), "XSS.Raw", path)
 
-    [actual] =
-      Sobelow.FindingLog.log()
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.map(&elem(&1, 1))
-      |> Enum.filter(&(&1.filename == path))
+    [actual] = logged_at(path)
 
     fun =
       source
@@ -129,6 +111,12 @@ defmodule SobelowTest.E2E.XSSFalsePositivesTest do
       |> Enum.map(&Sobelow.Finding.fetch_fingerprint/1)
 
     assert actual == expected
+
+    original =
+      source |> String.split("\n") |> Enum.at(2) |> Code.string_to_quoted!(line: 3, columns: true)
+
+    assert {:def, _, [_, [do: {:raw, _, _} = call]]} = original
+    assert_skip_fingerprints(actual, "XSS.Raw: XSS", call, "lib/raw_controller.ex", 3)
 
     temp_fixture_file("basic", ".sobelow-skips", "")
     scan_io("basic", mark_skip_all: true)

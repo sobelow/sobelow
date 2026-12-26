@@ -977,10 +977,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     assert stderr =~ "clause limit"
     assert stderr =~ "depth limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    assert [] = logged_at(decoder)
   end
 
   test "a default helper returning a literal module resolves without executing it" do
@@ -1074,10 +1071,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     assert stderr =~ "large_branch_parser.ex"
     assert stderr =~ "alternative limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    assert [] = logged_at(decoder)
   end
 
   test "with failure alternatives are bounded and warn for request-bearing values" do
@@ -1166,13 +1160,8 @@ defmodule SobelowTest.E2E.BinToTermTest do
     assert stderr =~ "branch_budget_parser.ex"
     assert stderr =~ "alternative limit"
 
-    assert [{_, finding, _}] =
-             Sobelow.FindingLog.log()
-             |> Map.values()
-             |> List.flatten()
-             |> Enum.filter(fn {_, finding, _} -> finding.filename == decoder end)
-
-    assert finding.vuln_line_no == 2
+    assert [%{vuln_line_no: 2, vuln_variable: variable}] = logged_at(decoder)
+    assert String.ends_with?(variable, "unchecked handoff at line 3")
   end
 
   test "an exhausted evaluation budget warns instead of silently dropping request provenance" do
@@ -1199,10 +1188,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     assert stderr =~ "budget_parser.ex"
     assert stderr =~ "evaluation limit"
 
-    refute Enum.any?(Sobelow.FindingLog.log() |> Map.values() |> List.flatten(), fn {_, finding,
-                                                                                     _} ->
-             finding.filename == decoder
-           end)
+    assert [] = logged_at(decoder)
   end
 
   test "recursive request helpers warn, without warning on untracked arguments" do
@@ -1267,13 +1253,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     assert stderr =~ "mixed_default_parser.ex"
     assert stderr =~ "nonliteral default"
 
-    assert [{_, finding, _}] =
-             Sobelow.FindingLog.log()
-             |> Map.values()
-             |> List.flatten()
-             |> Enum.filter(fn {_, finding, _} -> finding.filename == decoder end)
-
-    assert finding.vuln_line_no == 2
+    assert [%{vuln_line_no: 2}] = logged_at(decoder)
   end
 
   test "CLI details explain resource risk independently of decoder protections" do

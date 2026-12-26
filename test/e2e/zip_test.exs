@@ -124,7 +124,7 @@ defmodule SobelowTest.E2E.ZipTest do
              [{5, "medium", "archive"}, {6, "medium", "archive"}]
 
     {output, _} = scan_io("basic", only: ["DOS.Zip"], skip: true, format: "sarif")
-    assert output =~ "SBLW046"
+    assert_sarif_rule(output, "SBLW046")
   end
 
   test "supports only, category and check ignores, function skips and all output formats" do
@@ -136,17 +136,17 @@ defmodule SobelowTest.E2E.ZipTest do
     end
     """)
 
-    assert [_, _] = scan("basic", only: ["DOS.Zip"]) |> findings_for("DOS.Zip")
-    assert [_] = scan("basic", only: ["DOS.Zip"], skip: true) |> findings_for("DOS.Zip")
+    for {skip, expected} <- [{false, [2, 4]}, {true, [2]}] do
+      report = scan("basic", only: ["DOS.Zip"], skip: skip)
+      assert finding_modules(report) == ["DOS.Zip"]
 
-    for ignored <- ["DOS.Zip", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.Zip")
+      assert graded_sites(report, "DOS.Zip") ==
+               Enum.map(expected, &{"lib/archive_reader.ex", &1, "low"})
     end
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.Zip"], format: format, skip: true)
-      assert output =~ if(format == "sarif", do: "SBLW046", else: "DOS.Zip")
-    end
+    assert_rule_ignored("DOS.Zip", ["DOS.Zip", "DOS"])
+
+    assert_rule_formats("DOS.Zip", "SBLW046", skip: true)
 
     assert Sobelow.DOS.Zip.rule().name == "DOS.Zip"
     assert Sobelow.DOS.details() =~ "DOS.Zip"

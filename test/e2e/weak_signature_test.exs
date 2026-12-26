@@ -22,10 +22,7 @@ defmodule SobelowTest.E2E.WeakSignatureTest do
     assert Enum.all?(found, &(&1["confidence"] == "high"))
     assert [] = scan("basic", ignored: ["Crypto"]) |> findings_for("Crypto.WeakSignature")
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["Crypto.WeakSignature"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW044", else: "Crypto.WeakSignature")
-    end
+    assert_rule_formats("Crypto.WeakSignature", "SBLW044")
   end
 
   test "excluded signature imports do not match unrelated functions" do

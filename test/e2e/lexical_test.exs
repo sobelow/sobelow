@@ -13,12 +13,7 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("SQL.Query")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert Enum.map(results, & &1["line"]) == [4, 5, 6]
+    assert Enum.map(in_file(scan("basic"), "SQL.Query", path), & &1["line"]) == [4, 5, 6]
   end
 
   test "unrelated aliases, excluded arities and local imports stay in scope" do
@@ -40,12 +35,7 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("SQL.Query")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert Enum.map(results, & &1["line"]) == [7]
+    assert Enum.map(in_file(scan("basic"), "SQL.Query", path), & &1["line"]) == [7]
   end
 
   test "aliases for standard library sinks retain the original finding AST" do
@@ -84,9 +74,7 @@ defmodule Sobelow.LexicalTest do
       end
       ''')
 
-    assert scan("basic")
-           |> findings_for("Traversal.FileModule")
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert in_file(scan("basic"), "Traversal.FileModule", path)
            |> Enum.map(& &1["line"]) == [3, 8, 12, 14]
   end
 
@@ -105,12 +93,7 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("SQL.Query")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert Enum.map(results, & &1["line"]) == [6, 7]
+    assert Enum.map(in_file(scan("basic"), "SQL.Query", path), & &1["line"]) == [6, 7]
   end
 
   test "aliases for response connections are used by content type analysis" do
@@ -123,12 +106,7 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("XSS.SendResp")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert Enum.map(results, & &1["line"]) == [4]
+    assert Enum.map(in_file(scan("basic"), "XSS.SendResp", path), & &1["line"]) == [4]
   end
 
   test "unresolved import selectors remain low confidence without crashing" do
@@ -141,12 +119,7 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    results =
-      scan("basic")
-      |> findings_for("SQL.Query")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert [%{"confidence" => "low"}] = results
+    assert [%{"confidence" => "low"}] = in_file(scan("basic"), "SQL.Query", path)
   end
 
   test "renamed and imported function captures retain lexical sink resolution" do
@@ -171,9 +144,7 @@ defmodule Sobelow.LexicalTest do
           {"CI.System", [7]},
           {"SQL.Query", [8, 9]}
         ] do
-      assert report
-             |> findings_for(module)
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+      assert in_file(report, module, path)
              |> Enum.map(& &1["line"]) == lines
     end
   end
@@ -194,9 +165,7 @@ defmodule Sobelow.LexicalTest do
     report = scan("basic")
 
     for module <- ["Traversal.FileModule", "SQL.Query"] do
-      assert report
-             |> findings_for(module)
-             |> Enum.filter(&String.ends_with?(&1["file"], path)) == []
+      assert in_file(report, module, path) == []
     end
   end
 
@@ -230,10 +199,10 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
+    report = scan("basic")
+
     lines = fn module ->
-      scan("basic")
-      |> findings_for(module)
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
+      in_file(report, module, path)
       |> Enum.map(& &1["line"])
       |> Enum.sort()
     end
@@ -268,9 +237,7 @@ defmodule Sobelow.LexicalTest do
     report = scan("basic")
 
     for module <- ["CI.OS", "Misc.BinToTerm", "DOS.BinToAtom"] do
-      assert report
-             |> findings_for(module)
-             |> Enum.filter(&String.ends_with?(&1["file"], path)) == []
+      assert in_file(report, module, path) == []
     end
   end
 end

@@ -1,6 +1,6 @@
 defmodule Sobelow.AttachmentResponsesTest do
   use Sobelow.ScanCase, async: false
-  alias Sobelow.{Finding, FindingLog, Lexical}
+  alias Sobelow.{Finding, Lexical}
   alias Sobelow.XSS.SendResp
 
   @source """
@@ -26,12 +26,7 @@ defmodule Sobelow.AttachmentResponsesTest do
              |> Enum.filter(&(&1["file"] == path))
              |> Enum.sort_by(& &1["line"])
 
-    inline =
-      FindingLog.log()
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.map(&elem(&1, 1))
-      |> Enum.find(&(&1.filename == path and &1.fun_name == :inline))
+    inline = Enum.find(logged_at(path), &(&1.fun_name == :inline))
 
     fun =
       @source
@@ -46,6 +41,22 @@ defmodule Sobelow.AttachmentResponsesTest do
       |> Enum.map(&Finding.fetch_fingerprint/1)
 
     assert inline == expected
+
+    original =
+      @source
+      |> String.split("\n")
+      |> Enum.at(3)
+      |> Code.string_to_quoted!(line: 4, columns: true)
+
+    assert {:def, _, [_, [do: {:|>, _, [_, {:send_resp, _, _} = call]}]]} = original
+
+    assert_skip_fingerprints(
+      inline,
+      "XSS.SendResp: XSS in `send_resp`",
+      call,
+      "lib/basic_web/controllers/download_controller.ex",
+      4
+    )
 
     {sarif, _stderr} = scan_io("basic", only: ["XSS.SendResp"], format: "sarif")
     [run] = Jason.decode!(sarif)["runs"]
@@ -64,13 +75,7 @@ defmodule Sobelow.AttachmentResponsesTest do
       for format <- ["txt", "compact", "flycheck", "json", "sarif", "github", "quiet"] do
         scan_io("basic", only: ["XSS.SendResp"], format: format)
 
-        found =
-          FindingLog.log()
-          |> Map.values()
-          |> List.flatten()
-          |> Enum.map(&elem(&1, 1))
-          |> Enum.filter(&(&1.filename == path))
-
+        found = logged_at(path)
         assert Enum.sort(Enum.map(found, & &1.vuln_line_no)) == [4, 5, 6]
         found |> Enum.map(& &1.fingerprint) |> Enum.sort()
       end
