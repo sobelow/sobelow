@@ -57,31 +57,55 @@ def generate(root, profile, files=FILES):
     """)
 
 
+def measure_child(spawn, args, error):
+    """Return decoded output, per-child peak MiB and elapsed seconds before decoding."""
+    with TemporaryFile() as output:
+        actions = [(os.POSIX_SPAWN_DUP2, output.fileno(), 1)]
+        start = monotonic()
+        pid = spawn(args[0], args, os.environ, file_actions=actions)
+        _, status, usage = os.wait4(pid, 0)
+        seconds = monotonic() - start
+        if status:
+            raise RuntimeError(f"{error} {os.waitstatus_to_exitcode(status)}")
+        output.seek(0)
+        data = json.load(output)
+    mib = usage.ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
+    return data, mib, seconds
+
+
+def check_flow(finding):
+    def location(step):
+        return step["file"], step["line"]
+
+    sink = ("lib/store.ex", 3)
+    evidence = finding.get("evidence", {})
+    if (
+        finding["confidence"] != "high"
+        or finding["rule_id"] != "SBLW019"
+        or location(finding["location"]) != sink
+        or evidence.get("basis") != "request_path"
+        or not any(
+            path and location(path[0]) == ("lib/entry.ex", 4) and location(path[-1]) == sink
+            for path in evidence["paths"]
+        )
+    ):
+        raise RuntimeError("expected a high-confidence request path from Bench.Entry to Bench.Store")
+
+
 def measure(scanner, root):
     args = [
         scanner, "--private", "--strict", "--no-config", "--no-router",
         "--root", str(root), "--format", "json-v2",
     ]
-    # Use per-child resource usage, so a previous peak cannot mask a decrease.
-    with TemporaryFile() as output:
-        actions = [(os.POSIX_SPAWN_DUP2, output.fileno(), 1)]
-        start = monotonic()
-        pid = os.posix_spawn(scanner, args, os.environ, file_actions=actions)
-        _, status, usage = os.wait4(pid, 0)
-        seconds = monotonic() - start
-        if status:
-            raise RuntimeError(f"scanner exit {os.waitstatus_to_exitcode(status)}")
-        output.seek(0)
-        report = json.load(output)
+    report, mib, seconds = measure_child(os.posix_spawn, args, "scanner exit")
     if (
         report["status"] != "complete"
         or report["coverage"]["scanned"] != FILES + 2
         or report["diagnostics"]
         or len(report["findings"]) != 1
-        or report["findings"][0]["confidence"] != "high"
     ):
         raise RuntimeError("unexpected coverage, diagnostics or findings")
-    mib = usage.ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
+    check_flow(report["findings"][0])
     return report, mib, seconds
 
 

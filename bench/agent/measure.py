@@ -61,7 +61,8 @@ def measure(root, count, runs, mode, budget):
     start = perf_counter()
     with connect(root, mode, budget) as client:
         ready = elapsed(start)
-        assert client.call("changes")["counts"]["unchanged"] == count
+        warmup = client.call("changes")
+        assert warmup["counts"]["unchanged"] == count
         for i in range(runs):
             controller.write_text(source)
             edit(root, "callers" if i % 2 == 0 else "field")
@@ -94,6 +95,8 @@ def measure(root, count, runs, mode, budget):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("The agent benchmark requires enabled assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--copies", type=int, nargs="+", default=[40, 200])
     parser.add_argument("--runs", type=int, default=11)
