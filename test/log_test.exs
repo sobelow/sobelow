@@ -1,8 +1,7 @@
 defmodule SobelowTest.LogTest do
   use Sobelow.CoverageCase, async: false
 
-  # log_json_finding(line_no, filename, fun_name, var, severity, type)
-  test "Log JSON finding with function as function name" do
+  test "log_finding/2 preserves caller-supplied JSON fields" do
     output =
       Jason.decode!("""
       {

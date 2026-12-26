@@ -42,7 +42,7 @@ defmodule Sobelow.CompatibilityDifferenceTest do
 
   test "a successful legacy invocation can still report incomplete inputs" do
     valid = input([], [])
-    assert %{status: "reported", diagnostics: %{}} = Difference.reference_coverage(valid)
+    assert Difference.reference_coverage(valid) == %{status: "reported", diagnostics: %{}}
 
     notification = %{
       "descriptor" => %{"id" => "unparseable"},

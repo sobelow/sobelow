@@ -21,9 +21,10 @@ defmodule Sobelow.ParseDynamicInputsTest do
     ast = Code.string_to_quoted!("def run(inputs), do: Enum.map(inputs, &(&1 |> :os.cmd()))")
     [original] = Parse.get_erlang_aliased_funs_of_type(ast, :cmd, :os)
 
-    assert {[{^original, ["&1"]}], [:inputs], {:run, 1}} =
-             Parse.get_erlang_fun_vars_and_meta(ast, 0, :cmd, :os)
-
+    parse = fn -> Parse.get_erlang_fun_vars_and_meta(ast, 0, :cmd, :os) end
+    parsed = parse.()
+    assert {[{^original, ["&1"]}], [:inputs], {:run, 1}} = parsed
+    assert Sobelow.FunctionAnalysis.with_fun(ast, parse) == parsed
     assert Parse.extract_opts(Code.string_to_quoted!("&2")) == "&2"
   end
 
@@ -81,18 +82,5 @@ defmodule Sobelow.ParseDynamicInputsTest do
         end
       end
     end
-  end
-
-  test "cached traversal retains piped capture placeholders" do
-    ast = Code.string_to_quoted!("def run(inputs), do: Enum.map(inputs, &(&1 |> :os.cmd()))")
-
-    assert Sobelow.FunctionAnalysis.with_fun(ast, fn ->
-             Parse.get_erlang_fun_vars_and_meta(ast, 0, :cmd, :os)
-           end) == Parse.get_erlang_fun_vars_and_meta(ast, 0, :cmd, :os)
-
-    assert {[_], _, _} =
-             Sobelow.FunctionAnalysis.with_fun(ast, fn ->
-               Parse.get_erlang_fun_vars_and_meta(ast, 0, :cmd, :os)
-             end)
   end
 end

@@ -7,7 +7,8 @@ defmodule Sobelow.PropagationTest do
     {Code.string_to_quoted!(source, columns: true), file}
   end
 
-  defp project(sources), do: Propagation.index(sources)
+  @spec project(Path.t(), String.t()) :: Propagation.project()
+  defp project(file, code), do: Propagation.index([source(code, file)])
 
   defp run(project, module, fun, args, opts \\ []) do
     Propagation.run(project, {module, fun, length(args)}, args, opts)
@@ -15,7 +16,7 @@ defmodule Sobelow.PropagationTest do
 
   test "separates module identity and visibility while linking argument to return and consumer" do
     project =
-      project([
+      Propagation.index([
         source(
           """
           defmodule A do
@@ -54,21 +55,23 @@ defmodule Sobelow.PropagationTest do
 
   test "associates declaration defaults with each implementation clause, not other modules" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule Outer do
-            defmodule Inner do
-              def consume(value, marker \\ :public)
-              def consume(value, :public), do: Consumer.use(value)
-              def consume(value, _), do: :ok
-            end
-            def child(value), do: Inner.consume(value)
-          end
-          """,
-          "outer.ex"
-        )
-      ])
+      project("outer.ex", ~S"""
+      defmodule Outer do
+        defmodule Inner do
+          def consume(value, marker \\ :public)
+          def consume(value, :public), do: Consumer.use(value)
+          def consume(value, _), do: :ok
+        end
+        def child(value), do: Inner.consume(value)
+        def consume(value, _), do: value
+      end
+      """)
+
+    clauses = project.functions[{[:Outer, :Inner], :consume, 1}]
+    assert Enum.map(clauses, &elem(&1, 1)) == [[:public], [:public]]
+    assert Enum.any?(clauses, fn {entry, _, _} -> entry.body == {:ok, :ok} end)
+    assert [_] = project.functions[{[:Outer], :consume, 2}]
+    refute Map.has_key?(project.functions, {[:Outer], :consume, 1})
 
     found = run(project, [:Outer], :child, [{:source, :payload}])
     assert [{_node, [{:source, :payload}], %{module: [:Outer, :Inner]}}] = found.consumers
@@ -76,23 +79,18 @@ defmodule Sobelow.PropagationTest do
 
   test "alternatives retain aggregate shape and do not treat guards as sanitizers" do
     project =
-      project([
-        source(
-          """
-          defmodule Shape do
-            def consume(%{item: item} = whole) when is_integer(item) do
-              Consumer.checked(item)
-              Consumer.unchecked(whole)
-            end
-            def branch(value, choice) do
-              item = if choice, do: value, else: :fixed
-              Consumer.use(item)
-            end
-          end
-          """,
-          "shape.ex"
-        )
-      ])
+      project("shape.ex", """
+      defmodule Shape do
+        def consume(%{item: item} = whole) when is_integer(item) do
+          Consumer.checked(item)
+          Consumer.unchecked(whole)
+        end
+        def branch(value, choice) do
+          item = if choice, do: value, else: :fixed
+          Consumer.use(item)
+        end
+      end
+      """)
 
     found = run(project, [:Shape], :consume, [{:map, [item: {:source, :item}]}])
 
@@ -111,7 +109,7 @@ defmodule Sobelow.PropagationTest do
 
   test "resolved aliases, imports and bounded literal module alternatives follow only indexed calls" do
     project =
-      project([
+      Propagation.index([
         source(
           """
           defmodule ConsumerA do
@@ -143,39 +141,39 @@ defmodule Sobelow.PropagationTest do
 
     source = {:source, :payload}
     assert run(project, [:Caller], :imported, [source]).returns == [source]
+
     found = run(project, [:Caller], :dynamic, [source, nil])
+    assert found.returns == [source, {:unknown, [source]}]
+    assert [{node, [^source], %{module: [:ConsumerB]}}] = found.consumers
+    assert Macro.to_string(node) == "Consumer.finish(value)"
+    assert found.truncated == MapSet.new()
 
-    assert Enum.any?(found.consumers, fn {node, _, entry} ->
-             entry.module == [:ConsumerB] and Macro.to_string(node) == "Consumer.finish(value)"
-           end)
-
-    assert run(project, [:Caller], :unknown, [source, nil]).consumers != []
+    unknown = run(project, [:Caller], :unknown, [source, nil])
+    assert unknown.returns == [{:unknown, [source]}]
+    assert [{call, [^source], %{module: [:Caller]}}] = unknown.consumers
+    assert Macro.to_string(call) == "module.pass(value)"
+    assert unknown.truncated == MapSet.new([:dynamic_receiver])
   end
 
   test "normalizes alternatives, evaluates literal defaults and preserves protocol namespaces" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule Defaults do
-            def pair(value, count \\ 0, module \\ ConsumerA)
-            def pair(value, _count, _module), do: value
-            def forwarded(value), do: pair(value)
-            def branches(value), do: if(true, do: value, else: :ok)
-          end
-          defprotocol Gateway do
-            def handoff(value)
-          end
-          defmodule Gateway do
-            def handoff(value), do: value
-          end
-          defimpl Gateway, for: Integer do
-            def handoff(value), do: Consumer.ignore(value)
-          end
-          """,
-          "defaults.ex"
-        )
-      ])
+      project("defaults.ex", ~S"""
+      defmodule Defaults do
+        def pair(value, count \\ 0, module \\ ConsumerA)
+        def pair(value, _count, _module), do: value
+        def forwarded(value), do: pair(value)
+        def branches(value), do: if(true, do: value, else: :ok)
+      end
+      defprotocol Gateway do
+        def handoff(value)
+      end
+      defmodule Gateway do
+        def handoff(value), do: value
+      end
+      defimpl Gateway, for: Integer do
+        def handoff(value), do: Consumer.ignore(value)
+      end
+      """)
 
     source = {:source, :payload}
     assert run(project, [:Defaults], :forwarded, [source]).returns == [source]
@@ -185,17 +183,12 @@ defmodule Sobelow.PropagationTest do
 
   test "lists and tuples retain nested sources through pattern extraction" do
     project =
-      project([
-        source(
-          """
-          defmodule Shapes do
-            def construct(value), do: {[value], %{selected: value}}
-            def extract({[value], _rest}), do: Consumer.use(value)
-          end
-          """,
-          "shapes.ex"
-        )
-      ])
+      project("shapes.ex", """
+      defmodule Shapes do
+        def construct(value), do: {[value], %{selected: value}}
+        def extract({[value], _rest}), do: Consumer.use(value)
+      end
+      """)
 
     source = {:source, :payload}
 
@@ -208,21 +201,16 @@ defmodule Sobelow.PropagationTest do
 
   test "literal defaults use the declaration scope and produce normalized values" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule DefaultValues do
-            alias ConsumerA, as: Receiver
-            def forward(value, module \\ Receiver, shape \\ %{item: :fixed})
-            def forward(value, module, %{item: item}), do: module.pass({value, item})
-          end
-          defmodule ConsumerA do
-            def pass(value), do: Consumer.accept(value)
-          end
-          """,
-          "defaults.ex"
-        )
-      ])
+      project("defaults.ex", ~S"""
+      defmodule DefaultValues do
+        alias ConsumerA, as: Receiver
+        def forward(value, module \\ Receiver, shape \\ %{item: :fixed})
+        def forward(value, module, %{item: item}), do: module.pass({value, item})
+      end
+      defmodule ConsumerA do
+        def pass(value), do: Consumer.accept(value)
+      end
+      """)
 
     result = run(project, [:DefaultValues], :forward, [{:source, :payload}])
 
@@ -232,17 +220,12 @@ defmodule Sobelow.PropagationTest do
 
   test "nontrailing defaults align by position for each accepted call arity" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule MixedDefaults do
-            def pair(first \\ :first, middle, last \\ :last)
-            def pair(first, middle, last), do: Consumer.observe({first, middle, last})
-          end
-          """,
-          "mixed.ex"
-        )
-      ])
+      project("mixed.ex", ~S"""
+      defmodule MixedDefaults do
+        def pair(first \\ :first, middle, last \\ :last)
+        def pair(first, middle, last), do: Consumer.observe({first, middle, last})
+      end
+      """)
 
     source = {:source, :payload}
 
@@ -255,22 +238,17 @@ defmodule Sobelow.PropagationTest do
 
   test "a partially resolved module choice retains the unknown consumer and return" do
     project =
-      project([
-        source(
-          """
-          defmodule PublicHelper do
-            def pass(_value), do: :discarded
-          end
-          defmodule Selector do
-            def handoff(value, unknown) do
-              module = if value, do: PublicHelper, else: unknown
-              module.pass(value)
-            end
-          end
-          """,
-          "choices.ex"
-        )
-      ])
+      project("choices.ex", """
+      defmodule PublicHelper do
+        def pass(_value), do: :discarded
+      end
+      defmodule Selector do
+        def handoff(value, unknown) do
+          module = if value, do: PublicHelper, else: unknown
+          module.pass(value)
+        end
+      end
+      """)
 
     result = run(project, [:Selector], :handoff, [{:source, :payload}, nil])
     assert [{node, [{:source, :payload}], _}] = result.consumers
@@ -282,29 +260,23 @@ defmodule Sobelow.PropagationTest do
 
   test "local definitions take precedence over imports and private clauses stay private" do
     project =
-      project([
-        source(
-          """
-          defmodule Importer do
-            import Other, only: [use: 1]
-            def use(value), do: value
-            defp private(value), do: Consumer.private(value)
-            def direct(value), do: use(value)
-          end
-          defmodule Other do
-            def use(value), do: Consumer.imported(value)
-          end
-          defmodule Outsider do
-            def handoff(value), do: Importer.private(value)
-          end
-          """,
-          "visibility.ex"
-        )
-      ])
+      project("visibility.ex", """
+      defmodule Importer do
+        import Other, only: [use: 1]
+        def use(value), do: value
+        defp private(value), do: Consumer.private(value)
+        def direct(value), do: use(value)
+      end
+      defmodule Other do
+        def use(value), do: Consumer.imported(value)
+      end
+      defmodule Outsider do
+        def handoff(value), do: Importer.private(value)
+      end
+      """)
 
     source = {:source, :payload}
-    assert run(project, [:Importer], :direct, [source]).returns == [source]
-    assert run(project, [:Importer], :direct, [source]).consumers == []
+    assert %{returns: [^source], consumers: []} = run(project, [:Importer], :direct, [source])
     outside = run(project, [:Outsider], :handoff, [source])
     assert [{node, [^source], %{module: [:Outsider]}}] = outside.consumers
     assert Macro.to_string(node) == "Importer.private(value)"
@@ -312,62 +284,56 @@ defmodule Sobelow.PropagationTest do
 
   test "map updates and dynamic keys do not lose their source labels" do
     project =
-      project([
-        source(
-          """
-          defmodule Maps do
-            def update(map, value) do
-              modified = %{map | other: :fixed}
-              Consumer.observe(modified.selected)
-              Consumer.observe(%{value => :fixed})
-            end
-          end
-          """,
-          "maps.ex"
-        )
-      ])
+      project("maps.ex", """
+      defmodule Maps do
+        def update(map, value) do
+          modified = %{map | other: :fixed}
+          Consumer.observe(modified.selected)
+          Consumer.observe(%{value => :fixed})
+        end
+      end
+      """)
 
-    source = {:source, :payload}
-    found = run(project, [:Maps], :update, [{:map, [selected: source]}, source])
-    assert length(found.consumers) == 2
-    assert Enum.all?(found.consumers, fn {_, values, _} -> values != [nil] end)
+    selected = {:source, :selected}
+    key = {:source, :key}
+    found = run(project, [:Maps], :update, [{:map, [selected: selected]}, key])
+
+    assert Enum.map(found.consumers, &elem(&1, 1)) == [
+             [selected],
+             [{:map, [{{Propagation.Eval, :dynamic_key}, {:unknown, [key, :fixed]}}]}]
+           ]
   end
 
   test "branch limits keep late sources, and with failures remain possible" do
     project =
-      project([
-        source(
-          """
-          defmodule Branches do
-            def cap(value) do
-              case value do
-                0 -> :a
-                1 -> :b
-                2 -> :c
-                3 -> :d
-                4 -> :e
-                5 -> :f
-                6 -> :g
-                7 -> :h
-                8 -> :i
-                9 -> :j
-                10 -> :k
-                11 -> :l
-                12 -> value
-              end
-            end
-            def failure(value) do
-              with {:ok, _item} <- value do
-                :fixed
-              else
-                {:error, _reason} -> :handled
-              end
-            end
+      project("branches.ex", """
+      defmodule Branches do
+        def cap(value) do
+          case value do
+            0 -> :a
+            1 -> :b
+            2 -> :c
+            3 -> :d
+            4 -> :e
+            5 -> :f
+            6 -> :g
+            7 -> :h
+            8 -> :i
+            9 -> :j
+            10 -> :k
+            11 -> :l
+            12 -> value
           end
-          """,
-          "branches.ex"
-        )
-      ])
+        end
+        def failure(value) do
+          with {:ok, _item} <- value do
+            :fixed
+          else
+            {:error, _reason} -> :handled
+          end
+        end
+      end
+      """)
 
     source = {:source, :payload}
     branches = run(project, [:Branches], :cap, [source])
@@ -384,21 +350,16 @@ defmodule Sobelow.PropagationTest do
     clauses = for i <- 0..10, do: "#{i} -> :fixed_#{i}"
 
     project =
-      project([
-        source(
-          """
-          defmodule Limit do
-            def select(value) do
-              case value do
-                #{Enum.join(clauses, "\n")}
-                11 -> if(value, do: :extra, else: value)
-              end
-            end
+      project("limit.ex", """
+      defmodule Limit do
+        def select(value) do
+          case value do
+            #{Enum.join(clauses, "\n")}
+            11 -> if(value, do: :extra, else: value)
           end
-          """,
-          "limit.ex"
-        )
-      ])
+        end
+      end
+      """)
 
     source = {:source, :payload}
     found = run(project, [:Limit], :select, [source])
@@ -409,19 +370,14 @@ defmodule Sobelow.PropagationTest do
 
   test "unresolved paths and exhausted budgets remain explicit and do not imply safety" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule Bounds do
-            def recursive(value), do: recursive(value)
-            def other(value, module \\ dynamic())
-            def other(value, _module), do: Consumer.use(value)
-            def gate(value), do: if(value, do: Consumer.use(value))
-          end
-          """,
-          "bounds.ex"
-        )
-      ])
+      project("bounds.ex", ~S"""
+      defmodule Bounds do
+        def recursive(value), do: recursive(value)
+        def other(value, module \\ dynamic())
+        def other(value, _module), do: Consumer.use(value)
+        def gate(value), do: if(value, do: Consumer.use(value))
+      end
+      """)
 
     source = {:source, :payload}
 
@@ -441,18 +397,13 @@ defmodule Sobelow.PropagationTest do
 
   test "omits defaults on the right and reports omitted dynamic defaults through callers" do
     project =
-      project([
-        source(
-          ~S"""
-          defmodule Options do
-            def choose(first \\ external(), second \\ :two, last), do: {first, second, last}
-            def both(value), do: choose(value, :end)
-            def one(value), do: choose(value)
-          end
-          """,
-          "options.ex"
-        )
-      ])
+      project("options.ex", ~S"""
+      defmodule Options do
+        def choose(first \\ external(), second \\ :two, last), do: {first, second, last}
+        def both(value), do: choose(value, :end)
+        def one(value), do: choose(value)
+      end
+      """)
 
     value = {:source, :input}
     two = run(project, [:Options], :both, [value])
@@ -467,26 +418,21 @@ defmodule Sobelow.PropagationTest do
 
   test "nested definitions respect lexical order, root qualification and later aliases" do
     project =
-      project([
-        source(
-          """
-          defmodule Elixir.Root do
-            def deliver(value), do: value
-          end
-          defmodule Channel do
-            def before(value), do: Root.deliver(value)
-            defmodule Root do
-              def deliver(_), do: :nested
-            end
-            def after_alias(value), do: Root.deliver(value)
-            def explicit(value), do: Elixir.Root.deliver(value)
-            alias Elixir.Root, as: Root
-            def override_alias(value), do: Root.deliver(value)
-          end
-          """,
-          "channel.ex"
-        )
-      ])
+      project("channel.ex", """
+      defmodule Elixir.Root do
+        def deliver(value), do: value
+      end
+      defmodule Channel do
+        def before(value), do: Root.deliver(value)
+        defmodule Root do
+          def deliver(_), do: :nested
+        end
+        def after_alias(value), do: Root.deliver(value)
+        def explicit(value), do: Elixir.Root.deliver(value)
+        alias Elixir.Root, as: Root
+        def override_alias(value), do: Root.deliver(value)
+      end
+      """)
 
     value = {:source, :input}
 
@@ -499,20 +445,15 @@ defmodule Sobelow.PropagationTest do
 
   test "a literal receiver outside the project remains observable alongside an indexed choice" do
     project =
-      project([
-        source(
-          """
-          defmodule Router do
-            def drop(_), do: :gone
-            def send_to(value, flag) do
-              receiver = if flag, do: Router, else: External
-              value |> receiver.drop()
-            end
-          end
-          """,
-          "router.ex"
-        )
-      ])
+      project("router.ex", """
+      defmodule Router do
+        def drop(_), do: :gone
+        def send_to(value, flag) do
+          receiver = if flag, do: Router, else: External
+          value |> receiver.drop()
+        end
+      end
+      """)
 
     value = {:source, :input}
     result = run(project, [:Router], :send_to, [value, nil])
@@ -525,24 +466,19 @@ defmodule Sobelow.PropagationTest do
 
   test "extracts a guarded tuple through a pipe and handles with assignments and else bindings" do
     project =
-      project([
-        source(
-          """
-          defmodule Packet do
-            def forward(input) do
-              with {:ok, item, _} when is_binary(item) <- input,
-                   fields = %{"chosen" => item} do
-                fields["chosen"] |> deliver()
-              else
-                {:error, reason, _} -> Other.failed([reason])
-              end
-            end
-            defp deliver(item), do: Other.accept(item)
+      project("packet.ex", """
+      defmodule Packet do
+        def forward(input) do
+          with {:ok, item, _} when is_binary(item) <- input,
+               fields = %{"chosen" => item} do
+            fields["chosen"] |> deliver()
+          else
+            {:error, reason, _} -> Other.failed([reason])
           end
-          """,
-          "packet.ex"
-        )
-      ])
+        end
+        defp deliver(item), do: Other.accept(item)
+      end
+      """)
 
     value = {:source, :payload}
     result = run(project, [:Packet], :forward, [{:tuple, [:ok, value, :ignored]}])
@@ -555,29 +491,24 @@ defmodule Sobelow.PropagationTest do
 
   test "field selection preserves alternatives and opaque updates without inventing labels" do
     project =
-      project([
-        source(
-          """
-          defmodule Fields do
-            def select(v, option) do
-              data = if option, do: %{chosen: v, other: :fixed}, else: %{chosen: :fallback}
-              data.chosen
-            end
-            def missing(v), do: v.absent
-            def unknown(input, v) do
-              updated = %{input | chosen: v}
-              updated.chosen
-            end
-            def resolve(v) do
-              callback = Other.receiver()
-              callback.(v)
-              Other.receiver().process(v)
-            end
-          end
-          """,
-          "fields.ex"
-        )
-      ])
+      project("fields.ex", """
+      defmodule Fields do
+        def select(v, option) do
+          data = if option, do: %{chosen: v, other: :fixed}, else: %{chosen: :fallback}
+          data.chosen
+        end
+        def missing(v), do: v.absent
+        def unknown(input, v) do
+          updated = %{input | chosen: v}
+          updated.chosen
+        end
+        def resolve(v) do
+          callback = Other.receiver()
+          callback.(v)
+          Other.receiver().process(v)
+        end
+      end
+      """)
 
     value = {:source, :item}
     assert run(project, [:Fields], :select, [value, nil]).returns == [value, :fallback]
@@ -600,17 +531,12 @@ defmodule Sobelow.PropagationTest do
     receivers = for route <- routes, do: {:module, [String.to_atom(route)]}
 
     project =
-      project([
-        source(
-          """
-          #{Enum.join(helpers, "\n")}
-          defmodule Switch do
-            def call(module, value), do: module.process(value)
-          end
-          """,
-          "switch.ex"
-        )
-      ])
+      project("switch.ex", """
+      #{Enum.join(helpers, "\n")}
+      defmodule Switch do
+        def call(module, value), do: module.process(value)
+      end
+      """)
 
     value = {:source, :input}
     found = run(project, [:Switch], :call, [{:choices, receivers}, value])
@@ -621,17 +547,12 @@ defmodule Sobelow.PropagationTest do
 
   test "an earlier clause spending the budget cannot turn a later path into a clean result" do
     project =
-      project([
-        source(
-          """
-          defmodule Bound do
-            def handle(value), do: Consumer.observe(value)
-            def handle({:ok, _value}), do: if(true, do: :a, else: :b)
-          end
-          """,
-          "bound.ex"
-        )
-      ])
+      project("bound.ex", """
+      defmodule Bound do
+        def handle(value), do: Consumer.observe(value)
+        def handle({:ok, _value}), do: if(true, do: :a, else: :b)
+      end
+      """)
 
     value = {:source, :input}
     result = run(project, [:Bound], :handle, [value], max_work: 3)
@@ -642,17 +563,12 @@ defmodule Sobelow.PropagationTest do
 
   test "syntactically valid but incomplete macro forms keep possible inputs opaque" do
     project =
-      project([
-        source(
-          """
-          defmodule Incomplete do
-            def bad_with(value), do: with(value, do: value, else: :unexpected)
-            def bad_case(value), do: case(value, do: [:unexpected])
-          end
-          """,
-          "incomplete.ex"
-        )
-      ])
+      project("incomplete.ex", """
+      defmodule Incomplete do
+        def bad_with(value), do: with(value, do: value, else: :unexpected)
+        def bad_case(value), do: case(value, do: [:unexpected])
+      end
+      """)
 
     for fun <- [:bad_with, :bad_case] do
       value = {:source, :input}
@@ -665,38 +581,28 @@ defmodule Sobelow.PropagationTest do
 
   test "deferred expressions are not evidence of execution" do
     project =
-      project([
-        source(
-          """
-          defmodule Deferred do
-            def make(v) do
-              {fn -> Consumer.closure(v) end, &Consumer.capture(v, &1), quote(do: Consumer.ast(v))}
-            end
-          end
-          """,
-          "deferred.ex"
-        )
-      ])
+      project("deferred.ex", """
+      defmodule Deferred do
+        def make(v) do
+          {fn -> Consumer.closure(v) end, &Consumer.capture(v, &1), quote(do: Consumer.ast(v))}
+        end
+      end
+      """)
 
     assert run(project, [:Deferred], :make, [{:source, :payload}]).consumers == []
   end
 
   test "an unknown map key cannot erase a different potential field on update" do
     project =
-      project([
-        source(
-          """
-          defmodule Changes do
-            def update(input, a, b) do
-              initial = %{a => input}
-              updated = %{initial | b => :fixed}
-              Consumer.read(updated.chosen)
-            end
-          end
-          """,
-          "changes.ex"
-        )
-      ])
+      project("changes.ex", """
+      defmodule Changes do
+        def update(input, a, b) do
+          initial = %{a => input}
+          updated = %{initial | b => :fixed}
+          Consumer.read(updated.chosen)
+        end
+      end
+      """)
 
     value = {:source, :input}
     found = run(project, [:Changes], :update, [value, nil, nil])

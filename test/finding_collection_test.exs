@@ -24,13 +24,15 @@ defmodule Sobelow.FindingCollectionTest do
 
     assert FindingLog.counts() == %{high: 0, medium: 0, low: 3}
 
-    assert Enum.map(FindingLog.log().low, fn {_, finding, metadata} ->
+    first = FindingLog.log()
+
+    assert Enum.map(first.low, fn {_, finding, metadata} ->
              assert finding.fun_source == source
              assert metadata == ["custom"]
              finding.vuln_line_no
            end) == [1, 2, 3]
 
-    assert FindingLog.log() == FindingLog.log()
+    assert FindingLog.log() == first
     FindingLog.add({"later", %{hd(findings) | vuln_line_no: 0}, nil}, :high)
     assert FindingLog.counts() == %{high: 1, medium: 0, low: 3}
     assert length(FindingLog.log().high) == 1

@@ -5,20 +5,13 @@ defmodule SobelowTest.FormatTest do
   @metafile %{filename: "test.ex", controller?: true}
 
   test "Formats variables with map access" do
-    func = """
-    def call(conn, _opts) do
-      Code.eval_string(conn.body_params["code"])
-    end
-    """
+    ast = map_access_ast()
 
-    {_, ast} = Code.string_to_quoted(func)
+    CodeModule.run(ast, @metafile)
 
-    run_test = fn ->
-      CodeModule.run(ast, @metafile)
-    end
-
-    run_test.()
-
-    assert Sobelow.FindingLog.json("1") =~ "RCE.CodeModule: Code Execution in `Code.eval_string`"
+    report = Jason.decode!(FindingLog.json("1"))
+    assert [finding] = report["findings"]["medium_confidence"]
+    assert finding["type"] == "RCE.CodeModule: Code Execution in `Code.eval_string`"
+    assert finding["variable"] == "conn.body_params"
   end
 end
