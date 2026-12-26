@@ -2,8 +2,13 @@
 
 import json
 import subprocess
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from test.support.agent.client import Client
+from tools.evaluation.evaluate import invoke
 from tools.evaluation.phoenix_trial import CASES, CONTROLLER, SOURCE, evidence, run_trials, tests
 
 
@@ -87,6 +92,34 @@ def check_scoring(change, explanation, guidance, red, green, verified):
         assert not evidence(events + [edit])["red_green"]
         wrong = dict(verified, target={**verified["target"], "from": change["from"]})
         assert not evidence(events[:-1] + [response("sobelow_verify", wrong)])["verified_target"]
+
+    incomplete = dict(verified, target={**verified["target"], "before": {"location": {}}})
+    malformed = [response("fixture_test", {"ok": True}),
+                 response("fixture_test", dict(green, failures=False)),
+                 response("sobelow_verify", incomplete),
+                 response("sobelow_changes", dict(change, changes=[0]))]
+    final = {"type": "result", "text": "done"}
+    batches = [[final, *events]]
+    batches.extend([*events, dict(final, exit_status=value)] for value in (False, 0.0, None))
+    batches.extend([*events, dict(final, error=value)] for value in ([], {}, "", 0, False))
+    batches.extend([*events, reply, final] for reply in malformed)
+    for bad in batches:
+        record, answer = trial(bad)
+        assert record["failure"] == "invalid_stream" and record["exit"] is None
+        assert not answer and not record.get("red_green") and not record.get("verified_target")
+    untargeted = response("sobelow_verify", dict(verified, target=None))
+    record, answer = trial(events[:-1] + [untargeted, final])
+    assert answer == "done" and record["red_green"] and not record["verified_target"]
+    record, _ = trial(events + [dict(final, exit_status=0, error=None)])
+    assert record["exit"] == 0 and record["red_green"] and record["verified_target"]
+
+
+def trial(events):
+    args = SimpleNamespace(model="local:test", base_url="http://127.0.0.1", answers=False)
+    stream = "\n".join(map(json.dumps, events))
+    result = subprocess.CompletedProcess([], 0, stdout=stream)
+    with tempfile.TemporaryDirectory() as temp, patch("subprocess.run", return_value=result):
+        return invoke(args, Path(temp) / "home", Path(temp), "", observe=evidence)
 
 
 if __name__ == "__main__":
