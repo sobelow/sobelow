@@ -113,6 +113,37 @@ defmodule SobelowTest.E2E.GithubTest do
   end
 
   @tag :tmp_dir
+  test "an alias of the workspace matches either spelling of a nested project", %{tmp_dir: dir} do
+    workspace = Path.expand(fixture_path("."))
+    link = Path.join(dir, "workspace")
+    File.ln_s!(workspace, link)
+    project = Path.join(dir, "linked,project")
+    File.ln_s!(Path.join(workspace, "basic"), project)
+
+    for engine <- [[], ~w(--engine legacy)] do
+      args = engine ++ ~w(--no-config --only SQL)
+      root = Path.join(workspace, "basic")
+      System.put_env("GITHUB_WORKSPACE", workspace)
+      expected = cli_scan(root, args)
+      assert expected =~ "file=basic/lib/basic_web/controllers/page_controller.ex,"
+      assert cli_scan(Path.join(link, "basic"), args) == expected
+      assert cli_scan(project, args) == expected
+      System.put_env("GITHUB_WORKSPACE", link)
+      assert cli_scan(root, args) == expected
+      assert cli_scan(project, args) == expected
+      System.put_env("GITHUB_WORKSPACE", dir)
+
+      assert [encoded] =
+               Regex.run(~r/^::warning file=([^,]+),/m, cli_scan(root, args),
+                 capture: :all_but_first
+               )
+
+      assert URI.decode(encoded) ==
+               Path.join(root, "lib/basic_web/controllers/page_controller.ex")
+    end
+  end
+
+  @tag :tmp_dir
   test "the CLI writes annotations to an output file", %{tmp_dir: tmp_dir} do
     out = Path.join(tmp_dir, "findings.log")
     assert cli_scan(fixture_path("basic"), ["--out", out]) == ""
