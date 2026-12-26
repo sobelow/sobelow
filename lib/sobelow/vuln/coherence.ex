@@ -25,21 +25,13 @@ defmodule Sobelow.Vuln.Coherence do
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
-    with {file, version} <- Vuln.dependency_version(root, "coherence"),
-         {:ok, version} <- Version.parse(version),
-         true <- Enum.any?(@vuln_vsn, &Version.match?(version, &1)) do
-      [
-        Vuln.finding(
-          file,
-          version,
-          "Coherence",
-          "Permissive parameters and privilege escalation",
-          "CVE-2018-20301",
-          "Coherence"
-        )
-      ]
-    else
-      _ -> []
-    end
+    Vuln.advisory(
+      root,
+      {"coherence", "Coherence"},
+      {:requirements, @vuln_vsn},
+      "Permissive parameters and privilege escalation",
+      "CVE-2018-20301",
+      "Coherence"
+    )
   end
 end

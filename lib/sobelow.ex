@@ -158,8 +158,7 @@ defmodule Sobelow do
   @doc false
   @spec save_config(Path.t(), {:ok, binary()} | {:error, atom()}, map()) :: :ok | nil
   def save_config(conf_file, snapshot, settings) do
-    # Input paths are expanded before scanning and stored relative to the
-    # project so committed configuration works in another checkout.
+    # Store in-project exclusions relative to the root for portable configuration.
     root = Path.expand(settings[:root] || ".")
     ignored_files = Enum.map(settings[:ignored_files] || [], &Path.relative_to(&1, root))
 

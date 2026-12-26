@@ -35,14 +35,8 @@ defmodule Sobelow.DOS.Tar do
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
-    confidence = if !meta_file.controller?, do: :low
-
-    Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
-    |> Enum.map(fn finding ->
-      confidence = if finding.confidence == :high, do: :medium, else: :low
-      %{finding | confidence: confidence}
-    end)
+    Finding.from_function(@finding_type, meta_file, fun, &parse_def/1)
+    |> Enum.map(&Finding.lower_confidence/1)
   end
 
   # extract(archive, options): archive filename, {:binary, data} or handle at index 0.

@@ -50,7 +50,7 @@ defmodule Sobelow.XSS.Raw do
   end
 
   defp rendered(fun, meta_file, controller) do
-    {vars, _, {fun_name, line_no}} = parse_render_def(fun)
+    {calls, _, {fun_name, line_no}} = parse_render_def(fun)
     filename = meta_file.filename
 
     base = %Finding{
@@ -61,27 +61,27 @@ defmodule Sobelow.XSS.Raw do
       fun_line_no: line_no
     }
 
-    paths =
-      Enum.flat_map(vars, fn {_finding, {template, _refs, _vars}} ->
-        template_paths(filename, controller, template_name(template))
+    renders =
+      Enum.map(calls, fn {render, {template, refs, vars}} ->
+        paths = template_paths(filename, controller, template_name(template))
+        {paths, render, refs, vars}
       end)
 
     # Every render sees the same prepared evidence. Consuming raw expressions
     # here would make later correlations depend on worker order and filtering.
+    paths = Enum.flat_map(renders, &elem(&1, 0))
     lookup = Map.get(meta_file, :templates, &Sobelow.MetaLog.get_templates/1)
     templates = if paths == [], do: %{}, else: lookup.(paths)
 
-    Enum.flat_map(vars, fn {finding, {template, ref_vars, vars}} ->
-      template = template_name(template)
+    Enum.flat_map(renders, fn {candidates, render, refs, vars} ->
+      case first_template(candidates, templates) do
+        {path, template} ->
+          uses = Enum.group_by(Parse.template_raw_uses(template.raw), &elem(&1, 0), &elem(&1, 1))
+          assigns = Enum.map(refs, &{&1, :high}) ++ Enum.map(vars, &{&1, :medium})
+          report_assigns(assigns, uses, path, render, base)
 
-      {raw_funs, template_path} = get_rf_tp(templates, filename, controller, template)
-
-      if raw_funs do
-        uses = Enum.group_by(Parse.template_raw_uses(raw_funs.raw), &elem(&1, 0), &elem(&1, 1))
-        assigns = Enum.map(ref_vars, &{&1, :high}) ++ Enum.map(vars, &{&1, :medium})
-        report_assigns(assigns, uses, template_path, finding, base)
-      else
-        []
+        nil ->
+          []
       end
     end)
   end
@@ -146,11 +146,9 @@ defmodule Sobelow.XSS.Raw do
   defp template_name(template) when is_binary(template), do: template
   defp template_name(_template), do: ""
 
-  defp get_rf_tp(templates, controller_file, controller, template) do
-    controller_file
-    |> template_paths(controller, template)
-    |> Enum.find_value({nil, nil}, fn path ->
-      if templates[path], do: {templates[path], path}
+  defp first_template(paths, templates) do
+    Enum.find_value(paths, fn path ->
+      if template = templates[path], do: {path, template}
     end)
   end
 
@@ -177,10 +175,7 @@ defmodule Sobelow.XSS.Raw do
       |> Enum.map(fn {_, _, opts} -> Enum.at(opts, 1) end)
       |> Enum.flat_map(&Calls.get_piped_funs_of_type(&1, :render))
 
-    pipevars =
-      pipefuns
-      |> Enum.map(&{&1, Parse.parse_render_opts(&1, params, 0)})
-      |> List.flatten()
+    pipevars = Enum.map(pipefuns, &{&1, Parse.parse_render_opts(&1, params, 0)})
 
     vars =
       (Parse.get_funs_of_type(fun, :render) -- pipefuns)

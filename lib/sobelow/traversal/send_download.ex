@@ -23,31 +23,19 @@ defmodule Sobelow.Traversal.SendDownload do
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
-    confidence = if !meta_file.controller?, do: :low
-
-    Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
+    Finding.from_function(@finding_type, meta_file, fun, &parse_def/1)
   end
 
   ## send_download(conn, {:file, path})
   @doc "Identify file-backed download arguments, excluding in-memory binary downloads."
   @spec parse_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_def(fun) do
-    {findings, params, {fun_name, line_no}} =
+    {findings, params, declaration} =
       Parse.get_fun_vars_and_meta(fun, 1, :send_download, :Controller)
 
-    findings =
-      Enum.reject(findings, fn {finding, _var} ->
-        download_type_binary?(finding)
-      end)
-
-    {findings, params, {fun_name, line_no}}
+    files = Enum.reject(findings, fn {{_, _, opts}, _vars} -> type_binary?(opts) end)
+    {files, params, declaration}
   end
-
-  defp download_type_binary?({:send_download, _, opts}), do: type_binary?(opts)
-
-  defp download_type_binary?({{:., _, [{_, _, _}, :send_download]}, _, opts}),
-    do: type_binary?(opts)
 
   defp type_binary?([_, {:binary, _}, _]), do: true
   defp type_binary?([_, {:binary, _}]), do: true
