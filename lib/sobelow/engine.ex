@@ -235,15 +235,13 @@ defmodule Sobelow.Engine do
   end
 
   defp collect(check, file, run, prepare) do
-    Scan.protect(file, check, [], fn ->
-      findings = run.()
-      Scan.checked()
-
-      Enum.map(findings, fn finding ->
+    Scan.protect(file, check, :failed, fn ->
+      Enum.map(run.(), fn finding ->
         %{finding | rule: check, evidence: finding.evidence || Evidence.basis(check)}
         |> prepare.()
         |> Finding.fetch_fingerprint()
       end)
     end)
+    |> Scan.finish_check()
   end
 end

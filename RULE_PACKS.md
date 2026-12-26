@@ -91,8 +91,12 @@ A rule exception, throw, exit, or invalid return produces a redacted
 `analysis_error` with its rule ID and file. Other checks and inputs continue.
 A scan with successful checks has partial coverage, which exits 2 when
 strict. A scan with rule failures and no successful checks is failed and
-exits 2. Registration errors return `{:error, %Sobelow.ScanError{}}` before
-analysis. The API shares the existing verbose, machine and review outputs.
+exits 2. When an examined router has no pipelines, each selected pipeline
+rule counts as one successful check without a call to `check/1`. A missing
+router leaves pipeline-only rules out of the plan.
+
+Registration errors return `{:error, %Sobelow.ScanError{}}` before analysis.
+The API shares the existing verbose, machine and review outputs.
 
 ## Experiment and compatibility
 
