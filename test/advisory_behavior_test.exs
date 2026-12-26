@@ -43,7 +43,7 @@ defmodule Sobelow.AdvisoryBehaviorTest do
 
   @tag :tmp_dir
   test "missing, nonliteral, malformed and non-Hex lock entries degrade quietly", %{tmp_dir: dir} do
-    assert Sobelow.Vuln.dependency_version(dir, "plug") == nil
+    assert_quiet_lookup(dir)
 
     for contents <- [
           "%{",
@@ -53,7 +53,7 @@ defmodule Sobelow.AdvisoryBehaviorTest do
           ~s|%{"plug" => {:hex, :plug, version()}}|
         ] do
       File.write!(Path.join(dir, "mix.lock"), contents)
-      capture_io(:stderr, fn -> assert Sobelow.Vuln.dependency_version(dir, "plug") == nil end)
+      assert_quiet_lookup(dir)
     end
   end
 
@@ -84,5 +84,12 @@ defmodule Sobelow.AdvisoryBehaviorTest do
         "quiet" -> assert FindingLog.quiet() =~ "1 finding"
       end
     end
+  end
+
+  @spec assert_quiet_lookup(Path.t()) :: true
+  defp assert_quiet_lookup(dir) do
+    assert capture_io(:stderr, fn ->
+             assert Sobelow.Vuln.dependency_version(dir, "plug") == nil
+           end) == ""
   end
 end

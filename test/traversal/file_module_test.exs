@@ -1,6 +1,7 @@
 defmodule SobelowTest.Traversal.FileModuleTest do
   use ExUnit.Case
   import Sobelow, only: [vuln?: 1]
+  import Sobelow.DefinitionFixture, only: [function_ast: 2]
   alias Sobelow.Traversal.FileModule
 
   @evil_funcs [:read, :read!, :write, :write!, :rm, :rm!, :rm_rf, :stream, :stream!]
@@ -9,13 +10,7 @@ defmodule SobelowTest.Traversal.FileModuleTest do
 
   test "Traversal in File functions first parameter" do
     Enum.each(@evil_funcs, fn evil_func ->
-      func = """
-      def func(file_name) do
-        File.#{evil_func}(file_name)
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = function_ast("file_name", "File.#{evil_func}(file_name)")
 
       assert FileModule.parse_def(ast, evil_func) |> vuln?
     end)
@@ -23,13 +18,7 @@ defmodule SobelowTest.Traversal.FileModuleTest do
 
   test "Traversal in File functions second parameter" do
     Enum.each(@double_evil_funcs, fn evil_func ->
-      func = """
-      def func(file_name) do
-        File.#{evil_func}("file.txt", file_name)
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = function_ast("file_name", ~s'File.#{evil_func}("file.txt", file_name)')
 
       assert FileModule.parse_second_def(ast, evil_func) |> vuln?
     end)
@@ -37,13 +26,7 @@ defmodule SobelowTest.Traversal.FileModuleTest do
 
   test "Safe File functions" do
     Enum.each(@evil_funcs, fn evil_func ->
-      func = """
-      def func() do
-        File.#{evil_func}("file.txt")
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = function_ast("", ~s'File.#{evil_func}("file.txt")')
 
       refute FileModule.parse_def(ast, evil_func) |> vuln?
     end)

@@ -4,26 +4,23 @@ defmodule SobelowTest.SQL.StreamTest do
   alias Sobelow.SQL.Stream
 
   test "SQL injection in `SQL.stream`" do
-    func = """
-    def query(%{"sql" => sql}) do
-      SQL.stream(Repo, sql, [])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = query_ast("SQL.stream(Repo, sql, [])")
 
     assert Stream.parse_sql_def(ast) |> vuln?
   end
 
   test "Safe `SQL.stream`" do
-    func = """
-    def query(%{"sql" => sql}) do
-      SQL.stream(Repo, "SELECT * FROM users", [])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = query_ast(~s'SQL.stream(Repo, "SELECT * FROM users", [])')
 
     refute Stream.parse_sql_def(ast) |> vuln?
+  end
+
+  @spec query_ast(String.t()) :: Macro.t()
+  defp query_ast(body) do
+    Code.string_to_quoted!("""
+    def query(%{"sql" => sql}) do
+      #{body}
+    end
+    """)
   end
 end
