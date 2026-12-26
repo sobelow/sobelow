@@ -384,6 +384,7 @@ defmodule Mix.Tasks.Sobelow do
   # Developer-only external comparison, outside the instrumented scan pipeline.
   @doc """
   Run the legacy comparison in a child Mix process and display differences against the target.
+  Call after the Mix task has initialized the legacy settings, including the output format.
   """
   @spec run_diff([String.t()]) :: :ok | nil
   def run_diff(argv) do

@@ -45,8 +45,7 @@ defmodule Sobelow.Crypto.WeakCipher do
   @spec parse_def(Macro.t()) :: [{Macro.t(), atom() | String.t(), Sobelow.Finding.confidence()}]
   def parse_def(fun) do
     for {call, _, [algorithm | _]} <- Parse.calls_with_args(fun, @calls),
-        confidence <- [confidence(algorithm)],
-        confidence,
+        confidence = confidence(algorithm),
         do: {call, algorithm, confidence}
   end
 

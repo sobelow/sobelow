@@ -94,6 +94,22 @@ defmodule Sobelow.Finding do
     }
   end
 
+  @doc "Grade each matched call in controllers and start other findings at low confidence."
+  @spec from_function(String.t(), map(), Macro.t(), (Macro.t() -> definition())) :: [t()]
+  def from_function(type, meta_file, fun, parse) do
+    confidence = if !meta_file.controller?, do: :low
+
+    init(type, meta_file.filename, confidence)
+    |> multi_from_def(fun, parse.(fun))
+  end
+
+  @doc "Lower high confidence to medium and all other grades to low."
+  @spec lower_confidence(t()) :: t()
+  def lower_confidence(%Sobelow.Finding{} = finding) do
+    confidence = if finding.confidence == :high, do: :medium, else: :low
+    %{finding | confidence: confidence}
+  end
+
   @doc """
   Build one finding per call, retaining the original expression and any argument-specific
   trace.

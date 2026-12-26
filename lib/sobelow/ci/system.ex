@@ -2,12 +2,12 @@ defmodule Sobelow.CI.System do
   @moduledoc """
   # Command Injection via `System`
 
-  This submodule of the `CI` module checks for Command Injection
-  vulnerabilities through usage of the `System.cmd` function.
+  This check reports dynamic executable names passed to `System.cmd`
+  and command strings passed to `System.shell`.
 
-  Ensure the the command passed to `System.cmd` is not user-controlled.
+  Keep user input out of the executable name and the shell command.
 
-  `System.cmd` Injection checks can be ignored with the following command:
+  Use the following command to ignore this check.
 
       $ mix sobelow -i CI.System
   """
@@ -25,15 +25,10 @@ defmodule Sobelow.CI.System do
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
-    first =
-      Finding.init(@finding_type, meta_file.filename, confidence)
-      |> Finding.multi_from_def(fun, parse_def(fun))
+    seed = Finding.init(@finding_type, meta_file.filename, confidence)
 
-    second =
-      Finding.init(@finding_type, meta_file.filename, confidence)
-      |> Finding.multi_from_def(fun, parse_def_shell(fun))
-
-    first ++ second
+    Finding.multi_from_def(seed, fun, parse_def(fun)) ++
+      Finding.multi_from_def(seed, fun, parse_def_shell(fun))
   end
 
   @doc "Find dynamic executables passed to `System.cmd`."

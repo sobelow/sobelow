@@ -33,10 +33,7 @@ defmodule Sobelow.XSS.ContentType do
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
-    confidence = if !meta_file.controller?, do: :low
-
-    Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
+    Finding.from_function(@finding_type, meta_file, fun, &parse_def/1)
   end
 
   ## put_resp_content_type(conn, content_type, charset \\ "utf-8")
