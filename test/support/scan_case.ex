@@ -129,6 +129,24 @@ defmodule Sobelow.ScanCase do
     fixture
   end
 
+  @doc false
+  @spec basic_endpoint(String.t() | [String.t()]) :: Path.t()
+  def basic_endpoint(sockets \\ ~s|socket "/socket", BasicWeb.UserSocket, websocket: []|) do
+    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
+    defmodule BasicWeb.Endpoint do
+      use Phoenix.Endpoint, otp_app: :basic
+      #{Enum.join(List.wrap(sockets), "\n  ")}
+    end
+    """)
+  end
+
+  @doc false
+  @spec raw_show_template(String.t()) :: Path.t()
+  def raw_show_template(controller) do
+    path = "lib/basic_web/controllers/#{controller}_html/show.html.heex"
+    temp_fixture_file("basic", path, "{raw(@name)}")
+  end
+
   @doc """
   All findings in a report, flattened across confidence levels, each tagged with
   its confidence.
@@ -140,6 +158,26 @@ defmodule Sobelow.ScanCase do
       |> List.wrap()
       |> Enum.map(&Map.put(&1, "confidence", to_string(confidence)))
     end)
+  end
+
+  @doc false
+  @spec finding_contracts([Sobelow.Finding.t()]) :: [map()]
+  def finding_contracts(findings) do
+    findings
+    |> Enum.map(
+      &Map.take(&1, [
+        :rule,
+        :type,
+        :filename,
+        :vuln_line_no,
+        :vuln_col_no,
+        :vuln_variable,
+        :fingerprint,
+        :legacy_fingerprint,
+        :attributes
+      ])
+    )
+    |> Enum.sort()
   end
 
   @doc """

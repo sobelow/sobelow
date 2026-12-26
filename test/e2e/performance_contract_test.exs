@@ -13,11 +13,7 @@ defmodule Sobelow.PerformanceContractTest do
       end
       """)
 
-    temp_fixture_file(
-      "basic",
-      "lib/basic_web/controllers/repeated_html/show.html.heex",
-      "{raw(@name)}"
-    )
+    raw_show_template("repeated")
 
     findings =
       scan("basic")
@@ -38,11 +34,7 @@ defmodule Sobelow.PerformanceContractTest do
       end
       """)
 
-    temp_fixture_file(
-      "basic",
-      "lib/basic_web/controllers/shared_html/show.html.heex",
-      "{raw(@name)}"
-    )
+    raw_show_template("shared")
 
     assert scan("basic", threshold: :high)
            |> findings_for("XSS.Raw")
