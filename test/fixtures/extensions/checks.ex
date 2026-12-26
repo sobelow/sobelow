@@ -1,4 +1,4 @@
-# Compiled only in the disposable scanner built by extension_test.exs.
+# Compiled only in the disposable scanner built by test/integration/extensions.exs.
 # The fixture APIs are inert names. No code from a scan target is loaded.
 defmodule Sobelow.Misc.ChoiceProbe do
   @moduledoc "Report a dynamic second argument to Choice.pick/2."

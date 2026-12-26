@@ -42,7 +42,9 @@ the propagation, ETF handoff and LiveView URL changes from #86, #85 and #90.
 
 For a fallback, add `--engine legacy --private` to the previous command.
 Use an individual application and an existing format such as `json`.
-Remove `--workspace`, `json-v2` and v2 review options. To reproduce the
+Remove `--workspace`, `--format json-v2`, v2 review options and the ETF
+overrides `--etf-depth`, `--etf-clauses`, `--etf-evaluations` and
+`--etf-branches`. The fallback uses fixed budgets. To reproduce the
 behavior before the shared fixes, use the saved executable. Avoid
 switching policy or rewriting skips while investigating a difference.
 
@@ -57,7 +59,7 @@ switching policy or rewriting skips while investigating a difference.
 | Historical suppressions | The frozen skip file leaves only that new result. Both branch commands write the same file for all 48 occurrences across 47 rules. Each reads the other's skips, and all three read the old MD5 format. |
 | [Rule evolution](EVOLUTION.md) | Three temporary checks cover function, rendering and router inputs. All seven labeled request paths have a high-confidence trace, none of eight other review sites is high, and four clean controls stay clean. A shared change reopens exactly seven reviews. The generated field checks cover 1,152 variations. |
 | [Public layouts](../bench/results/corpus.tsv) | All 17 pinned projects complete. Both branch engines retain every original definition location and agree with the independent syntax walk. The default adds only the two expected top-level script bodies. The CLI, library and reused inputs agree on the probe results. |
-| [Generated workloads](../bench/scanner/README.md#measure-generated-workloads) | Across seven workloads and three formats, the fallback matches the frozen contracts. Reused inputs match fresh `next` reports. Review differences between engines separately from timings. |
+| [Generated workloads](../bench/scanner/README.md#measure-generated-workloads) | At `60bde2b` on Elixir 1.20.5 and OTP 29, the fallback matched the frozen contracts across seven workloads and three formats. Reused inputs matched fresh `next` reports. See the [replay instructions](COMPARISON.md#replay-the-saved-contracts) for newer builds. |
 
 The [17 revisions](../tools/compatibility/corpus.lock) include Phoenix, LiveView, Ecto, Ash,
 Livebook, Hex and Plausible. They supplied 3,356 selected inputs, including
