@@ -132,27 +132,45 @@ defmodule Sobelow.HEEx do
           {pos_integer(), Macro.t()}
   defp interpolation(rest, {file, columns}, line, legacy, error_offset) do
     column = Map.get(columns, byte_size(rest), legacy)
+    opts = [file: file, line: line, column: column + 1, columns: true]
 
-    case expression(rest, file, line, column + 1) do
-      {size, ast} -> {size, remember_offset(ast, line, legacy - column)}
-      nil -> syntax_error(file, line, column + error_offset)
+    case expression(rest, opts) do
+      {text, ast} when legacy == column ->
+        {byte_size(text) + 1, ast}
+
+      {text, ast} ->
+        historical = Keyword.merge(opts, column: legacy + 1, emit_warnings: false)
+        original = Code.string_to_quoted!(text, historical)
+        {byte_size(text) + 1, remember_offsets(ast, original)}
+
+      nil ->
+        syntax_error(file, line, column + error_offset)
     end
   end
 
-  # Mark the full expression. In a qualified call split after the dot, only
-  # the receiver can be on the adjusted line while the call starts later.
-  @spec remember_offset(Macro.t(), pos_integer(), integer()) :: Macro.t()
-  defp remember_offset(ast, _, 0), do: ast
+  # Elixir 1.16–1.18 carry the starting column across newlines, except in
+  # contexts such as heredocs. Compare the same expression at both starting
+  # columns. Relative offsets survive the later shift for inline sigils.
+  @spec remember_offsets(Macro.t(), Macro.t()) :: Macro.t()
+  defp remember_offsets(ast, original) do
+    {_, columns} =
+      Macro.prewalk(original, [], fn
+        {_, meta, _} = node, acc when is_list(meta) -> {node, [meta[:column] | acc]}
+        node, acc -> {node, acc}
+      end)
 
-  defp remember_offset(ast, line, offset) do
-    Macro.prewalk(ast, fn
-      {name, meta, args} when is_list(meta) ->
-        delta = if meta[:line] == line and is_integer(meta[:column]), do: offset, else: 0
-        {name, [{:sobelow_heex_offset, delta} | meta], args}
+    {marked, _} =
+      Macro.prewalk(ast, Enum.reverse(columns), fn
+        {name, meta, args}, [previous | rest] when is_list(meta) ->
+          current = meta[:column]
+          delta = if is_integer(previous) and is_integer(current), do: previous - current, else: 0
+          {{name, [{:sobelow_heex_offset, delta} | meta], args}, rest}
 
-      node ->
-        node
-    end)
+        node, rest ->
+          {node, rest}
+      end)
+
+    marked
   end
 
   @doc "Reproduce the HEEx source columns used by historical skip files."
@@ -174,27 +192,22 @@ defmodule Sobelow.HEEx do
 
   # Ask Elixir to recognize the complete expression. This also handles quoted
   # braces, sigils and nested maps without reproducing the Elixir tokenizer.
-  defp expression(source, file, line, column, offset \\ 0) do
+  defp expression(source, opts, offset \\ 0) do
     case :binary.match(source, "}", scope: {offset, byte_size(source) - offset}) do
       {position, _} ->
         candidate = binary_part(source, 0, position)
 
-        case Code.string_to_quoted(candidate,
-               file: file,
-               line: line,
-               column: column,
-               columns: true
-             ) do
+        case Code.string_to_quoted(candidate, opts) do
           {:ok, ast} ->
             # A brace inside a trailing comment is ignored by Elixir. Appending
             # it must be a syntax error for it to terminate this interpolation.
             case Code.string_to_quoted(candidate <> "}") do
-              {:ok, _} -> expression(source, file, line, column, position + 1)
-              {:error, _} -> {position + 1, ast}
+              {:ok, _} -> expression(source, opts, position + 1)
+              {:error, _} -> {candidate, ast}
             end
 
           {:error, _} ->
-            expression(source, file, line, column, position + 1)
+            expression(source, opts, position + 1)
         end
 
       :nomatch ->
