@@ -30,7 +30,7 @@ defmodule Sobelow.Incremental do
   alias Sobelow.{Registry, Scan, Snapshot}
   alias Sobelow.Scan.{Cache, Packed}
 
-  @schema 1
+  @schema 2
   @package_version Mix.Project.config()[:version]
   @derive {Inspect, only: [:version]}
   defstruct [:version, projects: %{}]

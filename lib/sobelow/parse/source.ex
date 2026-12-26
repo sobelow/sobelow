@@ -9,7 +9,16 @@ defmodule Sobelow.Parse.Source do
 
   @doc "Look up the source positions of plain string literals by value."
   @spec literals(Path.t()) :: %{optional(String.t()) => [{pos_integer(), pos_integer()}]}
-  def literals(filepath), do: elem(load(filepath), 2)
+  def literals(filepath), do: load(filepath) |> elem(2) |> elem(0)
+
+  @doc "Return the AST with plain literal positions keyed by config call metadata and option offset."
+  @spec config_ast(Path.t()) ::
+          {Macro.t() | {},
+           %{optional({keyword(), non_neg_integer()}) => {pos_integer(), pos_integer()}}}
+  def config_ast(filepath) do
+    {ast, _, {_, positions}} = load(filepath)
+    {ast, positions}
+  end
 
   @doc false
   @spec ast_with_skip_warnings(Path.t()) :: Macro.t() | {}
@@ -63,11 +72,11 @@ defmodule Sobelow.Parse.Source do
               result
 
             :error ->
-              {{}, [], %{}}
+              {{}, [], {%{}, %{}}}
           end
 
         {:error, reason} ->
-          {unreadable_source(filepath, reason), [], %{}}
+          {unreadable_source(filepath, reason), [], {%{}, %{}}}
       end
     end)
   end
@@ -105,11 +114,11 @@ defmodule Sobelow.Parse.Source do
 
     {result, locations} =
       if Path.extname(filepath) == ".exs" and String.contains?(content, "config") do
-        Literals.index(content, fn encoder ->
+        Literals.config_index(content, fn encoder ->
           parse.(content, [literal_encoder: encoder] ++ opts)
         end)
       else
-        {parse.(content, opts), %{}}
+        {parse.(content, opts), {%{}, %{}}}
       end
 
     case result do

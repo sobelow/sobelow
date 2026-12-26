@@ -7,8 +7,9 @@ defmodule Sobelow.Config.Secrets do
   may be exposed to an attacker. This may result in
   database access, cookie forgery, and other issues.
 
-  Sobelow detects missing hard-coded secrets by checking the prod
-  configuration.
+  Sobelow reports non-empty literal strings in configuration keys containing
+  `password` or `secret`, excluding environment placeholders. The exact key
+  `secret_key_base` is skipped in `config.exs`.
 
   Hard-coded secrets checks can be ignored with the following command:
 
@@ -31,24 +32,19 @@ defmodule Sobelow.Config.Secrets do
   def findings(dir_path, configs) do
     Enum.flat_map(configs, fn conf ->
       path = dir_path <> conf
+      {ast, positions} = Source.config_ast(path)
 
-      exact =
-        if conf == "config.exs", do: [], else: Config.get_configs_by_file(:secret_key_base, path)
-
-      fuzzy =
-        for pattern <- ["password", "secret"],
-            {fun, values} <- Config.get_fuzzy_configs(pattern, path),
-            {key, value} <- values,
-            do: {fun, key, value}
-
-      locations = Source.literals(path)
-
-      for {fun, key, value} <- exact ++ fuzzy,
-          is_binary(value) and value != "" and not env_var?(value) do
-        secret_finding(path, Parse.get_fun_line(fun), key, Map.get(locations, value, []))
+      for {{:config, meta, _}, options} <- Config.config_options(ast),
+          {{key, value}, index} <- Enum.with_index(options),
+          is_binary(value) and value != "" and not env_var?(value),
+          secret_key?(key, conf) do
+        secret_finding(path, key, Map.get(positions, {meta, index}, {meta[:line], 0}))
       end
     end)
   end
+
+  defp secret_key?(:secret_key_base, file), do: file != "config.exs"
+  defp secret_key?(key, _file), do: Config.fuzzy_key?(key, ["password", "secret"])
 
   @doc "Recognize a string wrapped in the dollar-brace environment placeholder syntax."
   @spec env_var?(term()) :: boolean()
@@ -58,10 +54,7 @@ defmodule Sobelow.Config.Secrets do
 
   def env_var?(_), do: false
 
-  defp secret_finding(file, line_no, key, positions) do
-    {vuln_line_no, vuln_line_col} =
-      Enum.find(positions, {line_no, 0}, fn {line, _} -> line >= line_no end)
-
+  defp secret_finding(file, key, {vuln_line_no, vuln_line_col}) do
     %Finding{
       type: @finding_type,
       attributes: %{key: key},
