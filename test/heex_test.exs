@@ -90,6 +90,33 @@ defmodule Sobelow.HEExTest do
     end
   end
 
+  test "multiline expressions preserve each parser's original columns for skip hashes" do
+    expressions = [
+      "raw(\n  @name\n)",
+      "Phoenix.HTML.\n  raw(@name)",
+      ~S/raw("""
+        #{@name}
+        """)/
+    ]
+
+    for expr <- expressions do
+      {:__block__, [], [_, actual]} = HEEx.ast("a\u0301{" <> expr <> "}", "sample.heex", 7)
+      opts = [file: "sample.heex", line: 7, columns: true]
+      original = Code.string_to_quoted!(expr, [column: 4] ++ opts)
+      display = Code.string_to_quoted!(expr, [column: 3] ++ opts)
+
+      assert HEEx.fingerprint_source(actual) == original
+
+      assert Macro.prewalk(actual, fn
+               {name, meta, args} when is_list(meta) ->
+                 {name, Keyword.delete(meta, :sobelow_heex_offset), args}
+
+               node ->
+                 node
+             end) == display
+    end
+  end
+
   test "HTML comments cannot disable interpolation after the comment" do
     source =
       "<!-- <div phx-no-curly-interpolation> {raw(@comment)} -->\n<span>{raw(@input)}</span>"
