@@ -24,10 +24,7 @@ defmodule SobelowTest.E2E.AtomSigilTest do
 
     assert [] = scan("basic", ignored: ["DOS.BinToAtom"]) |> findings_for("DOS.BinToAtom")
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.BinToAtom"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW011", else: "DOS.BinToAtom")
-    end
+    assert_rule_formats("DOS.BinToAtom", "SBLW011")
   end
 
   test "known custom sigil owners do not borrow Kernel atom semantics" do

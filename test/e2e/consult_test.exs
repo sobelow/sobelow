@@ -21,10 +21,16 @@ defmodule SobelowTest.E2E.ConsultTest do
     end
     """)
 
-    found = scan("basic") |> findings_for("DOS.Consult")
-    assert Enum.frequencies_by(found, & &1["confidence"]) == %{"medium" => 3, "low" => 2}
-    controller = Enum.filter(found, &String.ends_with?(&1["file"], "consult_controller.ex"))
-    assert Enum.sort(Enum.map(controller, & &1["line"])) == [4, 5, 6, 7]
+    report = scan("basic")
+    controller = "lib/basic_web/controllers/consult_controller.ex"
+
+    assert graded_sites(report, "DOS.Consult") == [
+             {controller, 4, "medium"},
+             {controller, 5, "medium"},
+             {controller, 6, "medium"},
+             {controller, 7, "low"},
+             {"lib/term_reader.ex", 2, "low"}
+           ]
   end
 
   test "supports category ignore, function skips, and SARIF registration" do
@@ -36,12 +42,14 @@ defmodule SobelowTest.E2E.ConsultTest do
     end
     """)
 
-    assert [_, _] = scan("basic") |> findings_for("DOS.Consult")
-    assert [_] = scan("basic", skip: true) |> findings_for("DOS.Consult")
+    for {skip, expected} <- [{false, [2, 4]}, {true, [2]}] do
+      report = scan("basic", skip: skip)
 
-    for ignored <- ["DOS.Consult", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.Consult")
+      assert graded_sites(report, "DOS.Consult") ==
+               Enum.map(expected, &{"lib/term_reader.ex", &1, "low"})
     end
+
+    assert_rule_ignored("DOS.Consult", ["DOS.Consult", "DOS"])
 
     {output, _} = scan_io("basic", format: "sarif", skip: true)
     [run] = Jason.decode!(output)["runs"]

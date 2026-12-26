@@ -26,14 +26,9 @@ defmodule SobelowTest.E2E.TarTest do
     assert Enum.sort(Enum.map(found, &{&1["line"], &1["confidence"]})) ==
              [{5, "medium"}, {6, "medium"}, {7, "low"}, {13, "low"}, {14, "low"}]
 
-    for ignored <- ["DOS.Tar", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.Tar")
-    end
+    assert_rule_ignored("DOS.Tar", ["DOS.Tar", "DOS"])
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.Tar"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW048", else: "DOS.Tar")
-    end
+    assert_rule_formats("DOS.Tar", "SBLW048")
 
     assert Sobelow.get_mod("DOS.Tar") == Sobelow.DOS.Tar
     assert Sobelow.DOS.details() =~ "DOS.Tar"

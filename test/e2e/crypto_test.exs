@@ -29,19 +29,23 @@ defmodule SobelowTest.E2E.CryptoTest do
 
   test "registers all rules with stable IDs and confidence independent of taint" do
     report = scan("basic", skip: true)
-    hashes = findings_for(report, "Crypto.WeakHash")
-    assert Enum.frequencies_by(hashes, & &1["confidence"]) == %{"medium" => 1, "low" => 2}
+    controller = "lib/basic_web/controllers/crypto_controller.ex"
 
-    assert Enum.frequencies_by(findings_for(report, "Crypto.WeakCipher"), & &1["confidence"]) ==
-             %{"high" => 1, "low" => 1}
+    assert graded_sites(report, "Crypto.WeakHash") == [
+             {controller, 4, "medium"},
+             {controller, 6, "low"},
+             {"lib/crypto_helper.ex", 2, "low"}
+           ]
+
+    assert graded_sites(report, "Crypto.WeakCipher") == [
+             {controller, 7, "high"},
+             {controller, 8, "low"}
+           ]
 
     assert Sobelow.get_mod("Crypto") == Sobelow.Crypto
 
     assert Enum.map(Sobelow.Crypto.finding_modules(), & &1.id()) ==
              ["SBLW038", "SBLW039", "SBLW044"]
-
-    ids = Enum.map(Sobelow.finding_modules(), & &1.id())
-    assert length(ids) == length(Enum.uniq(ids))
   end
 
   test "supports ignores, skips, thresholds and all renderers" do

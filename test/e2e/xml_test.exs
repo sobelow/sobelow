@@ -25,14 +25,9 @@ defmodule SobelowTest.E2E.XMLTest do
     assert Enum.sort(Enum.map(found, &{&1["line"], &1["confidence"]})) ==
              [{5, "medium"}, {6, "medium"}, {14, "low"}]
 
-    for ignored <- ["DOS.XML", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.XML")
-    end
+    assert_rule_ignored("DOS.XML", ["DOS.XML", "DOS"])
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.XML"], format: format, skip: true)
-      assert output =~ if(format == "sarif", do: "SBLW049", else: "DOS.XML")
-    end
+    assert_rule_formats("DOS.XML", "SBLW049", skip: true)
 
     assert Sobelow.get_mod("DOS.XML") == Sobelow.DOS.XML
     assert Sobelow.DOS.details() =~ "DOS.XML"

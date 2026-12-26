@@ -114,6 +114,21 @@ defmodule Sobelow.ScanCase do
   """
   def fixture_path(fixture), do: Path.join(@fixture_root, fixture)
 
+  @doc false
+  @spec fresh_basic_fixture() :: String.t()
+  def fresh_basic_fixture do
+    fixture = "basic-#{System.unique_integer([:positive])}"
+    root = fixture_path(fixture)
+    File.mkdir!(root)
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(root) end)
+
+    for entry <- ~w(mix.exs config lib) do
+      File.cp_r!(Path.join(fixture_path("basic"), entry), Path.join(root, entry))
+    end
+
+    fixture
+  end
+
   @doc """
   All findings in a report, flattened across confidence levels, each tagged with
   its confidence.
@@ -145,6 +160,78 @@ defmodule Sobelow.ScanCase do
     report
     |> findings()
     |> Enum.filter(&String.starts_with?(Map.fetch!(&1, "type"), module <> ":"))
+  end
+
+  @doc false
+  @spec in_file(map(), String.t(), Path.t()) :: [map()]
+  def in_file(report, rule, suffix) do
+    report |> findings_for(rule) |> Enum.filter(&String.ends_with?(&1["file"], suffix))
+  end
+
+  @doc false
+  @spec graded_sites(map(), String.t()) :: [{Path.t(), non_neg_integer(), String.t()}]
+  def graded_sites(report, rule) do
+    report
+    |> findings_for(rule)
+    |> Enum.map(fn finding ->
+      # TLS source filenames can include the checkout path before the fixture root.
+      [_, file] = String.split(finding["file"], fixture_path("basic") <> "/")
+      {file, finding["line"], finding["confidence"]}
+    end)
+    |> Enum.sort()
+  end
+
+  @doc false
+  @spec logged_at(Path.t()) :: [Sobelow.Finding.t()]
+  def logged_at(path) do
+    FindingLog.log()
+    |> Enum.flat_map(fn {_, entries} -> Enum.map(entries, fn {_, finding, _} -> finding end) end)
+    |> Enum.filter(&(&1.filename == path))
+  end
+
+  @doc false
+  @spec assert_skip_fingerprints(
+          Sobelow.Finding.t(),
+          String.t(),
+          Macro.t(),
+          Path.t(),
+          pos_integer()
+        ) :: true
+  def assert_skip_fingerprints(finding, type, node, relative_path, line) do
+    parts = [type, node, relative_path, line]
+    assert finding.type == type
+    assert finding.vuln_source == node
+    assert finding.vuln_line_no == line
+    assert finding.fingerprint == Integer.to_string(:erlang.phash2(parts), 16)
+    assert finding.legacy_fingerprint == Base.encode16(:erlang.md5(:erlang.term_to_binary(parts)))
+  end
+
+  @doc false
+  @spec assert_rule_formats(String.t(), String.t(), keyword()) :: true
+  def assert_rule_formats(rule, id, opts \\ []) do
+    for format <- ~w(txt compact flycheck github) do
+      {output, _} = scan_io("basic", [only: [rule], format: format] ++ opts)
+      assert output =~ rule
+    end
+
+    {sarif, _} = scan_io("basic", [only: [rule], format: "sarif"] ++ opts)
+    assert_sarif_rule(sarif, id)
+  end
+
+  @doc false
+  @spec assert_sarif_rule(String.t(), String.t()) :: true
+  def assert_sarif_rule(output, id) do
+    [run] = Jason.decode!(output)["runs"]
+    assert Enum.any?(run["tool"]["driver"]["rules"], &(&1["id"] == id))
+    assert Enum.any?(run["results"], &(&1["ruleId"] == id))
+  end
+
+  @doc false
+  @spec assert_rule_ignored(String.t(), [String.t()]) :: :ok
+  def assert_rule_ignored(rule, choices) do
+    Enum.each(choices, fn ignored ->
+      assert [] = scan("basic", ignored: [ignored]) |> findings_for(rule)
+    end)
   end
 
   @doc """

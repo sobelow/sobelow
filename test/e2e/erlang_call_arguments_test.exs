@@ -42,7 +42,9 @@ defmodule SobelowTest.E2E.ErlangCallArgumentsTest do
   test "unrelated imports, excluded arities and neighboring modules stay unreported" do
     temp_fixture_file("basic", "lib/unrelated_imports.ex", """
     defmodule UnrelatedImports do
-      import Other, only: [hash: 2, script: 1]
+      import Other, only: [hash: 2, script: 1, consult: 1, crypto_one_time: 4]
+      def terms(file), do: consult(file)
+      def cipher(data, key), do: crypto_one_time(:rc4, key, data, true)
       def digest(data), do: hash(:md5, data)
       def code(file), do: script(file)
       def excluded(data) do
@@ -67,10 +69,7 @@ defmodule SobelowTest.E2E.ErlangCallArgumentsTest do
     """)
 
     report = scan("basic", only: ["DOS.Consult", "RCE.File", "Crypto"])
-
-    for check <- ["DOS.Consult", "RCE.File", "Crypto.WeakHash", "Crypto.WeakCipher"] do
-      assert [] = findings_for(report, check)
-    end
+    assert findings(report) == []
   end
 
   defp lines(report, check) do

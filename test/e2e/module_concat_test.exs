@@ -28,10 +28,7 @@ defmodule SobelowTest.E2E.ModuleConcatTest do
 
     assert [] = scan("basic", ignored: ["DOS"]) |> findings_for("DOS.ModuleConcat")
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.ModuleConcat"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW042", else: "DOS.ModuleConcat")
-    end
+    assert_rule_formats("DOS.ModuleConcat", "SBLW042")
   end
 
   test "unrelated aliases and excluded import arities stay unreported" do

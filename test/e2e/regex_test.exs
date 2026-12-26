@@ -28,14 +28,9 @@ defmodule SobelowTest.E2E.RegexTest do
     assert Enum.sort(Enum.map(found, &{&1["line"], &1["confidence"]})) ==
              [{6, "medium"}, {7, "medium"}, {11, "medium"}, {17, "low"}]
 
-    for ignored <- ["DOS.Regex", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.Regex")
-    end
+    assert_rule_ignored("DOS.Regex", ["DOS.Regex", "DOS"])
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.Regex"], format: format, skip: true)
-      assert output =~ if(format == "sarif", do: "SBLW051", else: "DOS.Regex")
-    end
+    assert_rule_formats("DOS.Regex", "SBLW051", skip: true)
 
     assert Sobelow.get_mod("DOS.Regex") == Sobelow.DOS.Regex
     assert Sobelow.DOS.details() =~ "DOS.Regex"
