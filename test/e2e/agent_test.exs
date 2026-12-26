@@ -456,21 +456,32 @@ defmodule Sobelow.AgentTest do
     assert List.last(Agent.tools()).inputSchema.dependentRequired ==
              %{scan: ["finding"], finding: ["scan"]}
 
+    {start, _} = call(session, "scan", %{"scan" => "start", "limit" => 1})
+
+    required = %{
+      "sobelow_explain" => %{"scan" => start.scan, "finding" => hd(start.findings).ref},
+      "sobelow_rule" => %{"rule" => "SBLW019"}
+    }
+
     for tool <- Agent.tools() do
       assert tool.annotations.readOnlyHint and not tool.inputSchema.additionalProperties
+      valid = Map.get(required, tool.name, %{})
+      assert :ok = Agent.Tools.validate(tool.name, valid)
 
-      for args <- [
+      for extra <- [
             %{"root" => "../elsewhere"},
             %{"skip" => true},
             %{"baseline" => "PRIVATE"},
             %{"threshold" => "high"},
             %{"only" => []},
             %{"rule_packs" => ["PRIVATE"]},
-            nil,
-            [],
             %{limit: 1}
           ] do
-        error(session, tool.name, args, :invalid_arguments)
+        error(session, tool.name, Map.merge(valid, extra), :invalid_arguments)
+      end
+
+      for malformed <- [nil, []] do
+        error(session, tool.name, malformed, :invalid_arguments)
       end
     end
 
@@ -491,6 +502,7 @@ defmodule Sobelow.AgentTest do
     end
 
     error(session, "change_policy", %{}, :unknown_tool)
+    error(session, "sobelow_explain", %{}, :invalid_arguments)
     error(session, "sobelow_rule", %{}, :invalid_arguments)
     error(session, "sobelow_rule", %{"rule" => String.duplicate("x", 257)}, :invalid_arguments)
 
@@ -522,7 +534,10 @@ defmodule Sobelow.AgentTest do
     for engine <- ~w(next legacy) do
       args = ["--no-config", "--private", "--engine", engine, "--details"]
 
-      assert capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["SBLW019"]) end) ==
+      by_id = capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["SBLW019"]) end)
+      assert by_id =~ Sobelow.Traversal.FileModule.details()
+
+      assert by_id ==
                capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["Traversal.FileModule"]) end)
     end
   end
@@ -533,7 +548,9 @@ defmodule Sobelow.AgentTest do
   } do
     {:ok, task} = Verification.start(root: root, rule_packs: [Pack], only: ["Custom"])
     custom = Agent.new(task)
-    {page, _} = call(custom, "scan")
+    {page, _} = call(custom, "scan", %{"limit" => 25})
+    assert page.total == 11 and length(page.findings) == 11
+    refute page.truncated
     assert Enum.all?(page.findings, &(&1.rule_id == "Custom/sample"))
     {rule, _} = call(custom, "rule", %{"rule" => "Custom/sample"})
     assert rule.guidance == :pack and rule.truncated
@@ -664,7 +681,7 @@ defmodule Sobelow.AgentTest do
           "defmodule Page do\n use AppWeb, :controller\n def show(conn, params), do: #{expression}\nend"
         )
 
-        {:ok, report} = Sobelow.scan(root: root, only: [rule])
+        assert {:ok, %{status: :complete} = report} = Sobelow.scan(root: root, only: [rule])
 
         assert length(Enum.filter(report.findings, &(&1.path == "lib/page_controller.ex"))) ==
                  count

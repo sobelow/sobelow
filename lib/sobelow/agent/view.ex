@@ -69,11 +69,10 @@ defmodule Sobelow.Agent.View do
           do: {i, j, site}
 
     {items, page} = page(steps, args)
-    finding = finding(row, entry)
 
     %{
       scan: entry.ref,
-      finding: finding,
+      finding: finding(row, entry),
       verify_arguments: arguments(entry, row.id),
       paths: length(row.paths),
       steps: for({i, j, site} <- items, do: %{path: i, step: j, location: location(site)}),
@@ -112,7 +111,6 @@ defmodule Sobelow.Agent.View do
   @doc "Describe one changed occurrence, preferring the current scan for follow-up."
   @spec change(map(), map(), map()) :: map()
   def change(row, left, right) do
-    # Investigate the edited occurrence unless only the earlier one remains.
     focus = if row.after, do: right, else: left
 
     %{

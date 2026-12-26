@@ -119,15 +119,18 @@ defmodule Sobelow.CustomRulesTest do
     json = report |> Report.render("json-v2") |> Jason.decode!()
     assert json["rules"] == report.rule_ids
 
-    assert Enum.frequencies_by(json["findings"], & &1["rule_id"]) == %{
-             "ExamplePack/dynamic-choice" => 2,
-             "ExamplePack/dynamic-preview" => 3,
-             "ExamplePack/review-pipeline" => 1
-           }
+    expected = %{
+      "ExamplePack/dynamic-choice" => 2,
+      "ExamplePack/dynamic-preview" => 3,
+      "ExamplePack/review-pipeline" => 1
+    }
+
+    assert Enum.frequencies_by(json["findings"], & &1["rule_id"]) == expected
 
     [run] = report |> Report.render("sarif") |> Jason.decode!() |> Map.fetch!("runs")
     descriptors = Map.new(run["tool"]["driver"]["rules"], &{&1["id"], &1})
     assert descriptors["ExamplePack/dynamic-choice"]["help"]["text"] =~ "Choice.pick/2"
+    assert Enum.frequencies_by(run["results"], & &1["ruleId"]) == expected
 
     for result <- run["results"] do
       assert descriptors[result["ruleId"]]
@@ -187,7 +190,10 @@ defmodule Sobelow.CustomRulesTest do
   test "packs are per request, and source or config cannot opt into running them", %{
     tmp_dir: root
   } do
-    write(root, ".sobelow-conf", "rule_packs: [ExamplePack]\n")
+    write(root, ".sobelow-conf", ~s([rule_packs: [:"Elixir.ExamplePack"], format: "json-v2"]))
+
+    assert {:ok, [rule_packs: [ExamplePack] = packs, format: "json-v2"]} =
+             Mix.Tasks.Sobelow.read_config_file(Path.join(root, ".sobelow-conf"))
 
     canary = Path.join(root, "rule-executed")
 
@@ -200,14 +206,22 @@ defmodule Sobelow.CustomRulesTest do
 
     opts = [root: root, snapshot: true]
     assert {:ok, plain} = Sobelow.scan(opts)
+    refute ExamplePack.Choice in plain.rules
+
+    cli =
+      ExUnit.CaptureIO.capture_io(fn ->
+        Mix.Tasks.Sobelow.run(["--root", root, "--private"])
+      end)
+
+    assert Jason.decode!(cli)["rules"] == plain.rule_ids
     assert {:error, %ScanError{}} = Sobelow.scan([only: ["ExamplePack"]] ++ opts)
     assert {:error, %ScanError{}} = Sobelow.scan([rule_packs: [Fixture.TargetRule]] ++ opts)
     refute Code.ensure_loaded?(Fixture.TargetRule)
     refute File.exists?(canary)
 
     requests =
-      Task.async_stream([[], [ExamplePack], [], [ExamplePack]], fn packs ->
-        Sobelow.scan(root: root, rule_packs: packs, snapshot: plain.snapshot)
+      Task.async_stream([[], packs, [], packs], fn selected ->
+        Sobelow.scan(root: root, rule_packs: selected, snapshot: plain.snapshot)
       end)
 
     assert [[], external1, [], external2] =

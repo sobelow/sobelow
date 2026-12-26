@@ -136,21 +136,26 @@ defmodule Sobelow.EditorTest do
     assert Enum.sort([a.file, b.file]) == Enum.sort([ctx.caller, other])
   end
 
-  test "several saves in flight discard obsolete publications and reuse the owned snapshot",
-       ctx do
-    test = self()
+  @spec paused_workspace(keyword(), :snapshot | :incremental) :: pid()
+  defp paused_workspace(options, cache_key) do
+    parent = self()
+    publish = fn uri, items -> send(parent, {:publish, uri, items}) end
 
-    scan = fn options ->
-      {:ok, report} = result = Sobelow.scan(options)
-      send(test, {:ready, self(), options[:snapshot] == true, report.stats})
+    scan = fn opts ->
+      {:ok, report} = result = Sobelow.scan(opts)
+      send(parent, {:ready, self(), opts[cache_key] == true, report.stats})
 
       receive do
         :release -> result
       end
     end
 
-    publish = fn uri, items -> send(test, {:publish, uri, items}) end
-    workspace = Workspace.open([root: ctx.root, router: :none], true, publish, scan)
+    Workspace.open(options, true, publish, scan)
+  end
+
+  test "several saves in flight discard obsolete publications and reuse the owned snapshot",
+       ctx do
+    workspace = paused_workspace([root: ctx.root, router: :none], :snapshot)
     assert_receive {:ready, worker, true, _}, 5000
     ref = Process.monitor(worker)
 
@@ -179,20 +184,8 @@ defmodule Sobelow.EditorTest do
   end
 
   test "an incremental worker rechecks the newest save before publishing", ctx do
-    parent = self()
-    publish = fn uri, items -> send(parent, {:publish, uri, items}) end
-
-    scan = fn options ->
-      {:ok, report} = result = Sobelow.scan(options)
-      send(parent, {:ready, self(), options[:incremental] == true, report.stats})
-
-      receive do
-        :release -> result
-      end
-    end
-
     options = [root: ctx.root, incremental: true, timeout_ms: 5000, max_cache_bytes: 1_000_000]
-    workspace = Workspace.open(options, true, publish, scan)
+    workspace = paused_workspace(options, :incremental)
     assert_receive {:ready, worker, true, _}, 5000
     Workspace.refresh(workspace)
     send(worker, :release)
@@ -217,9 +210,10 @@ defmodule Sobelow.EditorTest do
   test "LSP initialization accepts incremental limits and reports a deadline safely", ctx do
     server = start_server(ctx.root, true, false, %{incremental: true, timeout_ms: 0})
     uri = Diagnostics.uri(Path.join(ctx.root, "mix.exs"))
-    assert %{^uri => [%{"code" => "coverage", "message" => message}]} = publications(server, 1)
+    view = publications(server, 1)
+    assert %{^uri => [%{"code" => "coverage", "message" => message}]} = view
     assert message =~ "timed out"
-    stop_server(server, 1)
+    stop_server(server, view)
   end
 
   test "loss of mix.exs replaces findings with a warning, and creation starts a fresh scan",
@@ -239,7 +233,7 @@ defmodule Sobelow.EditorTest do
     File.write!(mix, contents)
     send_packet(server, "workspace/didCreateFiles", %{files: [%{uri: uri}]})
     assert compare(server, ctx.root, Map.take(updates, [uri])) == initial
-    stop_server(server, map_size(initial))
+    stop_server(server, initial)
   end
 
   test "a worker exit is visible and a later save recovers without its snapshot", ctx do
@@ -293,7 +287,7 @@ defmodule Sobelow.EditorTest do
     })
 
     assert compare(server, ctx.root, %{}, false) == initial
-    stop_server(server, map_size(initial))
+    stop_server(server, initial)
   end
 
   test "review edits clear existing diagnostics and changed evidence reopens the helper", ctx do
@@ -315,10 +309,11 @@ defmodule Sobelow.EditorTest do
     File.write!(ctx.caller, String.replace(@caller, ~s|params["path"]|, "0"))
     save(server, ctx.caller)
     store = Diagnostics.uri(ctx.helper)
-    assert %{^store => [site]} = publications(server, 1)
+    view = publications(server, 1)
+    assert %{^store => [site]} = view
     assert site["message"] =~ "low confidence"
     refute site["relatedInformation"]
-    stop_server(server, 1)
+    stop_server(server, view)
   end
 
   test "folders with a shared prefix keep separate results and use the configured threshold",
@@ -351,7 +346,10 @@ defmodule Sobelow.EditorTest do
       event: %{removed: [folder], added: []}
     })
 
-    stop_server(server, map_size(first))
+    # Wait for the server to process the folder removal before requesting shutdown.
+    send_packet(server, "test/sync", nil, 3)
+    assert %{"id" => 3, "error" => %{"code" => -32_601}} = read_packet(server)
+    stop_server(server, first)
   end
 
   test "umbrella scans keep the location and evidence in the selected child", ctx do
@@ -361,10 +359,11 @@ defmodule Sobelow.EditorTest do
     options = %{workspace: true, only: ["Traversal"], ignore_files: ["apps/demo/lib/caller.ex"]}
     server = start_server(ctx.tmp_dir, true, false, options)
     uri = Diagnostics.uri(Path.join(child, "lib/store.ex"))
-    assert %{^uri => [site]} = publications(server, 1)
+    view = publications(server, 1)
+    assert %{^uri => [site]} = view
     assert site["message"] =~ "low confidence"
     refute site["relatedInformation"]
-    stop_server(server, 1)
+    stop_server(server, view)
   end
 
   test "an empty project reports missing coverage and an unexpected workspace exit releases the worker",
@@ -453,9 +452,9 @@ defmodule Sobelow.EditorTest do
     })
   end
 
-  defp stop_server(port, count \\ 0) do
+  defp stop_server(port, view \\ %{}) do
     send_packet(port, "shutdown", nil, 2)
-    assert Enum.all?(publications(port, count), fn {_, items} -> items == [] end)
+    assert publications(port, map_size(view)) == Map.new(view, fn {uri, _} -> {uri, []} end)
     assert %{"id" => 2, "result" => nil} = read_packet(port)
     send_packet(port, "exit", nil)
     assert_receive {^port, {:exit_status, 0}}, 5000

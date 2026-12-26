@@ -165,7 +165,7 @@ defmodule Sobelow.WorkspaceTest do
     assert Enum.any?(report.findings, &(&1.path == "apps/beta/lib/shared.ex"))
     assert Enum.any?(report.diagnostics, &(&1.status == :analysis_error))
     assert Enum.any?(report.diagnostics, &(&1.status == :unparseable))
-    assert {:error, %ScanError{}} = Baseline.export(report, [])
+    assert {:error, %ScanError{}} = Baseline.export(report, owner: "team", reason: "test")
     assert %{"status" => "partial"} = Report.render(report, "json-v2") |> Jason.decode!()
   end
 
