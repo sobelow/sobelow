@@ -15,6 +15,8 @@ defmodule Sobelow.Finding do
   separate package, see `Sobelow.Rule` and `Sobelow.RulePack`.
   """
 
+  alias Sobelow.FunctionAnalysis
+
   @typedoc "The confidence assigned to a reported occurrence."
   @type confidence :: :high | :medium | :low
 
@@ -147,7 +149,7 @@ defmodule Sobelow.Finding do
   end
 
   defp confidence_variable({_, _, [_head, [do: _body]]} = fun, vuln, var) when is_atom(var) do
-    case Sobelow.FunctionAnalysis.confidence_aliases(fun, vuln) do
+    case FunctionAnalysis.confidence_aliases(fun, vuln) do
       {:ok, aliases} -> Map.get(aliases, var, var)
       :error -> uncached_confidence_variable(fun, vuln, var)
     end
@@ -156,18 +158,12 @@ defmodule Sobelow.Finding do
   defp confidence_variable(_, _, var), do: var
 
   defp uncached_confidence_variable({_, _, [_head, [do: body]]}, vuln, var) do
-    statements =
-      case body do
-        {:__block__, _, list} -> list
-        single -> [single]
-      end
-
     aliases =
-      Enum.reduce_while(statements, %{}, fn statement, aliases ->
+      Enum.reduce_while(FunctionAnalysis.statements(body), %{}, fn statement, aliases ->
         if contains_node?(statement, vuln) do
           {:halt, aliases}
         else
-          {:cont, track_alias(statement, aliases)}
+          {:cont, FunctionAnalysis.track_alias(statement, aliases)}
         end
       end)
 
@@ -181,18 +177,6 @@ defmodule Sobelow.Finding do
     found?
   end
 
-  defp track_alias({:=, _, [{left, _, nil}, {right, _, nil}]}, aliases)
-       when is_atom(left) and is_atom(right) do
-    Map.put(aliases, left, Map.get(aliases, right, right))
-  end
-
-  defp track_alias({:=, _, [{left, _, nil}, _]}, aliases) when is_atom(left) do
-    Map.delete(aliases, left)
-  end
-
-  defp track_alias(_, aliases), do: aliases
-
-  # Public callers can still create findings from just a type string.
   @doc "Resolve the rule, falling back to the historical type prefix for older callers."
   @spec rule_module(t()) :: module() | nil
   def rule_module(%{rule: nil, type: type}) when is_binary(type) do

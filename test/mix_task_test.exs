@@ -162,6 +162,24 @@ defmodule SobelowTest.MixTaskTest do
     assert parse(["--include-mix-tasks", "--include-scripts"]).include_scripts == true
   end
 
+  @tag :tmp_dir
+  test "config lists preserve literal commas and a disabled exit still allows a threshold",
+       %{tmp_dir: root} do
+    for exit <- [nil, false] do
+      File.write!(
+        Path.join(root, ".sobelow-conf"),
+        inspect(exit: exit, threshold: :medium, ignore_files: ["lib/a,b.ex"], only: ["SQL"])
+      )
+
+      env = parse(["--root", root, "--ignore", ",,XSS.Raw,"])
+      assert env.exit_on == false
+      assert env.threshold == :medium
+      assert env.ignored_files == [Path.expand("lib/a,b.ex", root)]
+      assert env.only == ["SQL"]
+      assert env.ignored == ["XSS.Raw"]
+    end
+  end
+
   describe "--exit" do
     test "bare --exit defaults to low" do
       assert parse(["--exit"]).exit_on == :low

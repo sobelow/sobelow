@@ -9,7 +9,6 @@ defmodule Sobelow.Print do
   """
   @spec add_findings([Sobelow.Finding.t()], module() | nil) :: :ok
   def add_findings(findings, rule \\ nil) do
-    # The legacy collector predates the structured evidence basis.
     Enum.each(findings, fn finding ->
       add_finding(%{finding | rule: rule || finding.rule, evidence: nil})
     end)
@@ -109,9 +108,7 @@ defmodule Sobelow.Print do
   def log_flycheck_finding(%Finding{} = finding), do: log_line(finding, &flycheck/1)
 
   defp log_line(finding, render) do
-    Sobelow.log_finding(finding)
-
-    if Sobelow.loggable?(finding, finding.confidence) do
+    if Sobelow.log_finding(finding) == :ok do
       IO.puts(render.(finding))
     end
   end
@@ -154,10 +151,6 @@ defmodule Sobelow.Print do
 
   @doc "Print the enclosing function and its definition line."
   @spec print_finding_fun_metadata(Macro.t(), non_neg_integer() | String.t()) :: :ok
-  def print_finding_fun_metadata({:unquote, _, _} = fun_name, line_no) do
-    print_finding_fun_metadata(Macro.to_string(fun_name), line_no)
-  end
-
   def print_finding_fun_metadata(fun_name, line_no) do
     finding_fun_metadata(fun_name, line_no) |> IO.puts()
   end
@@ -234,11 +227,7 @@ defmodule Sobelow.Print do
     |> get_highest_sev()
   end
 
-  def get_sev(params, var, false) do
-    do_get_sev(params, var, :high, :medium)
-  end
-
-  def get_sev(params, var, nil) do
+  def get_sev(params, var, severity) when severity in [false, nil] do
     do_get_sev(params, var, :high, :medium)
   end
 
@@ -285,24 +274,21 @@ defmodule Sobelow.Print do
   end
 
   defp highlight_variables(fun, find) do
-    {new_ast, highlights} =
-      Macro.prewalk(fun, %{}, fn ast, acc ->
-        case ast do
-          ^find ->
-            highlight_key = make_highlight_key(acc)
-            updated_acc = Map.put(acc, highlight_key, ast)
-            {String.to_atom(highlight_key), updated_acc}
+    Macro.prewalk(fun, %{}, fn ast, acc ->
+      case ast do
+        ^find ->
+          highlight_key = make_highlight_key(acc)
+          updated_acc = Map.put(acc, highlight_key, ast)
+          {String.to_atom(highlight_key), updated_acc}
 
-          # normalizes template variables
-          {{_, _, [{_, _, [:EEx, :Engine]}, _]}, _, [{:var!, _, [{:assigns, _, _}]}, key]} ->
-            {"@#{key}", acc}
+        # normalizes template variables
+        {{_, _, [{_, _, [:EEx, :Engine]}, _]}, _, [{:var!, _, [{:assigns, _, _}]}, key]} ->
+          {"@#{key}", acc}
 
-          _ ->
-            {ast, acc}
-        end
-      end)
-
-    {new_ast, highlights}
+        _ ->
+          {ast, acc}
+      end
+    end)
   end
 
   defp add_highlights(code_string, highlights) do

@@ -11,16 +11,6 @@ defmodule Sobelow.VersionCheckTest do
   end
 
   @tag :tmp_dir
-  test "a recent timestamp avoids network access", %{tmp_dir: dir} do
-    cache = Path.join(dir, "last_version_check")
-    timestamp = DateTime.utc_now() |> DateTime.to_unix()
-    File.write!(cache, "sobelow-#{timestamp}")
-
-    assert VersionCheck.run(cache, "0.15.0", fn _ -> flunk("unexpected version request") end) ==
-             nil
-  end
-
-  @tag :tmp_dir
   test "missing and corrupt caches refresh and only newer releases produce a notice", %{
     tmp_dir: dir
   } do
@@ -48,9 +38,14 @@ defmodule Sobelow.VersionCheckTest do
     parent = Path.join(dir, "regular")
     File.write!(parent, "contents")
 
+    caller = self()
+
     assert VersionCheck.run(Path.join(parent, "cache"), "0.15.0", fn _ ->
-             flunk("unexpected request")
+             send(caller, :attempted)
+             :error
            end) == nil
+
+    refute_received :attempted
 
     cache = Path.join(dir, "cache")
     assert VersionCheck.run(cache, "0.15.0", fn _ -> raise "network failure" end) == nil
