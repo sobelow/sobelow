@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from time import monotonic
 
 
 def endpoint(path, access, mode):
@@ -23,6 +24,23 @@ def pipe(stack, path):
     return reader, writer
 
 
+def read_ping(reader, timeout_ms):
+    """Read only the initial line, with one deadline for the entire reply."""
+    deadline = monotonic() + timeout_ms / 1000
+    reply = bytearray()
+    while len(reply) < 4096:
+        remaining = deadline - monotonic()
+        if remaining <= 0 or not select.select([reader], [], [], remaining)[0]:
+            break
+        byte = reader.read(1)
+        if not byte or monotonic() > deadline:
+            break
+        if byte == b"\n":
+            return json.loads(reply)
+        reply.extend(byte)
+    raise OSError("Sobelow MCP startup failed")
+
+
 @contextmanager
 def prepared(server, directory):
     # The first turn has its own grace period, independent of startup_timeout.
@@ -36,19 +54,21 @@ def prepared(server, directory):
                                    stdin=incoming, stdout=outgoing)
         incoming.close()
         outgoing.close()
+        shutdown_grace = 0
         try:
             writer.write(b'{"jsonrpc":"2.0","id":0,"method":"ping"}' + b"\n")
-            ready, _, _ = select.select([reader], [], [], server["startup_timeout"] / 1000)
-            reply = reader.readline() if ready else b""
-            if not reply or json.loads(reply) != {"jsonrpc": "2.0", "id": 0, "result": {}}:
+            reply = read_ping(reader, server["startup_timeout"])
+            if reply != {"jsonrpc": "2.0", "id": 0, "result": {}} or type(reply["id"]) is not int:
                 raise OSError("Sobelow MCP startup failed")
+            # Only a ready session needs time to flush on normal shutdown.
+            shutdown_grace = 5
             yield dict(server, command=sys.executable,
                        args=["-I", "-B", str(Path(__file__).resolve()), str(requests), str(replies)])
         finally:
             writer.close()
             reader.close()
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=shutdown_grace)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()

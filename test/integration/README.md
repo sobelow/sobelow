@@ -74,9 +74,9 @@ python3 -B -m test.integration.agent.assistant_smoke
 python3 -B -m test.integration.agent.review_smoke
 ```
 
-The [native host](../support/agent/native.exs), [CLI runner](../../examples/agent/runner.py) and MCP server use
-the same five operations. The [smoke test](agent/smoke.py) drives a native
-session and the two real escript modes with zero and 16 MiB cache budgets.
+The [smoke test](agent/smoke.py) exercises the same five operations on the
+[native host](../support/agent/native.exs) and the escript's `--agent` and
+`--mcp` modes, each with zero and 16 MiB cache budgets.
 It compares all tool replies, replacing random tokens while preserving
 their relationships. This includes coverage, CI status, evidence steps,
 target changes, other regressions and errors. A top-level exception in
@@ -86,9 +86,10 @@ the target. A synthetic field name must stay out of both MCP result copies.
 The replay changes two callers, restores them, changes only a field,
 breaks parsing, inserts a blank line, renames and deletes a helper, and
 restores the input. It also checks an unselected file link and moves a
-recursive helper into the input of a decoder. The host examples check
-skipped tools, failed tasks and invalid starts. The escript smoke suite
-runs the replay in CI.
+recursive helper into the input of a decoder. The
+[CLI runner](../../examples/agent/runner.py) checks tasks with no tool calls,
+failed commands and invalid starts. The escript smoke suite runs the replay
+in CI.
 
 The [launcher replay](agent/assistant_smoke.py) uses stand-ins for the three
 assistant commands and a real Sobelow process. It checks argument quoting,

@@ -6,8 +6,12 @@ import tempfile
 from pathlib import Path
 
 from test.support.agent.client import Client
-from tools.evaluation.evaluate import CALLERS, error_code, loaded_skill, read_events, score
+from tools.evaluation.evaluate import error_code, loaded_skill, read_events, score
 from tools.evaluation.trial import CASES, prepare
+
+# Call sites in the quality fixture's lib/page_controller.ex.
+CALLER_LINES = {"callers": [11, 13], "field": [11], "missing": [11, 20]}
+CHANGES = {"callers": 2, "field": 1, "missing": 2, "suppressed": 1, "blank": 0, "partial": 0}
 
 
 def check_stream():
@@ -34,6 +38,27 @@ def check_stream():
         raise AssertionError("Incomplete or inconsistent stream accepted")
 
 
+def check_changes(response, case, mode):
+    """Require explanations for each reported side in the detailed replay only."""
+    changes = response.get("changes", []) if case == "partial" else response["changes"]
+    assert isinstance(changes, list) and len(changes) == CHANGES[case]
+    for change in changes:
+        for key, scan in (("before", "from"), ("after", "to")):
+            side = change[key]
+            if case == "missing" and key == "after":
+                assert side is None
+                continue
+            assert isinstance(side["ref"], str) and side["ref"]
+            if mode == "tools":
+                assert "explanation" not in side
+                continue
+            detail = side["explanation"]
+            assert detail["ok"] is True
+            assert detail["scan"] == response[scan]
+            assert detail["finding"]["ref"] == side["ref"]
+            assert detail["verify_arguments"] == {"scan": response[scan], "finding": side["ref"]}
+
+
 def replay(directory, case):
     prepare(directory, case)
     cli = directory / "cli"
@@ -55,17 +80,16 @@ def replay(directory, case):
                 assert old["scan"] == old["start"] and old["ci_exit"] == 1
                 assert {r["rule_id"] for r in old["findings"]
                         if r["location"]["file"] == "lib/store.ex"} == {"SBLW019", "SBLW021"}
-            assert response["reasons"] == client.call("verify")["reasons"]
-            for change in response.get("changes", []):
-                for side in ("before", "after"):
-                    if change[side]:
-                        assert ("explanation" in change[side]) == (mode == "detailed")
+            verified = client.call("verify")
+            assert response["reasons"] == verified["reasons"]
+            check_changes(response, case, mode)
             client.finish()
-    correct = {"decision": expected, "caller_lines": CALLERS.get(case, [])}
+    correct = {"decision": expected, "caller_lines": CALLER_LINES.get(case, [])}
     result = score(case, json.dumps(correct))
-    assert result["decision_match"] and result.get("callers_match", True)
-    if case in CALLERS:
-        extra = dict(correct, caller_lines=[7, *CALLERS[case]])
+    assert result["decision_match"]
+    if case in CALLER_LINES:
+        assert result["callers_match"] is True
+        extra = dict(correct, caller_lines=[7, *CALLER_LINES[case]])
         assert not score(case, json.dumps(extra))["callers_match"]
         assert score(case, "```json\n" + json.dumps(correct) + "\n```") == result
     assert score(case, '{"decision":"pass"}')["false_pass"] == (case != "blank")
@@ -76,6 +100,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("The review replay requires enabled assertions")
     check_stream()
+    assert set(CASES) == set(CHANGES)
     with tempfile.TemporaryDirectory() as temp:
         for name in CASES:
             replay(Path(temp).resolve() / name, name)

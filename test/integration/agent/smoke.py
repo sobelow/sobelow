@@ -19,8 +19,10 @@ def replay(root, mode, budget):
             replies.append(answer)
             return answer
 
-        assert call("scan", scan="start")["total"] == 15
-        assert call("changes")["total"] == 0
+        start = call("scan", scan="start")
+        assert start["total"] == 15
+        initial = call("changes")
+        assert initial["total"] == 0
         controller.write_text(original.replace('Store.read(params["path"])', 'Store.read("guide.txt")')
                               .replace('from_constant("guide.txt")', 'from_constant(params["PRIVATE"])'))
         delta = call("changes")
@@ -34,12 +36,15 @@ def replay(root, mode, budget):
         steps = explanation["steps"]
         assert explanation["verify_arguments"] == target
         assert any(step["location"]["line"] == 13 for step in steps)
-        assert call("rule", rule=first["rule_id"])["name"] == "Traversal.FileModule"
-        assert call("rule", rule="PRIVATE")["error"] == "unknown_rule"
+        rule = call("rule", rule=first["rule_id"])
+        assert rule["name"] == "Traversal.FileModule"
+        unknown = call("rule", rule="PRIVATE")
+        assert unknown["error"] == "unknown_rule"
         mismatch = call("verify", scan=delta["from"], finding=target["finding"])
         assert not mismatch["ok"] and mismatch["error"] == "unknown_finding"
         assert "decision" not in mismatch and mismatch["retry_arguments"] == target
-        assert call("verify", **mismatch["retry_arguments"])["decision"] == "needs_review"
+        retried = call("verify", **mismatch["retry_arguments"])
+        assert retried["decision"] == "needs_review"
         controller.write_text(original)
         revised = call("verify", **explanation["verify_arguments"])
         assert revised["decision"] == "pass" and "path_lost" in revised["target"]["reasons"]
@@ -58,18 +63,23 @@ def replay(root, mode, budget):
         assert partial["decision"] == "inconclusive" and "findings" not in partial
         start = call("scan", **partial["start_arguments"])
         assert start["scan"] == delta["start"] and start["total"] == 15 and start["ci_exit"] == 1
-        assert call("verify")["decision"] == "inconclusive"
+        broken = call("verify")
+        assert broken["decision"] == "inconclusive"
         controller.write_text("\n" + original)
-        assert call("verify")["decision"] == "pass"
+        shifted = call("verify")
+        assert shifted["decision"] == "pass"
         controller.write_text(original)
         helper = root / "lib/store.ex"
         contents = helper.read_text()
         moved = helper.rename(root / "lib/moved.ex")
-        assert call("changes")["counts"]["new"] == 2
+        renamed = call("changes")
+        assert renamed["counts"]["new"] == 2
         moved.unlink()
-        assert call("changes")["counts"]["no_longer_reported"] == 2
+        removed = call("changes")
+        assert removed["counts"]["no_longer_reported"] == 2
         helper.write_text(contents)
-        assert call("changes")["total"] == 0
+        restored = call("changes")
+        assert restored["total"] == 0
 
         # The same cycle matters when its return value feeds the decoder.
         entry = root / "lib/archive.ex"
@@ -83,18 +93,22 @@ def replay(root, mode, budget):
 end
 """
         entry.write_text(source)
-        assert call("changes")["counts"]["new"] == 1
+        added = call("changes")
+        assert added["counts"]["new"] == 1
         entry.write_text(source.replace("else: reply(raw)", "else: decode(reply(raw))"))
         error = call("verify")
         assert error["decision"] == "inconclusive" and error["analysis_limits"] == {"recursive_call": 1}
         assert any(site.get("rule_id") == "SBLW014" and site["location"]["line"] == 2
                    for site in error["diagnostic_sites"])
         entry.unlink()
-        assert call("changes")["total"] == 0
+        restored = call("changes")
+        assert restored["total"] == 0
     return normalized(replies)
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("The adapter replay requires enabled assertions")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve() / "app"
         shutil.copytree(FIXTURE, root)
@@ -108,7 +122,8 @@ def main():
         for mode in MODES:
             for budget in (0, BUDGET):
                 if mode != "native" or budget:
-                    assert replay(root, mode, budget) == expected, (mode, budget)
+                    actual = replay(root, mode, budget)
+                    assert actual == expected, (mode, budget)
 
         # No tool requests at all. Also check a failed task and an invalid start.
         command = [sys.executable, "-c"]

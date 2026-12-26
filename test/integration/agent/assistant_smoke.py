@@ -64,20 +64,35 @@ def handshake(server, root):
     assert json.loads(response.stdout)["result"]["serverInfo"]["name"] == "sobelow"
 
 
+def failed_start(code, timeout=5000):
+    from examples.agent.lmx_stdio import prepared
+    server = dict(command=sys.executable, args=["-c", "input()\n" + code], startup_timeout=timeout)
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            with prepared(server, Path(directory)):
+                raise AssertionError("Launched the client without an MCP session")
+        except OSError as error:
+            assert "startup failed" in str(error)
+
+
 def main():
     if not __debug__:
         raise RuntimeError("The assistant replay requires enabled assertions")
     if hasattr(os, "mkfifo"):
-        from examples.agent.lmx_stdio import prepared
-        with tempfile.TemporaryDirectory() as directory:
-            # An executable that accepts the ping and exits successfully
-            # without a reply is still a failed start.
-            silent = dict(command=sys.executable, args=["-c", "input()"], startup_timeout=5000)
-            try:
-                with prepared(silent, Path(directory)):
-                    raise AssertionError("Launched the client without an MCP session")
-            except OSError as error:
-                assert "startup failed" in str(error)
+        ping = '{"jsonrpc":"2.0","id":0,"result":{}}'
+        failed_start("")  # Silent exit after accepting the ping.
+        failed_start(f"print({ping!r}, end='')")
+        failed_start(f"print(' ' * 4096 + {ping!r})")
+        failed_start("""print('{"jsonrpc":"2.0","id":false,"result":{}}')""")
+        # Each gap fits the budget, but the complete reply arrives too late.
+        failed_start("""import select, sys
+for part in ('{"jsonrpc":"2.0",', '"id":0,'):
+    print(part, end='', flush=True)
+    if select.select([sys.stdin], [], [], 0.2)[0]:
+        sys.exit()
+print('"result":{}}', flush=True)
+sys.stdin.read()
+""", timeout=300)
 
     with tempfile.TemporaryDirectory() as directory:
         parent = Path(directory).resolve()
@@ -122,6 +137,14 @@ def main():
                     server = json.loads(subprocess.check_output([*config, name, *options]))["mcpServers"]["sobelow"]
             handshake(server, root)
             probe.unlink()
+            if name == "claude":
+                (root / "-router.ex").write_text("defmodule Site.Router do\n  use Phoenix.Router\nend\n")
+                flagged = ["--router=-router.ex" if arg == "--no-router" else arg for arg in command]
+                host = subprocess.run(flagged, text=True, capture_output=True, check=True, env=env)
+                assert json.loads(host.stdout)["can_complete"]
+                server = json.loads(probe.read_text())[2]["mcpServers"]["sobelow"]
+                assert "--router=-router.ex" in server["args"]
+                probe.unlink()
             blocked = [*command[:3], "--baseline", str(root / "local.json"), *command[3:]]
             host = subprocess.run(blocked, text=True, capture_output=True, env=env)
             result = json.loads(host.stdout)
