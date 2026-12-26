@@ -44,6 +44,7 @@ defmodule Sobelow.Agent.Config do
   defp argument({key, true}), do: ["--" <> flag(key)]
   defp argument({key, false}), do: ["--no-" <> flag(key)]
   defp argument({key, value}) when is_list(value), do: argument({key, Enum.join(value, ",")})
+  defp argument({key, "-" <> _ = value}), do: ["--" <> flag(key) <> "=" <> value]
   defp argument({key, value}), do: ["--" <> flag(key), to_string(value)]
   defp flag(key), do: String.replace(Atom.to_string(key), "_", "-")
 

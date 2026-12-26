@@ -1,3 +1,5 @@
+Code.require_file("../../examples/rule_pack/lib/example_pack.ex", __DIR__)
+
 defmodule Sobelow.AgentTest do
   use Sobelow.ScanCase, async: false
   import ExUnit.CaptureIO
@@ -20,6 +22,65 @@ defmodule Sobelow.AgentTest do
     end
 
     def check(input), do: Sobelow.Rule.dynamic_calls(input, :read, [:File], 0)
+  end
+
+  defmodule LongRule do
+    @doc false
+    @spec definition() :: Sobelow.Rule.definition()
+    def definition do
+      %{
+        Pack.definition()
+        | name: String.pad_trailing("Custom.Sample", 257, "A"),
+          id: String.pad_trailing("Custom/sample", 257, "a")
+      }
+    end
+
+    @doc false
+    @spec check(Sobelow.Rule.Input.t()) :: [Sobelow.Rule.Match.t()]
+    defdelegate check(input), to: Pack
+  end
+
+  defmodule BoundaryPack do
+    @doc false
+    @spec manifest() :: map()
+    def manifest, do: %{Pack.manifest() | rules: [__MODULE__, LongRule]}
+
+    @doc false
+    @spec definition() :: Sobelow.Rule.definition()
+    def definition do
+      rule = LongRule.definition()
+      %{rule | name: binary_part(rule.name, 0, 256), id: binary_part(rule.id, 0, 256)}
+    end
+
+    @doc false
+    @spec check(Sobelow.Rule.Input.t()) :: [Sobelow.Rule.Match.t()]
+    defdelegate check(input), to: Pack
+  end
+
+  defmodule PipelinePack do
+    @behaviour Sobelow.RulePack
+    @behaviour Sobelow.Rule
+
+    @impl true
+    def manifest,
+      do: %{
+        ExamplePack.manifest()
+        | rules: [ExamplePack.Choice, ExamplePack.ReviewPipeline, __MODULE__]
+      }
+
+    @impl true
+    def definition do
+      rule = ExamplePack.ReviewPipeline.definition()
+
+      %{
+        rule
+        | id: String.pad_trailing(rule.id, 257, "a"),
+          name: String.pad_trailing(rule.name, 257, "A")
+      }
+    end
+
+    @impl true
+    defdelegate check(input), to: ExamplePack.ReviewPipeline
   end
 
   setup %{tmp_dir: dir} do
@@ -200,6 +261,45 @@ defmodule Sobelow.AgentTest do
     error(last, "sobelow_changes", %{"from" => first.scan}, :unknown_scan)
     assert {retained, _} = call(last, "scan", %{"scan" => first.start})
     assert retained == start
+  end
+
+  for budget <- [0, 1_000_000] do
+    test "new results keep their oldest source usable with cache budget #{budget}", %{
+      session: session,
+      root: root
+    } do
+      session = Agent.new(session.task, max_cache_bytes: unquote(budget))
+      {oldest, session} = call(session, "scan", %{"limit" => 25})
+      {middle, session} = call(session, "scan")
+      {latest, session} = call(session, "scan")
+      store = Enum.find(oldest.findings, &(&1.location.file == "lib/store.ex"))
+      target = %{"scan" => oldest.scan, "finding" => store.ref}
+      File.rm!(Path.join(root, store.location.file))
+
+      {delta, compared} = call(session, "changes", %{"from" => oldest.scan, "limit" => 1})
+      assert delta.from == oldest.scan
+      assert [removed] = delta.changes
+      assert removed.explain_arguments == target
+
+      {check, verified} = call(session, "verify", Map.put(target, "limit", 1))
+      assert check.from == oldest.start and check.target.from == oldest.scan
+      assert check.target.explain_arguments == target
+
+      for {page, next} <- [{delta, compared}, {check, verified}] do
+        assert page.total == 2 and page.next_offset == 1
+        args = %{"from" => page.from, "to" => page.to, "offset" => page.next_offset}
+        {last, ^next} = call(next, "changes", args)
+        assert [%{kind: :no_longer_reported} = other] = last.changes
+        assert other.before.ref != hd(page.changes).before.ref
+        {explanation, ^next} = call(next, "explain", target)
+        assert explanation.finding == store
+        assert {^latest, ^next} = call(next, "scan", %{"scan" => latest.scan})
+        error(next, "sobelow_scan", %{"scan" => middle.scan}, :unknown_scan)
+
+        {_, later} = call(next, "scan")
+        error(later, "sobelow_explain", target, :unknown_scan)
+      end
+    end
   end
 
   test "a failed target lookup requires an explicit retry using the original pair", %{
@@ -448,6 +548,88 @@ defmodule Sobelow.AgentTest do
     {_, again} = call(next, "scan")
     assert again.cache == nil
     refute Map.has_key?(Agent.stats(again), :unchanged_inputs)
+  end
+
+  test "long pack IDs have bounded session references distinct from a valid 256-byte prefix", %{
+    root: root,
+    controller: file
+  } do
+    File.rm!(file)
+    {:ok, task} = Verification.start(root: root, rule_packs: [BoundaryPack], only: ["Custom"])
+    {page, session} = call(Agent.new(task), "scan")
+    assert [short, long] = page.findings
+    assert short.rule_id == BoundaryPack.definition().id
+    assert long.rule_id == LongRule.definition().id
+    refute Map.has_key?(short, :rule_arguments)
+
+    for key <- [short.rule_id, BoundaryPack.definition().name] do
+      assert byte_size(key) == 256
+      {rule, _} = call(session, "rule", %{"rule" => key})
+      assert rule.rule_id == short.rule_id
+    end
+
+    for key <- [long.rule_id, LongRule.definition().name] do
+      assert byte_size(key) == 257
+      invalid = error(session, "sobelow_rule", %{"rule" => key}, :invalid_arguments)
+      assert invalid.hint =~ "rule_arguments"
+    end
+
+    assert byte_size(long.rule_arguments["rule"]) in 1..256
+    {rule, _} = call(session, "rule", long.rule_arguments)
+    assert rule.rule_id == long.rule_id and rule.name == LongRule.definition().name
+    assert rule.guidance == :pack and rule.truncated and byte_size(rule.remediation) == 1023
+    error(Agent.new(task), "sobelow_rule", long.rule_arguments, :unknown_rule)
+
+    File.write!(
+      Path.join(root, long.location.file),
+      "defmodule Quality.Store do\n def read(p), do: p\nend\n"
+    )
+
+    {delta, session} = call(session, "changes")
+    assert [_, %{kind: :no_longer_reported} = removed] = delta.changes
+    assert removed.rule_arguments == long.rule_arguments
+    {explanation, _} = call(session, "explain", removed.explain_arguments)
+    assert explanation.finding.rule_arguments == long.rule_arguments
+    assert {^rule, _} = call(session, "rule", removed.rule_arguments)
+  end
+
+  test "a newly discovered router makes its selected pack guidance available", %{root: root} do
+    {:ok, task} =
+      Verification.start(root: root, rule_packs: [PipelinePack], only: ["ExamplePack"])
+
+    session = Agent.new(task)
+    short = ExamplePack.ReviewPipeline.definition()
+    long = PipelinePack.definition()
+    error(session, "sobelow_rule", %{"rule" => short.id}, :unknown_rule)
+
+    router = Path.join(root, "lib/router.ex")
+
+    File.write!(router, """
+    defmodule Quality.Router do
+      use Phoenix.Router
+      pipeline :review do
+        plug :fetch_session
+      end
+    end
+    """)
+
+    {page, session} = call(session, "scan")
+    assert [regular, extended] = page.findings
+    assert regular.rule_id == short.id and extended.rule_id == long.id
+    {by_id, _} = call(session, "rule", %{"rule" => regular.rule_id})
+    assert by_id.rule_id == short.id
+    assert {^by_id, _} = call(session, "rule", %{"rule" => short.name})
+    {by_ref, _} = call(session, "rule", extended.rule_arguments)
+    assert by_ref.rule_id == long.id
+    error(session, "sobelow_changes", %{"to" => page.scan}, :build_changed)
+
+    {again, session} = call(session, "scan")
+    assert List.last(again.findings).rule_arguments == extended.rule_arguments
+    File.rm!(router)
+    {_, session} = call(session, "scan")
+    assert {^by_ref, _} = call(session, "rule", extended.rule_arguments)
+    session = Enum.reduce(1..2, session, fn _, current -> elem(call(current, "scan"), 1) end)
+    error(session, "sobelow_rule", extended.rule_arguments, :unknown_rule)
   end
 
   test "guidance points at checked arguments with matching clean controls", %{

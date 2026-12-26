@@ -45,6 +45,15 @@ defmodule Sobelow.Agent.View do
       suppression: row.suppression,
       review: row.review
     }
+    |> rule_arguments(entry)
+  end
+
+  @spec rule_arguments(map(), map()) :: map()
+  defp rule_arguments(result, entry) do
+    case get_in(entry, [:rules, result.rule_id, :ref]) do
+      nil -> result
+      ref -> Map.put(result, :rule_arguments, %{"rule" => ref})
+    end
   end
 
   @doc "Map a local occurrence ID to the tool references for one scan."
@@ -115,6 +124,7 @@ defmodule Sobelow.Agent.View do
       before: side(row.before, left.refs[row.id]),
       after: side(row.after, right.refs[row.id])
     }
+    |> rule_arguments(focus)
     |> path_note(row)
   end
 
