@@ -67,6 +67,22 @@ defmodule Sobelow.HEExTest do
              [{7, 22}, {7, 42}, {8, 11}]
   end
 
+  test "grapheme columns agree in text, inside attributes, and after completed tags" do
+    for text <- ["cafe\u0301", "👩\u200D💻", "🇨🇦"],
+        prefix <- [
+          text,
+          "<p title=\"#{text}\" data=",
+          "<p title=\"#{text}\">",
+          "<%!-- #{text} {ignored} --%>",
+          "#{text}{1}#{text}<p title=\"#{text}\" data="
+        ] do
+      ast = HEEx.ast("first\r\n#{prefix}{raw(@name)}>", "text.heex", 5)
+      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert Parse.get_fun_line(raw) == 6
+      assert Parse.get_fun_column(raw) == String.length(prefix) + 2
+    end
+  end
+
   test "HTML comments cannot disable interpolation after the comment" do
     source =
       "<!-- <div phx-no-curly-interpolation> {raw(@comment)} -->\n<span>{raw(@input)}</span>"
@@ -82,6 +98,12 @@ defmodule Sobelow.HEExTest do
   end
 
   for tag <- ["script", "style"] do
+    test "an unterminated #{tag} leaves its remaining text uninterpreted" do
+      ast = HEEx.ast("{raw(@first)}<#{unquote(tag)}>{raw(@text)}", "text.heex")
+      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert Macro.to_string(raw) == "raw(@first)"
+    end
+
     test "#{tag} text cannot be interpreted as HTML attributes or closing ancestor tags" do
       source = """
       <div>

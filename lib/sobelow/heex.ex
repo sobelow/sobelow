@@ -1,6 +1,7 @@
 defmodule Sobelow.HEEx do
   @moduledoc false
 
+  @comments ~r/<%!--.*?--%>/s
   @void_tags ~w(area base br col embed hr img input link meta param source track wbr)
   @tag ~r/\A<(\/?)([\w.:-]+)/
   @disable_attribute ~r/\Aphx-no-curly-interpolation(?:\s|=|\/?>)/
@@ -10,117 +11,170 @@ defmodule Sobelow.HEEx do
   def ast(source, file, line \\ 1) do
     if not String.valid?(source), do: syntax_error(file, line, 1)
 
-    source =
-      Regex.replace(~r/<%!--.*?--%>/s, source, fn comment ->
+    masked =
+      Regex.replace(@comments, source, fn comment ->
         String.replace(comment, ~r/[^\n]/u, " ")
       end)
 
-    eex = EEx.compile_string(source, file: file, line: line)
-    {:__block__, [], [eex | scan(source, file, line, 1, [], [])]}
+    eex = EEx.compile_string(masked, file: file, line: line)
+    parser = {file, brace_columns(source, masked)}
+    {:__block__, [], [eex | scan(masked, parser, line, 1, [], [])]}
   end
 
-  defp scan("", _file, _line, _column, _stack, asts), do: Enum.reverse(asts)
+  defp scan("", _parser, _line, _column, _stack, asts), do: Enum.reverse(asts)
 
-  defp scan(source, file, line, column, [{name, _} | rest] = stack, asts)
+  defp scan(source, parser, line, column, [{name, _} | rest], asts)
        when name in ["script", "style"] do
     # Phoenix treats these bodies as text until their own closing tag. Literal
     # HTML examples inside JavaScript or CSS cannot change interpolation scope.
-    ending = "</#{name}>"
-
-    case :binary.match(source, ending) do
-      {position, size} -> advance(source, position + size, file, line, column, rest, asts)
-      :nomatch -> advance(source, byte_size(source), file, line, column, stack, asts)
-    end
+    advance(source, through(source, "</#{name}>"), parser, line, column, rest, asts)
   end
 
-  defp scan("<!--" <> _ = source, file, line, column, stack, asts) do
-    advance(source, through(source, "-->"), file, line, column, stack, asts)
+  defp scan("<!--" <> _ = source, parser, line, column, stack, asts) do
+    advance(source, through(source, "-->"), parser, line, column, stack, asts)
   end
 
-  defp scan("<%" <> _ = source, file, line, column, stack, asts) do
+  defp scan("<%" <> _ = source, parser, line, column, stack, asts) do
     length = through(source, "%>")
-    advance(source, length, file, line, column, stack, asts)
+    advance(source, length, parser, line, column, stack, asts)
   end
 
-  defp scan("<" <> _ = source, file, line, column, stack, asts) do
+  defp scan("<" <> _ = source, parser, line, column, stack, asts) do
     case Regex.run(@tag, source) do
       [_prefix, closing, name] ->
-        {size, tag_asts, disabled?} = tag(source, file, line, column, nil, 0, [], false)
+        {size, tag_asts, disabled?} = tag(source, parser, line, column, nil, 0, [], false)
         tag = binary_part(source, 0, size)
-        tag_asts = if closing == "", do: tag_asts, else: []
+        asts = if closing == "", do: tag_asts ++ asts, else: asts
         stack = update_stack(stack, tag, closing, String.downcase(name), disabled?)
-        advance(source, byte_size(tag), file, line, column, stack, Enum.reverse(tag_asts) ++ asts)
+        advance(source, size, parser, line, column, stack, asts)
 
       _ ->
-        advance(source, 1, file, line, column, stack, asts)
+        advance(source, 1, parser, line, column, stack, asts)
     end
   end
 
-  defp scan("{" <> rest = source, file, line, column, stack, asts) do
+  defp scan("{" <> rest = source, parser, line, column, stack, asts) do
     if Enum.any?(stack, &elem(&1, 1)) do
-      advance(source, 1, file, line, column, stack, asts)
+      advance(source, 1, parser, line, column, stack, asts)
     else
-      case expression(rest, file, line, column + 1) do
-        {length, ast} -> advance(source, length + 1, file, line, column, stack, [ast | asts])
-        nil -> syntax_error(file, line, column)
-      end
+      {length, ast} = interpolation(rest, parser, line, column, 0)
+      advance(source, length + 1, parser, line, column, stack, [ast | asts])
     end
   end
 
-  defp scan(source, file, line, column, stack, asts) do
+  defp scan(source, parser, line, column, stack, asts) do
     <<char::utf8, _::binary>> = source
-    advance(source, byte_size(<<char::utf8>>), file, line, column, stack, asts)
+    advance(source, byte_size(<<char::utf8>>), parser, line, column, stack, asts)
   end
 
   # Find the end of a tag and collect its expressions together. Attribute
   # expressions are parsed once, with the same source positions as body ones.
-  defp tag("", _file, _line, _column, _quote, size, asts, disabled?),
-    do: {size, Enum.reverse(asts), disabled?}
+  defp tag("", _parser, _line, _column, _quote, size, asts, disabled?),
+    do: {size, asts, disabled?}
 
-  defp tag(source, file, line, column, quote, size, asts, disabled?) do
+  defp tag(source, parser, line, column, quote, size, asts, disabled?) do
     <<char::utf8, rest::binary>> = source
     width = byte_size(<<char::utf8>>)
 
     case {quote, char} do
       {nil, ?>} ->
-        {size + width, Enum.reverse(asts), disabled?}
+        {size + width, asts, disabled?}
 
       {nil, char} when char in [?\s, ?\t, ?\n, ?\r, ?\f] ->
         # Only attribute names outside quoted values and Elixir expressions
         # can disable interpolation. Expression values are consumed below.
         disabled? = disabled? or Regex.match?(@disable_attribute, rest)
         {line, column} = location(<<char::utf8>>, line, column)
-        tag(rest, file, line, column, nil, size + width, asts, disabled?)
+        tag(rest, parser, line, column, nil, size + width, asts, disabled?)
 
       {nil, ?{} ->
-        case expression(rest, file, line, column + 1) do
-          {length, ast} ->
-            consumed = binary_part(source, 0, length + 1)
-            {line, column} = location(consumed, line, column)
-            rest = binary_part(source, length + 1, byte_size(source) - length - 1)
-            tag(rest, file, line, column, nil, size + length + 1, [ast | asts], disabled?)
-
-          nil ->
-            syntax_error(file, line, column + 1)
-        end
+        {length, ast} = interpolation(rest, parser, line, column, 1)
+        consumed = binary_part(source, 0, length + 1)
+        {line, column} = location(consumed, line, column)
+        rest = binary_part(source, length + 1, byte_size(source) - length - 1)
+        tag(rest, parser, line, column, nil, size + length + 1, [ast | asts], disabled?)
 
       {nil, char} when char in [?", ?'] ->
-        tag(rest, file, line, column + 1, char, size + width, asts, disabled?)
+        tag(rest, parser, line, column + 1, char, size + width, asts, disabled?)
 
       {^char, _} ->
-        tag(rest, file, line, column + 1, nil, size + width, asts, disabled?)
+        tag(rest, parser, line, column + 1, nil, size + width, asts, disabled?)
 
       _ ->
         {line, column} = location(<<char::utf8>>, line, column)
-        tag(rest, file, line, column, quote, size + width, asts, disabled?)
+        tag(rest, parser, line, column, quote, size + width, asts, disabled?)
     end
   end
 
+  # The scanner counts single codepoints in text but complete graphemes in
+  # consumed tags. Keep that position for skip hashes. Index actual columns
+  # once by the bytes left after each brace, including across masked comments.
+  @spec brace_columns(String.t(), String.t()) :: %{optional(non_neg_integer()) => pos_integer()}
+  defp brace_columns(source, masked) do
+    if Regex.match?(~r/[^\x00-\x7F]/, source) do
+      text = Regex.replace(@comments, source, &String.replace(&1, "{", " "))
+
+      {columns, _} =
+        Enum.map_reduce(String.split(text, "{"), 1, fn part, column ->
+          {_, column} = location(part, 1, column)
+          {column, column + 1}
+        end)
+
+      :binary.matches(masked, "{")
+      |> Enum.zip(columns)
+      |> Map.new(fn {{offset, _}, column} -> {byte_size(masked) - offset - 1, column} end)
+    else
+      %{}
+    end
+  end
+
+  @spec interpolation(String.t(), {Path.t(), map()}, pos_integer(), pos_integer(), 0 | 1) ::
+          {pos_integer(), Macro.t()}
+  defp interpolation(rest, {file, columns}, line, legacy, error_offset) do
+    column = Map.get(columns, byte_size(rest), legacy)
+
+    case expression(rest, file, line, column + 1) do
+      {size, ast} -> {size, remember_offset(ast, line, legacy - column)}
+      nil -> syntax_error(file, line, column + error_offset)
+    end
+  end
+
+  # Mark the full expression. In a qualified call split after the dot, only
+  # the receiver can be on the adjusted line while the call starts later.
+  @spec remember_offset(Macro.t(), pos_integer(), integer()) :: Macro.t()
+  defp remember_offset(ast, _, 0), do: ast
+
+  defp remember_offset(ast, line, offset) do
+    Macro.prewalk(ast, fn
+      {name, meta, args} when is_list(meta) ->
+        delta = if meta[:line] == line and is_integer(meta[:column]), do: offset, else: 0
+        {name, [{:sobelow_heex_offset, delta} | meta], args}
+
+      node ->
+        node
+    end)
+  end
+
+  @doc "Reproduce the HEEx source columns used by historical skip files."
+  @spec fingerprint_source(Macro.t()) :: Macro.t()
+  def fingerprint_source({_, [{:sobelow_heex_offset, _} | _], _} = ast) do
+    Macro.prewalk(ast, fn
+      {name, [{:sobelow_heex_offset, 0} | meta], args} ->
+        {name, meta, args}
+
+      {name, [{:sobelow_heex_offset, offset} | meta], args} ->
+        {name, Keyword.update!(meta, :column, &(&1 + offset)), args}
+
+      node ->
+        node
+    end)
+  end
+
+  def fingerprint_source(ast), do: ast
+
   # Ask Elixir to recognize the complete expression. This also handles quoted
   # braces, sigils and nested maps without reproducing the Elixir tokenizer.
-  defp expression(source, file, line, column), do: expression(source, file, line, column, 0)
-
-  defp expression(source, file, line, column, offset) do
+  defp expression(source, file, line, column, offset \\ 0) do
     case :binary.match(source, "}", scope: {offset, byte_size(source) - offset}) do
       {position, _} ->
         candidate = binary_part(source, 0, position)
@@ -166,7 +220,7 @@ defmodule Sobelow.HEEx do
     if name in @void_tags or String.ends_with?(tag, "/>") do
       stack
     else
-      [{name, disabled? or name in ["script", "style"]} | stack]
+      [{name, disabled?} | stack]
     end
   end
 
@@ -177,11 +231,11 @@ defmodule Sobelow.HEEx do
     end
   end
 
-  defp advance(source, length, file, line, column, stack, asts) do
+  defp advance(source, length, parser, line, column, stack, asts) do
     consumed = binary_part(source, 0, length)
     rest = binary_part(source, length, byte_size(source) - length)
     {line, column} = location(consumed, line, column)
-    scan(rest, file, line, column, stack, asts)
+    scan(rest, parser, line, column, stack, asts)
   end
 
   defp location("\n", line, _column), do: {line + 1, 1}

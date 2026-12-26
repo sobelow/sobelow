@@ -117,6 +117,61 @@ defmodule Sobelow.ParserContextTest do
     assert restored.findings == first.findings
   end
 
+  test "corrected template columns retain historical skip hashes and semantic IDs", %{root: root} do
+    source = Path.join(root, "lib/inline.ex")
+    template = Path.join(root, "lib/sample.html.heex")
+    opts = [root: root, router: :none, only: ["XSS.Raw"]]
+
+    write = fn text ->
+      File.write!(source, """
+      defmodule Inline do
+        def render(assigns), do: ~H"#{text}{@input |> Phoenix.HTML.raw()}"
+      end
+      """)
+
+      File.write!(template, """
+      <p title="#{text}" data={raw(@name)}></p>
+      #{text}{raw(
+        @multiple
+      )}
+      #{text}{Phoenix.HTML.
+        raw(@qualified)}
+      """)
+    end
+
+    # One grapheme sets the display position. Two codepoints reproduce the
+    # historical hash input, including each runtime's choice of call token.
+    write.("x")
+    assert {:ok, display} = Sobelow.scan(opts)
+    write.("xx")
+    assert {:ok, original} = Sobelow.scan(opts)
+    write.("a\u0301")
+    assert {:ok, current} = Sobelow.scan([snapshot: true] ++ opts)
+    assert current.status == :complete
+    assert length(current.findings) == 4
+
+    for finding <- current.findings do
+      previous = Enum.find(original.findings, &(&1.semantic_id == finding.semantic_id))
+      expected = Enum.find(display.findings, &(&1.semantic_id == finding.semantic_id))
+      assert finding.vuln_line_no == expected.vuln_line_no
+      assert finding.vuln_col_no == expected.vuln_col_no
+      assert finding.fingerprint == previous.fingerprint
+      assert finding.legacy_fingerprint == previous.legacy_fingerprint
+    end
+
+    assert_cli(opts, current)
+    assert_snapshot(opts, current.snapshot, current)
+
+    for key <- [:fingerprint, :legacy_fingerprint] do
+      skips = Enum.map_join(original.findings, "\n", &Map.fetch!(&1, key))
+      File.write!(Path.join(root, ".sobelow-skips"), skips)
+      assert {:ok, skipped} = Sobelow.scan([skip: true] ++ opts)
+      assert Report.visible(skipped) == []
+      assert length(skipped.suppressed) == 4
+      assert_cli([skip: true] ++ opts, skipped)
+    end
+  end
+
   defp assert_snapshot(opts, snapshot, expected) do
     assert {:ok, warm} = Sobelow.scan([snapshot: snapshot] ++ opts)
     assert warm.stats.snapshot_hits > 0
@@ -126,14 +181,16 @@ defmodule Sobelow.ParserContextTest do
 
   defp assert_cli(opts, report) do
     args =
-      ~w(--private --no-config --no-router --format json --root) ++
+      ~w(--private --no-config --no-router --format github --root) ++
         [opts[:root], "--only", hd(opts[:only])]
 
-    expected = report |> Report.render("json") |> Jason.decode!()
+    args = if opts[:skip], do: ["--skip" | args], else: args
+    workspace = System.get_env("GITHUB_WORKSPACE") || File.cwd!()
+    expected = Report.render(report, "github", github_workspace: workspace) || ""
 
     for engine <- [[], ~w(--engine legacy)] do
       output = capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ engine) end)
-      assert Jason.decode!(output) == expected
+      assert String.trim_trailing(output) == String.trim_trailing(expected)
     end
   end
 end
