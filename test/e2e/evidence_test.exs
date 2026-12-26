@@ -274,6 +274,8 @@ defmodule Sobelow.EvidenceTest do
     assert [%{limit: :capture_arity, line: 3, value: 255}] = initial.diagnostics
     assert [%{rule: Sobelow.Traversal.FileModule}] = initial.findings
     assert {:ok, reused} = Sobelow.scan([snapshot: initial.snapshot] ++ opts)
+    assert reused.stats.snapshot_hits > 0
+    assert Map.get(reused.stats, :ast_parses, 0) == 0
     assert reused.diagnostics == initial.diagnostics
     assert reused.findings == initial.findings
   end

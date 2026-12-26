@@ -2,48 +2,49 @@ defmodule SobelowTest.E2E.BinToTermTest do
   use Sobelow.ScanCase, async: false
 
   test "grades decoder protections and preserves historical Erlang fingerprints" do
-    temp_fixture_file("basic", "lib/term_decoder.ex", """
-    defmodule TermDecoder do
-      def plain(data), do: :erlang.binary_to_term(data)
-      def safe(data), do: :erlang.binary_to_term(data, [:safe])
-      def piped(data), do: data |> :erlang.binary_to_term([:used, :safe])
-      def unknown(data, opts), do: :erlang.binary_to_term(data, opts)
-      def executable(data), do: Plug.Crypto.non_executable_binary_to_term(data)
-      def protected(data), do: Plug.Crypto.non_executable_binary_to_term(data, [:safe])
-      def protected_pipe(data), do: data |> Plug.Crypto.non_executable_binary_to_term([:safe, :used])
-      def unknown_plug(data, opts), do: Plug.Crypto.non_executable_binary_to_term(data, opts)
-      def no_safe(data), do: Plug.Crypto.non_executable_binary_to_term(data, [:used])
-    end
-    """)
+    relative_path = "lib/term_decoder.ex"
 
-    found = scan("basic") |> findings_for("Misc.BinToTerm")
-    assert Enum.frequencies_by(found, & &1["confidence"]) == %{"high" => 5, "medium" => 2}
-    assert Enum.sort(Enum.map(found, & &1["line"])) == [2, 3, 4, 5, 6, 9, 10]
-
-    Sobelow.FindingLog.log()
-    |> Map.values()
-    |> List.flatten()
-    |> Enum.each(fn {_details, finding, _} ->
-      if finding.type == "Misc.BinToTerm: Unsafe `binary_to_term`" and
-           finding.vuln_line_no in 2..5 do
-        historical =
-          Sobelow.Parse.get_erlang_fun_vars_and_meta(
-            finding.fun_source,
-            0,
-            :binary_to_term,
-            :erlang
-          )
-
-        [old] =
-          Sobelow.Finding.init(finding.type, finding.filename, :high)
-          |> Sobelow.Finding.multi_from_def(finding.fun_source, historical)
-
-        assert Sobelow.Finding.fingerprint(old) == Sobelow.Finding.fingerprint(finding)
-
-        assert Sobelow.Finding.legacy_fingerprint(old) ==
-                 Sobelow.Finding.legacy_fingerprint(finding)
+    path =
+      temp_fixture_file("basic", relative_path, """
+      defmodule TermDecoder do
+        def plain(data), do: :erlang.binary_to_term(data)
+        def safe(data), do: :erlang.binary_to_term(data, [:safe])
+        def piped(data), do: data |> :erlang.binary_to_term([:used, :safe])
+        def unknown(data, opts), do: :erlang.binary_to_term(data, opts)
+        def executable(data), do: Plug.Crypto.non_executable_binary_to_term(data)
+        def protected(data), do: Plug.Crypto.non_executable_binary_to_term(data, [:safe])
+        def protected_pipe(data), do: data |> Plug.Crypto.non_executable_binary_to_term([:safe, :used])
+        def unknown_plug(data, opts), do: Plug.Crypto.non_executable_binary_to_term(data, opts)
+        def no_safe(data), do: Plug.Crypto.non_executable_binary_to_term(data, [:used])
       end
-    end)
+      """)
+
+    grades =
+      scan("basic")
+      |> findings_for("Misc.BinToTerm")
+      |> Enum.sort_by(& &1["line"])
+      |> Enum.group_by(& &1["confidence"], & &1["line"])
+
+    assert grades == %{"high" => [2, 5, 6, 9, 10], "medium" => [3, 4]}
+
+    type = "Misc.BinToTerm: Unsafe `binary_to_term`"
+    lines = File.read!(path) |> String.split("\n")
+    logged = logged_at(path)
+
+    for line <- 2..5 do
+      fun = Code.string_to_quoted!(Enum.at(lines, line - 1), line: line, columns: true)
+
+      {_, [node]} =
+        Macro.prewalk(fun, [], fn
+          {{:., _, [:erlang, :binary_to_term]}, _, _} = call, acc -> {call, [call | acc]}
+          node, acc -> {node, acc}
+        end)
+
+      assert [%{fun_source: ^fun, vuln_source: ^node} = finding] =
+               Enum.filter(logged, &(&1.vuln_line_no == line))
+
+      assert_skip_fingerprints(finding, type, node, relative_path, line)
+    end
   end
 
   test "resolves Plug aliases and imports while retaining safe pipe suppression" do
@@ -228,13 +229,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() ==
-             [4, 16, 23, 32]
+    assert decoder_lines(path) == [4, 16, 23, 32]
   end
 
   test "with failures, guards, and irrefutable patterns distinguish returns" do
@@ -265,13 +260,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() ==
-             [3, 19]
+    assert decoder_lines(path) == [3, 19]
   end
 
   test "map field extraction is distinct from forwarding decoded map or an update" do
@@ -292,7 +281,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
 
         def updated(conn) do
           term = Plug.Crypto.non_executable_binary_to_term(conn.params["cursor"], [:safe])
-          value = %{"position" => term}
+          value = %{"position" => term, other: nil}
           updated = %{value | other: :fixed}
           Consumer.consume(updated)
         end
@@ -304,13 +293,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() ==
-             [9, 15, 22]
+    assert decoder_lines(path) == [9, 15, 22]
   end
 
   test "map updates drop overwritten fields but retain forwarded originals" do
@@ -343,12 +326,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() == [9, 22]
+    assert decoder_lines(path) == [9, 22]
   end
 
   test "bare piped local wrappers and scalar extractors resolve in their module" do
@@ -402,13 +380,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() ==
-             [14, 19]
+    assert decoder_lines(path) == [14, 19]
   end
 
   test "protocol and implementation scopes do not lend wrappers to sibling modules" do
@@ -432,10 +404,11 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
+    assert decoder_lines(path) == [10]
 
-    assert found |> Enum.filter(&String.ends_with?(&1["file"], path)) |> Enum.map(& &1["line"]) ==
-             [10]
+    only_list = String.replace(File.read!(path), "def run(conn)", "defp run(conn)", global: false)
+    File.write!(path, only_list)
+    assert decoder_lines(path) == []
   end
 
   test "multiple callers share one decoder finding, threshold, and saved skip" do
@@ -448,12 +421,9 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found =
-      scan("basic", only: ["Misc.BinToTerm"], threshold: :high)
-      |> findings_for("Misc.BinToTerm")
-      |> Enum.filter(&String.ends_with?(&1["file"], path))
-
-    assert [%{"line" => 2, "confidence" => "high"}] = found
+    {report, found} = scan_decoders(threshold: :high)
+    assert [%{"file" => ^path, "line" => 2, "confidence" => "high"}] = found
+    assert caller_lines(report) == [3, 4]
 
     {output, _stderr} = scan_io("basic", only: ["Misc.BinToTerm"], format: "sarif")
     [run] = Jason.decode!(output)["runs"]
@@ -493,8 +463,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"], skip: true) |> findings_for("Misc.BinToTerm")
-    assert [%{"line" => 3}] = Enum.filter(found, &String.ends_with?(&1["file"], path))
+    assert_visible_caller(path, 3, 6)
   end
 
   test "resolver token handoff through URL decoding and one local decoder wrapper" do
@@ -543,10 +512,9 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert [%{"line" => 3, "confidence" => "high"}] =
-             Enum.filter(found, &String.ends_with?(&1["file"], path))
+    {report, found} = scan_decoders()
+    assert [%{"file" => ^path, "line" => 3, "confidence" => "high"}] = found
+    assert caller_lines(report) == [5, 15]
   end
 
   test "URL decoder variants preserve request provenance for direct decoders" do
@@ -567,12 +535,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
-
-    assert found
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
-           |> Enum.map(& &1["line"])
-           |> Enum.sort() == [4, 10]
+    assert decoder_lines(path) == [4, 10]
   end
 
   test "parser handoff through literal decoder selection and multiple clauses" do
@@ -590,35 +553,33 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    parser =
-      temp_fixture_file("basic", "lib/format_parser.ex", """
-      defmodule FormatParser do
-        alias Plug.Conn
-        def parse(%Conn{} = conn, "application", "vnd.hex+" <> format, _headers, opts) do
-          decoder = get_decoder(format, opts)
-          conn |> Conn.read_body(opts) |> decode(decoder)
-        end
-        defp get_decoder(format, opts) do
-          case format do
-            "erlang" -> FormatDecoder
-            "json" -> Keyword.fetch!(opts, :json_decoder)
-          end
-        end
-        defp decode({:error, _}, _decoder), do: :error
-        defp decode({:ok, body, conn}, decoder) do
-          case decoder.decode(body) do
-            {:ok, terms} when is_map(terms) -> {:ok, terms, conn}
-            {:ok, terms} -> {:ok, %{"_json" => terms}, conn}
-            {:error, _} -> :error
-          end
+    temp_fixture_file("basic", "lib/format_parser.ex", """
+    defmodule FormatParser do
+      alias Plug.Conn
+      def parse(%Conn{} = conn, "application", "vnd.hex+" <> format, _headers, opts) do
+        decoder = get_decoder(format, opts)
+        conn |> Conn.read_body(opts) |> decode(decoder)
+      end
+      defp get_decoder(format, opts) do
+        case format do
+          "erlang" -> FormatDecoder
+          "json" -> Keyword.fetch!(opts, :json_decoder)
         end
       end
-      """)
+      defp decode({:error, _}, _decoder), do: :error
+      defp decode({:ok, body, conn}, decoder) do
+        case decoder.decode(body) do
+          {:ok, terms} when is_map(terms) -> {:ok, terms, conn}
+          {:ok, terms} -> {:ok, %{"_json" => terms}, conn}
+          {:error, _} -> :error
+        end
+      end
+    end
+    """)
 
     found = scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
     assert [%{"line" => 5, "confidence" => "high", "file" => ^decoder}] = found
     assert found |> hd() |> Map.fetch!("variable") =~ "unchecked handoff"
-    refute Enum.any?(found, &(&1["file"] == parser))
   end
 
   test "checked scalar parser result does not forward the decoded aggregate" do
@@ -755,6 +716,8 @@ defmodule SobelowTest.E2E.BinToTermTest do
       temp_fixture_file("basic", "lib/term_declared.ex", """
       defmodule TermDeclared do
         def decode(binary, options \\\\ [])
+        def decode(binary, _options) when is_binary(binary) and byte_size(binary) > 64,
+          do: Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
         def decode(binary, _options) when is_binary(binary),
           do: Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
         def decode(_, _options), do: :invalid
@@ -770,8 +733,12 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    assert [%{"file" => ^decoder, "line" => 4, "confidence" => "high"}] =
-             scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
+    {_report, found} = scan_decoders()
+
+    assert [
+             %{"file" => ^decoder, "line" => 4, "confidence" => "high"},
+             %{"file" => ^decoder, "line" => 6, "confidence" => "high"}
+           ] = Enum.sort_by(found, & &1["line"])
   end
 
   test "cross-file skips apply to callers independently of decoder definitions" do
@@ -791,9 +758,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    assert [%{"file" => ^decoder, "line" => 3, "confidence" => "high"}] =
-             scan("basic", only: ["Misc.BinToTerm"], skip: true)
-             |> findings_for("Misc.BinToTerm")
+    assert_visible_caller(decoder, 3, 4)
   end
 
   test "function annotations preserve ETF caller and decoder skips" do
@@ -816,9 +781,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    assert [%{"file" => ^decoder, "line" => 5}] =
-             scan("basic", only: ["Misc.BinToTerm"], skip: true)
-             |> findings_for("Misc.BinToTerm")
+    assert_visible_caller(decoder, 5, 5)
   end
 
   test "cross-file scalar validation rejects unforwarded terms" do
@@ -863,27 +826,23 @@ defmodule SobelowTest.E2E.BinToTermTest do
     """)
 
     for format <- ["json", "quiet", "github", "txt", "sarif"] do
-      {output, _} = scan_io("basic", only: ["Misc.BinToTerm"], format: format)
-      log = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
+      {report, output, _} = scan_with_report("basic", only: ["Misc.BinToTerm"], format: format)
+      assert caller_lines(report) == [2]
 
-      assert [{_details, finding, _meta}] =
-               Enum.filter(log, fn {_details, finding, _meta} ->
-                 finding.type == "Misc.BinToTerm: Unsafe `binary_to_term`" and
-                   finding.filename == decoder
-               end)
+      assert [%{type: "Misc.BinToTerm: Unsafe `binary_to_term`", vuln_line_no: 2}] =
+               logged_at(decoder)
 
-      assert finding.vuln_line_no == 2
       assert output != ""
+
+      if format == "txt" do
+        assert output =~ "Misc.BinToTerm"
+        assert output =~ Path.basename(decoder)
+      end
     end
   end
 
   test "guards on encoded request fields do not validate decoded terms" do
-    decoder =
-      temp_fixture_file("basic", "lib/guarded_request_decoder.ex", """
-      defmodule GuardedRequestDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/guarded_request_decoder.ex", "GuardedRequestDecoder")
 
     temp_fixture_file("basic", "lib/guarded_request_parser.ex", """
     defmodule GuardedRequestParser do
@@ -912,24 +871,22 @@ defmodule SobelowTest.E2E.BinToTermTest do
       end
       """)
 
-    temp_fixture_file("basic", "lib/nonliteral_default_parser.ex", """
-    defmodule NonliteralDefaultParser do
-      def unknown(conn), do: Consumer.consume(NonliteralDefaultDecoder.decode(conn.params["cursor"]))
-      def explicit(conn), do: Consumer.consume(NonliteralDefaultDecoder.decode(conn.params["cursor"], LiteralTermDecoder))
-    end
-    """)
+    parser =
+      temp_fixture_file("basic", "lib/nonliteral_default_parser.ex", """
+      defmodule NonliteralDefaultParser do
+        def unknown(conn), do: Consumer.consume(NonliteralDefaultDecoder.decode(conn.params["cursor"]))
+        def explicit(conn), do: Consumer.consume(NonliteralDefaultDecoder.decode(conn.params["cursor"], LiteralTermDecoder))
+      end
+      """)
 
-    assert [%{"file" => ^decoder, "line" => 7, "confidence" => "high"}] =
-             scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
+    {report, found} = scan_decoders()
+    assert [%{"file" => ^decoder, "line" => 7, "confidence" => "high"}] = found
+    assert [%{file: ^parser, line: 2, reason: :nonliteral_default}] = report.diagnostics
+    assert caller_lines(report) == [3]
   end
 
   test "branch alternatives preserve request input through decoding" do
-    decoder =
-      temp_fixture_file("basic", "lib/alternative_decoder.ex", """
-      defmodule AlternativeDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/alternative_decoder.ex", "AlternativeDecoder")
 
     temp_fixture_file("basic", "lib/alternative_parser.ex", """
     defmodule AlternativeParser do
@@ -945,12 +902,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   end
 
   test "bounded project traversal warns when clause and depth limits prevent a decision" do
-    decoder =
-      temp_fixture_file("basic", "lib/bounded_decoder.ex", """
-      defmodule BoundedDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/bounded_decoder.ex", "BoundedDecoder")
 
     clauses =
       Enum.map_join(1..13, "\n", fn index ->
@@ -1018,12 +970,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   end
 
   test "guards on encoded aliases cannot validate a later decoded aggregate" do
-    decoder =
-      temp_fixture_file("basic", "lib/aliased_guard_decoder.ex", """
-      defmodule AliasedGuardDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/aliased_guard_decoder.ex", "AliasedGuardDecoder")
 
     temp_fixture_file("basic", "lib/aliased_guard_parser.ex", """
     defmodule AliasedGuardParser do
@@ -1039,17 +986,13 @@ defmodule SobelowTest.E2E.BinToTermTest do
     end
     """)
 
-    assert [%{"file" => ^decoder, "line" => 2, "confidence" => "high"}] =
-             scan("basic", only: ["Misc.BinToTerm"]) |> findings_for("Misc.BinToTerm")
+    {report, found} = scan_decoders()
+    assert [%{"file" => ^decoder, "line" => 2, "confidence" => "high"}] = found
+    assert caller_lines(report) == [2, 7]
   end
 
   test "oversized alternatives warn rather than silently dropping a request path" do
-    decoder =
-      temp_fixture_file("basic", "lib/large_branch_decoder.ex", """
-      defmodule LargeBranchDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/large_branch_decoder.ex", "LargeBranchDecoder")
 
     branches =
       Enum.map_join(1..13, "\n", fn index ->
@@ -1101,12 +1044,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   end
 
   test "ignored or unparseable sources are never indexed as project helpers" do
-    ignored =
-      temp_fixture_file("basic", "lib/ignored_decoder.ex", """
-      defmodule IgnoredTermDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    ignored = decoder_fixture("lib/ignored_decoder.ex", "IgnoredTermDecoder")
 
     temp_fixture_file(
       "basic",
@@ -1136,12 +1074,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   end
 
   test "project branch budget bounds nested decisions without dropping completed handoffs" do
-    decoder =
-      temp_fixture_file("basic", "lib/branch_budget_decoder.ex", """
-      defmodule BranchBudgetDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/branch_budget_decoder.ex", "BranchBudgetDecoder")
 
     branches =
       Enum.map_join(1..130, "\n", fn _ -> "if conn.params[\"choice\"], do: :ok, else: :no" end)
@@ -1165,12 +1098,7 @@ defmodule SobelowTest.E2E.BinToTermTest do
   end
 
   test "an exhausted evaluation budget warns instead of silently dropping request provenance" do
-    decoder =
-      temp_fixture_file("basic", "lib/budget_decoder.ex", """
-      defmodule BudgetDecoder do
-        def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
-      end
-      """)
+    decoder = decoder_fixture("lib/budget_decoder.ex", "BudgetDecoder")
 
     calls = Enum.map_join(1..256, "\n", fn _ -> "drop(conn.params[\"cursor\"])" end)
 
@@ -1202,9 +1130,8 @@ defmodule SobelowTest.E2E.BinToTermTest do
     """)
 
     {_stdout, stderr} = scan_io("basic", only: ["Misc.BinToTerm"])
-    assert stderr =~ "recursive_parser.ex"
-    assert stderr =~ "recursive call"
-    assert length(String.split(stderr, "recursive call")) == 2
+    assert [prefix, _] = String.split(stderr, "recursive call")
+    assert prefix =~ ~r/recursive_parser\.ex:4:\d+[^\n]*\z/
   end
 
   test "literal module defaults resolve using their declaration's alias scope" do
@@ -1264,5 +1191,46 @@ defmodule SobelowTest.E2E.BinToTermTest do
 
     assert help =~ "neither `:safe`"
     assert help =~ "not proof of resource safety"
+  end
+
+  @spec scan_decoders(keyword()) :: {Sobelow.Report.t(), [map()]}
+  defp scan_decoders(opts \\ []) do
+    {report, output, _} = scan_with_report("basic", [only: ["Misc.BinToTerm"]] ++ opts)
+    {report, findings_for(Jason.decode!(output), "Misc.BinToTerm")}
+  end
+
+  @spec caller_lines(Sobelow.Report.t()) :: [pos_integer()]
+  defp caller_lines(report) do
+    assert [%{rule: Sobelow.Misc.BinToTerm, filename: file, vuln_line_no: line} = finding] =
+             report.findings
+
+    finding.code_flows
+    |> Enum.map(fn [{_, caller, _, _}, {^file, ^line, _, _}] -> caller end)
+    |> Enum.sort()
+  end
+
+  @spec assert_visible_caller(Path.t(), pos_integer(), pos_integer()) :: true
+  defp assert_visible_caller(path, decoder_line, caller_line) do
+    {report, found} = scan_decoders(skip: true)
+    assert [%{"file" => ^path, "line" => ^decoder_line, "confidence" => "high"} = decoder] = found
+    assert String.ends_with?(decoder["variable"], "unchecked handoff at line #{caller_line}")
+    assert caller_lines(report) == [caller_line]
+  end
+
+  @spec decoder_lines(Path.t()) :: [pos_integer()]
+  defp decoder_lines(path) do
+    scan("basic", only: ["Misc.BinToTerm"])
+    |> in_file("Misc.BinToTerm", path)
+    |> Enum.map(& &1["line"])
+    |> Enum.sort()
+  end
+
+  @spec decoder_fixture(Path.t(), String.t()) :: Path.t()
+  defp decoder_fixture(path, module_name) do
+    temp_fixture_file("basic", path, """
+    defmodule #{module_name} do
+      def decode(body), do: Plug.Crypto.non_executable_binary_to_term(body, [:safe])
+    end
+    """)
   end
 end

@@ -24,13 +24,23 @@ defmodule Sobelow.CodeFlowTest do
     assert render["level"] == "error"
     assert site(hd(render["locations"])) == {@controller, 3}
 
-    assert Enum.map(paths(render), fn path -> Enum.map(path, &site/1) end) == [
+    paths = sarif_paths(render)
+
+    assert Enum.map(paths, fn path -> Enum.map(path, &site/1) end) == [
              [{@controller, 3}, {@template, 2}],
              [{@controller, 3}, {@template, 3}]
            ]
 
-    assert Enum.all?(List.flatten(paths(render)), &(&1["message"]["text"] =~ "@name"))
-    assert Enum.all?(at(results, @template), &(paths(&1) == []))
+    assert Enum.all?(List.flatten(paths), &(&1["message"]["text"] =~ "@name"))
+
+    template_lines =
+      for result <- at(results, @template) do
+        refute Map.has_key?(result, "codeFlows")
+        {@template, line} = site(hd(result["locations"]))
+        line
+      end
+
+    assert Enum.sort(template_lines) == [1, 2, 3]
 
     {verbose, _} = scan_io("basic", format: "txt", only: ["XSS.Raw"], verbose: true)
 
@@ -66,8 +76,8 @@ defmodule Sobelow.CodeFlowTest do
     opts = [only: ["Traversal.FileModule"], router: :none]
     {sarif, _} = scan_io("no_router", [format: "sarif"] ++ opts)
     [traced, untraced] = Jason.decode!(sarif)["runs"] |> hd() |> Map.fetch!("results")
-    [steps] = paths(traced)
-    assert paths(untraced) == []
+    [steps] = sarif_paths(traced)
+    assert sarif_paths(untraced) == []
     assert site(List.last(steps)) == {"lib/reports.ex", 3}
 
     expected =
@@ -126,7 +136,7 @@ defmodule Sobelow.CodeFlowTest do
         assert site(hd(result["locations"])) == {@controller, 5}
 
         if traced? do
-          assert [[caller, parameter, sink]] = paths(result)
+          assert [[caller, parameter, sink]] = sarif_paths(result)
 
           assert Enum.map([caller, parameter, sink], &site/1) == [
                    {@controller, 3},
@@ -158,7 +168,7 @@ defmodule Sobelow.CodeFlowTest do
     """)
 
     assert [result] = at(results("Traversal.SendFile"), @controller)
-    assert [[caller, parameter, sink]] = paths(result)
+    assert [[caller, parameter, sink]] = sarif_paths(result)
     assert caller["message"]["text"] =~ "argument 2 of deliver/2"
     assert parameter["message"]["text"] =~ "Argument 2 binds path"
     assert sink["message"]["text"] =~ "path is used as argument 3"
@@ -175,8 +185,7 @@ defmodule Sobelow.CodeFlowTest do
     """)
 
     copies = at(results("Traversal.FileModule"), @controller)
-    assert length(copies) == 2
-    assert [[], [[caller, parameter, sink]]] = Enum.sort(Enum.map(copies, &paths/1))
+    assert [[], [[caller, parameter, sink]]] = Enum.sort(Enum.map(copies, &sarif_paths/1))
     assert site(caller) == {@controller, 3}
     assert parameter["message"]["text"] =~ "Argument 2 binds dest"
     assert sink["message"]["text"] =~ "dest is used as argument 2"
@@ -207,7 +216,7 @@ defmodule Sobelow.CodeFlowTest do
 
     results = at(results("Traversal.FileModule"), @controller)
     assert length(results) == 4
-    assert [qualified] = Enum.reject(results, &(paths(&1) == []))
+    assert [qualified] = Enum.reject(results, &(sarif_paths(&1) == []))
     assert site(hd(qualified["locations"])) == {@controller, 18}
   end
 
@@ -220,10 +229,5 @@ defmodule Sobelow.CodeFlowTest do
 
   defp site(%{"physicalLocation" => location}) do
     {location["artifactLocation"]["uri"], location["region"]["startLine"]}
-  end
-
-  defp paths(result) do
-    for %{"threadFlows" => [%{"locations" => locations}]} <- Map.get(result, "codeFlows", []),
-        do: Enum.map(locations, &Map.fetch!(&1, "location"))
   end
 end
