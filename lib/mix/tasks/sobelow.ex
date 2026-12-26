@@ -394,7 +394,7 @@ defmodule Mix.Tasks.Sobelow do
     {target, args} = diff_args(argv)
 
     case System.cmd("mix", ["sobelow" | args]) do
-      {output, 0} -> Sobelow.CLI.diff(target, output)
+      {output, 0} -> Sobelow.CLI.diff(target, output, Sobelow.output_format())
       {_, status} -> fail("Could not compare Sobelow output: scan exited #{status}.")
     end
   end
