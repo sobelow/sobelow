@@ -1,7 +1,7 @@
 defmodule SobelowTest.XSS.SendRespAdversarialTest do
   use ExUnit.Case, async: true
-  alias Sobelow.{Finding, Lexical}
-  alias Sobelow.XSS.SendResp
+  import Sobelow.SendRespFixture, only: [findings: 1]
+  alias Sobelow.Finding
 
   test "explicit imports of unrelated setters cannot suppress a response" do
     for {setter, arguments} <- [
@@ -95,12 +95,7 @@ defmodule SobelowTest.XSS.SendRespAdversarialTest do
           "text/",
           "application/json, text/html"
         ] do
-      assert [%Finding{}] =
-               findings("""
-               def index(conn, input) do
-                 conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
-               end
-               """)
+      assert [%Finding{}] = findings_for_type(type)
     end
   end
 
@@ -142,23 +137,13 @@ defmodule SobelowTest.XSS.SendRespAdversarialTest do
 
   test "browser sniffing placeholders cannot prove a response safe" do
     for type <- ["application/unknown", "unknown/unknown", "*/*"] do
-      assert [%Finding{confidence: :low}] =
-               findings("""
-               def index(conn, input) do
-                 conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
-               end
-               """)
+      assert [%Finding{confidence: :low}] = findings_for_type(type)
     end
   end
 
   test "other scriptable document types retain low-confidence findings" do
     for type <- ["application/xml", "text/xml", "application/example+xml", "application/pdf"] do
-      assert [%Finding{confidence: :low}] =
-               findings("""
-               def index(conn, input) do
-                 conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
-               end
-               """)
+      assert [%Finding{confidence: :low}] = findings_for_type(type)
     end
   end
 
@@ -168,23 +153,13 @@ defmodule SobelowTest.XSS.SendRespAdversarialTest do
           "TEXT/PLAIN; name=html",
           "application/problem+json"
         ] do
-      assert [] ==
-               findings("""
-               def index(conn, input) do
-                 conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
-               end
-               """)
+      assert [] == findings_for_type(type)
     end
   end
 
   test "non-ASCII whitespace and case folding cannot turn an invalid MIME type into a safe one" do
     for type <- ["\u00a0application/json", "application/json\u00a0", "application/\u212ajson"] do
-      assert [%Finding{confidence: :low}] =
-               findings("""
-               def index(conn, input) do
-                 conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
-               end
-               """)
+      assert [%Finding{confidence: :low}] = findings_for_type(type)
     end
   end
 
@@ -204,17 +179,12 @@ defmodule SobelowTest.XSS.SendRespAdversarialTest do
              """)
   end
 
-  defp findings(source) do
-    source
-    |> Code.string_to_quoted!(columns: true)
-    |> Lexical.functions()
-    |> Enum.flat_map(fn {fun, context} ->
-      Lexical.with_context(context, fn ->
-        %Finding{}
-        |> Finding.multi_from_def(fun, SendResp.parse_def(fun))
-        |> Enum.map(&SendResp.set_confidence/1)
-        |> Enum.reject(&SendResp.nil_confidence?/1)
-      end)
-    end)
+  @spec findings_for_type(String.t()) :: [Finding.t()]
+  defp findings_for_type(type) do
+    findings("""
+    def index(conn, input) do
+      conn |> put_resp_header("content-type", #{inspect(type)}) |> send_resp(200, input)
+    end
+    """)
   end
 end

@@ -1,76 +1,41 @@
 defmodule SobelowTest.DOS.ListToAtomTest do
   use ExUnit.Case
   import Sobelow, only: [vuln?: 1]
+  import Sobelow.DefinitionFixture, only: [index: 1, index: 2]
   alias Sobelow.DOS.ListToAtom
 
   test "Unsafe `List.to_atom`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      render conn, List.to_atom(test)
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, List.to_atom(test)")
 
     assert ListToAtom.parse_def(ast) |> vuln?
   end
 
   test "Unsafe indirect `List.to_atom`" do
-    func = """
-    def index(conn, params) do
-      render conn, List.to_atom(params["test"])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index(~S'render conn, List.to_atom(params["test"])', "params")
 
     assert ListToAtom.parse_def(ast) |> vuln?
   end
 
   test "Unsafe `:erlang.list_to_atom`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      render conn, :erlang.list_to_atom(test)
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, :erlang.list_to_atom(test)")
 
     assert ListToAtom.parse_def_erlang(ast) |> vuln?
   end
 
   test "Unsafe piped `:erlang.list_to_atom`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      render conn, test |> :erlang.list_to_atom()
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, test |> :erlang.list_to_atom()")
 
     assert ListToAtom.parse_def_erlang(ast) |> vuln?
   end
 
   test "reports captured `:erlang.list_to_atom` by its capture argument" do
-    func = """
-    def index(conn, _params) do
-      render conn, Enum.map([~c"index"], &:erlang.list_to_atom/1)
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index(~S'render conn, Enum.map([~c"index"], &:erlang.list_to_atom/1)', "_params")
 
     assert {[{_, ["&1"]}], _, _} = ListToAtom.parse_def_erlang(ast)
   end
 
   test "Unsafe multi-stage piped `:erlang.list_to_atom`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      render conn, test |> String.trim() |> :erlang.list_to_atom()
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, test |> String.trim() |> :erlang.list_to_atom()")
 
     assert ListToAtom.parse_def_erlang(ast) |> vuln?
   end
@@ -92,25 +57,13 @@ defmodule SobelowTest.DOS.ListToAtomTest do
   end
 
   test "safe `:erlang.list_to_atom`" do
-    func = """
-    def index(conn, params) do
-      render conn, :erlang.list_to_atom([105, 110, 100, 101, 120])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, :erlang.list_to_atom([105, 110, 100, 101, 120])", "params")
 
     refute ListToAtom.parse_def_erlang(ast) |> vuln?
   end
 
   test "safe `List.to_atom`" do
-    func = """
-    def index(conn, params) do
-      render conn, List.to_atom([105, 110, 100, 101, 120])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("render conn, List.to_atom([105, 110, 100, 101, 120])", "params")
 
     refute ListToAtom.parse_def(ast) |> vuln?
   end

@@ -39,14 +39,9 @@ defmodule Sobelow.Research.CastFieldsTest do
 
   for {name, input, body, broad, review} <- @cases do
     test name do
-      {matched, advisory} = probe(unquote(input), unquote(body))
+      {matched, needs_review} = probe(unquote(input), unquote(body))
       assert matched == unquote(broad)
-      assert is_binary(advisory) == unquote(review)
-
-      if advisory do
-        assert advisory =~ "new persisted field"
-        assert advisory =~ "request"
-      end
+      assert needs_review == unquote(review)
     end
   end
 
@@ -91,13 +86,8 @@ defmodule Sobelow.Research.CastFieldsTest do
         _ -> false
       end)
 
-    advisory =
-      if candidate && unchanged do
-        "Adding a new persisted field to Demo.Profile can allow unchanged request parameters " <>
-          "to set it here. Use an operation-specific list of permitted fields."
-      end
-
-    {candidate != nil, advisory}
+    matched = candidate != nil
+    {matched, matched and unchanged}
   end
 
   defp forms({:__block__, _, nodes}), do: nodes

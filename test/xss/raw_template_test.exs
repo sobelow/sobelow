@@ -4,31 +4,19 @@ defmodule SobelowTest.XSS.RawTemplateTest do
   alias Sobelow.XSS.Raw
 
   test "vulnerable raw in template" do
-    temp = """
-    <%= raw(@user_input) %>
-    """
-
-    ast = EEx.compile_string(temp)
+    ast = EEx.compile_string("<%= raw(@user_input) %>\n")
 
     assert Raw.parse_raw_def(ast) |> vuln?
   end
 
   test "vulnerable piped raw in template" do
-    temp = """
-    <%= @user_input |> raw() %>
-    """
-
-    ast = EEx.compile_string(temp)
+    ast = EEx.compile_string("<%= @user_input |> raw() %>\n")
 
     assert Raw.parse_raw_def(ast) |> vuln?
   end
 
   test "safe raw in template" do
-    temp = """
-    <%= raw("<h1>Test</h1>") %>
-    """
-
-    ast = EEx.compile_string(temp)
+    ast = EEx.compile_string(~s'<%= raw("<h1>Test</h1>") %>\n')
 
     refute Raw.parse_raw_def(ast) |> vuln?
   end

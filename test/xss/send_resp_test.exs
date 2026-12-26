@@ -1,60 +1,42 @@
 defmodule SobelowTest.XSS.SendRespTest do
   use ExUnit.Case
   alias Sobelow.XSS.SendResp
-  alias Sobelow.Finding
+  alias Sobelow.{DefinitionFixture, Finding, Lexical, SendRespFixture}
 
   test "default content_type send_resp" do
-    func = """
-    def index(conn, %{"test" => test}) do
-       send_resp(conn, 200, test)
-    end
-    """
-
-    assert [%Finding{confidence: :high}] = findings(func)
+    assert [%Finding{confidence: :high}] = index_findings("send_resp(conn, 200, test)")
   end
 
   test "vulnerable send_resp" do
-    func = """
-    def index(conn, %{"test" => test}) do
-       put_resp_content_type(conn, "text/html")
-       |> send_resp(200, test)
-    end
-    """
-
-    assert [%Finding{confidence: :high}] = findings(func)
+    assert [%Finding{confidence: :high}] =
+             index_findings("""
+             put_resp_content_type(conn, "text/html")
+             |> send_resp(200, test)
+             """)
   end
 
   test "vulnerable aliased send_resp" do
-    func = """
-    def index(conn, %{"test" => test}) do
-       put_resp_content_type(conn, "text/html")
-       |> Plug.Conn.send_resp(200, test)
-    end
-    """
-
-    assert [%Finding{confidence: :high}] = findings(func)
+    assert [%Finding{confidence: :high}] =
+             index_findings("""
+             put_resp_content_type(conn, "text/html")
+             |> Plug.Conn.send_resp(200, test)
+             """)
   end
 
   test "vulnerable alternative aliased send_resp" do
-    func = """
-    def index(conn, %{"test" => test}) do
-       Plug.Conn.put_resp_content_type(conn, "text/html")
-       |> Plug.Conn.send_resp(200, test)
-    end
-    """
-
-    assert [%Finding{confidence: :high}] = findings(func)
+    assert [%Finding{confidence: :high}] =
+             index_findings("""
+             Plug.Conn.put_resp_content_type(conn, "text/html")
+             |> Plug.Conn.send_resp(200, test)
+             """)
   end
 
   test "safe send_resp due to content_type" do
-    func = """
-    def index(conn, %{"test" => test}) do
-       Plug.Conn.put_resp_content_type(conn, "text/plain")
-       |> send_resp(200, test)
-    end
-    """
-
-    assert [] == findings(func)
+    assert [] ==
+             index_findings("""
+             Plug.Conn.put_resp_content_type(conn, "text/plain")
+             |> send_resp(200, test)
+             """)
   end
 
   test "safe send_resp" do
@@ -70,21 +52,17 @@ defmodule SobelowTest.XSS.SendRespTest do
 
   test "a later content type cannot suppress an earlier response" do
     assert [%Finding{confidence: :high}] =
-             findings("""
-             def index(conn, %{"test" => test}) do
-               send_resp(conn, 200, test)
-               Plug.Conn.put_resp_content_type(conn, "text/plain")
-             end
+             index_findings("""
+             send_resp(conn, 200, test)
+             Plug.Conn.put_resp_content_type(conn, "text/plain")
              """)
   end
 
   test "an unpiped content type setter on the response connection is recognized" do
     assert [] ==
-             findings("""
-             def index(conn, %{"test" => test}) do
-               conn = Plug.Conn.put_resp_content_type(conn, "text/plain")
-               send_resp(conn, 200, test)
-             end
+             index_findings("""
+             conn = Plug.Conn.put_resp_content_type(conn, "text/plain")
+             send_resp(conn, 200, test)
              """)
   end
 
@@ -100,20 +78,16 @@ defmodule SobelowTest.XSS.SendRespTest do
 
   test "a directly nested content type setter is recognized" do
     assert [] ==
-             findings("""
-             def index(conn, %{"test" => test}) do
-               send_resp(Plug.Conn.put_resp_content_type(conn, "text/plain"), 200, test)
-             end
-             """)
+             index_findings(
+               ~S'send_resp(Plug.Conn.put_resp_content_type(conn, "text/plain"), 200, test)'
+             )
   end
 
   test "a content type setter whose return value is discarded cannot suppress a response" do
     assert [%Finding{confidence: :high}] =
-             findings("""
-             def index(conn, %{"test" => test}) do
-               Plug.Conn.put_resp_content_type(conn, "text/plain")
-               send_resp(conn, 200, test)
-             end
+             index_findings("""
+             Plug.Conn.put_resp_content_type(conn, "text/plain")
+             send_resp(conn, 200, test)
              """)
   end
 
@@ -293,10 +267,7 @@ defmodule SobelowTest.XSS.SendRespTest do
         end
         """)
 
-      assert [%Finding{confidence: :high}] =
-               Enum.flat_map(Sobelow.Lexical.functions(ast), fn {fun, context} ->
-                 Sobelow.Lexical.with_context(context, fn -> findings_from_ast(fun) end)
-               end)
+      assert [%Finding{confidence: :high}] = SendRespFixture.findings(ast)
     end
   end
 
@@ -315,27 +286,18 @@ defmodule SobelowTest.XSS.SendRespTest do
         end
         """)
 
-      assert [] ==
-               Enum.flat_map(Sobelow.Lexical.functions(ast), fn {fun, context} ->
-                 Sobelow.Lexical.with_context(context, fn -> findings_from_ast(fun) end)
-               end)
+      assert [] == SendRespFixture.findings(ast)
     end
   end
 
-  defp findings(source) do
-    ast = Code.string_to_quoted!(source)
+  @spec index_findings(String.t()) :: [Finding.t()]
+  defp index_findings(body), do: findings(DefinitionFixture.index(body))
 
-    context = Map.fetch!(Sobelow.Lexical.functions(ast), ast)
+  @spec findings(String.t() | Macro.t()) :: [Finding.t()]
+  defp findings(source) when is_binary(source), do: findings(Code.string_to_quoted!(source))
 
-    Sobelow.Lexical.with_context(context, fn ->
-      findings_from_ast(ast)
-    end)
-  end
-
-  defp findings_from_ast(ast) do
-    %Finding{}
-    |> Finding.multi_from_def(ast, SendResp.parse_def(ast))
-    |> Enum.map(&SendResp.set_confidence/1)
-    |> Enum.reject(&SendResp.nil_confidence?/1)
+  defp findings(ast) do
+    context = Map.fetch!(Lexical.functions(ast), ast)
+    Lexical.with_context(context, fn -> SendResp.findings(ast, %{filename: "test.ex"}) end)
   end
 end

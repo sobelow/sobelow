@@ -7,13 +7,7 @@ defmodule SobelowTest.SQL.QueryTest do
 
   test "SQL injection in `SQL`" do
     Enum.each(@query_funcs, fn query_func ->
-      func = """
-      def query(%{"sql" => sql}) do
-        SQL.#{query_func}(Repo, sql, [])
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = query_ast(:query, "SQL.#{query_func}(Repo, sql, [])")
 
       assert Query.parse_sql_def(ast, query_func) |> vuln?
     end)
@@ -21,13 +15,7 @@ defmodule SobelowTest.SQL.QueryTest do
 
   test "Safe `SQL`" do
     Enum.each(@query_funcs, fn query_func ->
-      func = """
-      def query(%{"sql" => sql}) do
-        SQL.#{query_func}(Repo, "SELECT * FROM users", [])
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = query_ast(:query, ~s'SQL.#{query_func}(Repo, "SELECT * FROM users", [])')
 
       refute Query.parse_sql_def(ast, query_func) |> vuln?
     end)
@@ -35,13 +23,7 @@ defmodule SobelowTest.SQL.QueryTest do
 
   test "SQL injection in `Repo`" do
     Enum.each(@query_funcs, fn query_func ->
-      func = """
-      def query(%{"sql" => sql}) do
-        Repo.#{query_func}(sql)
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = query_ast(:query, "Repo.#{query_func}(sql)")
 
       assert Query.parse_repo_query_def(ast, query_func) |> vuln?
     end)
@@ -49,13 +31,7 @@ defmodule SobelowTest.SQL.QueryTest do
 
   test "safe `Repo`" do
     Enum.each(@query_funcs, fn query_func ->
-      func = """
-      def query(%{"sql" => sql}) do
-        Repo.#{query_func}("SELECT * FROM users")
-      end
-      """
-
-      {_, ast} = Code.string_to_quoted(func)
+      ast = query_ast(:query, ~s'Repo.#{query_func}("SELECT * FROM users")')
 
       refute Query.parse_repo_query_def(ast, query_func) |> vuln?
     end)
@@ -68,28 +44,15 @@ defmodule SobelowTest.SQL.QueryTest do
   describe "unqualified calls" do
     test "are not matched by default" do
       Enum.each(@query_funcs, fn query_func ->
-        func = """
-        def caller(%{"sql" => sql}) do
-          #{query_func}(sql)
-        end
-        """
-
-        {_, ast} = Code.string_to_quoted(func)
+        ast = query_ast(:caller, "#{query_func}(sql)")
 
         refute Query.parse_repo_query_def(ast, query_func) |> vuln?
-        refute Query.parse_sql_def(ast, query_func) |> vuln?
       end)
     end
 
     test "are matched when the file is an `Ecto.Repo`" do
       Enum.each(@query_funcs, fn query_func ->
-        func = """
-        def caller(%{"sql" => sql}) do
-          #{query_func}(sql)
-        end
-        """
-
-        {_, ast} = Code.string_to_quoted(func)
+        ast = query_ast(:caller, "#{query_func}(sql)")
 
         assert Query.parse_repo_query_def(ast, query_func, true) |> vuln?
       end)
@@ -97,31 +60,29 @@ defmodule SobelowTest.SQL.QueryTest do
 
     test "are matched when the file imported `Ecto.Adapters.SQL`" do
       Enum.each(@query_funcs, fn query_func ->
-        func = """
-        def caller(%{"sql" => sql}) do
-          #{query_func}(Repo, sql, [])
-        end
-        """
+        ast = query_ast(:caller, "#{query_func}(Repo, sql, [])")
 
-        {_, ast} = Code.string_to_quoted(func)
-
+        refute Query.parse_sql_def(ast, query_func) |> vuln?
         assert Query.parse_sql_def(ast, query_func, true) |> vuln?
       end)
     end
 
     test "do not affect qualified calls, which are matched either way" do
       Enum.each(@query_funcs, fn query_func ->
-        func = """
-        def caller(%{"sql" => sql}) do
-          Repo.#{query_func}(sql)
-        end
-        """
-
-        {_, ast} = Code.string_to_quoted(func)
+        ast = query_ast(:caller, "Repo.#{query_func}(sql)")
 
         assert Query.parse_repo_query_def(ast, query_func) |> vuln?
         assert Query.parse_repo_query_def(ast, query_func, true) |> vuln?
       end)
     end
+  end
+
+  @spec query_ast(:query | :caller, String.t()) :: Macro.t()
+  defp query_ast(name, body) do
+    Code.string_to_quoted!("""
+    def #{name}(%{"sql" => sql}) do
+      #{body}
+    end
+    """)
   end
 end
