@@ -231,13 +231,7 @@ defmodule Corpus do
   end
 
   defp parse(root, file) do
-    {:ok, ast} =
-      Code.string_to_quoted(File.read!(Path.join(root, file)),
-        columns: true,
-        emit_warnings: false
-      )
-
-    ast
+    Code.string_to_quoted!(File.read!(Path.join(root, file)), columns: true, emit_warnings: false)
   end
 
   defp definitions(ast, relative) do

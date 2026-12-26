@@ -56,8 +56,10 @@ partial and two empty reports. Both engines retain all 3,623 original
 occurrences and add this one finding. The default engine preserves all
 116 traces and adds a trace for the new site. The replay checks two
 changed JSON reports for the default engine and one for the fallback.
-It derives the expected reports from the frozen inputs and checks every
-other compared field as before.
+Both historical replays validate each JSON report's `sobelow_version`
+against the build that produced it. They use the pinned version (`0.19.0`)
+for that field in the comparison digest. Expected differences in findings
+and grades are derived from the frozen reports.
 
 The [project check tests](../test/e2e/project_check_test.exs) also change
 the caller of an unchanged decoder. They cover added and skipped callers,

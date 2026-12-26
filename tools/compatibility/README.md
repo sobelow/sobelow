@@ -60,6 +60,8 @@ including duplicates, locations, variables, source expressions, both
 historical skip hashes and existing traces. The gate also checks the
 distribution of confidence changes, coverage counts, decoded JSON
 stdout, editor output lines, quiet output and GitHub annotations.
+The recorder checks `sobelow_version` against each build's Mix version
+before using the two pins' version (`0.19.0`) for the JSON digest.
 The `--main` replay also compares the fallback's sorted rows, confidence,
 traces and captured output digests to that independent build. For the
 default engine, the recorder derives one expected confidence-group change
