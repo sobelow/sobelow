@@ -117,6 +117,15 @@ defmodule Sobelow.ParserContextTest do
     assert restored.findings == first.findings
   end
 
+  test "restoring a historical HEEx column emits the quoted keyword warning only once" do
+    warnings =
+      capture_io(:stderr, fn ->
+        Sobelow.HEEx.ast("a\u0301{raw(\"field\": @name)}", "sample.heex", 7)
+      end)
+
+    assert [_] = Regex.scan(~r/quoted keyword "field"/, warnings)
+  end
+
   test "corrected template columns retain historical skip hashes and semantic IDs", %{root: root} do
     source = Path.join(root, "lib/inline.ex")
     template = Path.join(root, "lib/sample.html.heex")
