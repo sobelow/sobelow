@@ -24,12 +24,14 @@ def check_stream():
     call = {"type": "tool_result", "name": "sobelow__sobelow_verify", "error": True,
             "output": '{"error":"unknown_finding","detail":"PRIVATE"}'}
     result = {"type": "result", "text": "done", "exit_status": 0}
-    stream = "\n".join(map(json.dumps, [call, result]))
+    stream = "\n".join(map(json.dumps, [call, result, {"type": "metadata"}]))
     _, final, responses = read_events(stream, 0)
     assert final == result and error_code(responses[0]) == "unknown_finding"
     assert error_code(dict(call, output='{"error":"PRIVATE"}')) == "other"
     assert error_code(dict(call, output="PRIVATE")) == "other"
     for batch in [[call], [result, result], [dict(result, exit_status=4)],
+                  [result, load], [result, ok], [dict(result, text=[])], [dict(result, usage=[])],
+                  [dict(result, text=False)], [dict(result, usage=None)],
                   [dict(result, error="failed")], [None], [dict(call, name=None), result]]:
         try:
             read_events("\n".join(map(json.dumps, batch)), 0)

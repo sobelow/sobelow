@@ -32,19 +32,25 @@ files inside this fixture."""
 def read_events(stream, exit_code):
     # A closed stream can contain successful tools but no completed turn.
     events = [json.loads(line) for line in stream.splitlines()]
-    if any(not isinstance(e, dict) or not isinstance(e.get("type"), str) for e in events):
-        raise ValueError("Invalid event")
-    results = [e for e in events if e["type"] == "result"]
-    if len(results) != 1:
+    result, responses = None, []
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            raise ValueError("Invalid event")
+        if result is not None and event["type"] in ("result", "tool_call", "tool_result"):
+            raise ValueError("Activity after final result")
+        if event["type"] == "result":
+            result = event
+        elif event["type"] == "tool_result":
+            if not isinstance(event.get("name"), str) or type(event.get("error")) is not bool:
+                raise ValueError("Invalid tool result")
+            responses.append(event)
+    if result is None:
         raise ValueError("Expected one result")
-    result = results[0]
-    if exit_code == 0 and (result.get("error") or result.get("exit_status", 0) != 0):
+    status = result.get("exit_status", 0)
+    if exit_code == 0 and (type(status) is not int or status != 0 or result.get("error") is not None):
         raise ValueError("Conflicting task status")
-    if not isinstance(result.get("text") or "", str) or not isinstance(result.get("usage") or {}, dict):
+    if not isinstance(result.get("text", ""), str) or not isinstance(result.get("usage", {}), dict):
         raise ValueError("Invalid result")
-    responses = [e for e in events if e["type"] == "tool_result"]
-    if any(not isinstance(e.get("name"), str) or type(e.get("error")) is not bool for e in responses):
-        raise ValueError("Invalid tool result")
     return events, result, responses
 
 
@@ -136,6 +142,7 @@ def invoke(args, home, cwd, prompt, mcp=None, extra=(), observe=None, editor=Fal
         process = subprocess.run(command, cwd=cwd, env=env, input=prompt, text=True,
                                  capture_output=True, timeout=300)
         events, result, responses = read_events(process.stdout, process.returncode)
+        observations = observe(events) if observe else {}
     except (subprocess.TimeoutExpired, ValueError) as exc:
         failure = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "invalid_stream"
         return {"exit": None, "calls": [], "failure": failure,
@@ -144,12 +151,11 @@ def invoke(args, home, cwd, prompt, mcp=None, extra=(), observe=None, editor=Fal
              "tool_errors": [e["name"] for e in responses if e["error"]],
              "tool_error_codes": [error_code(e) for e in responses if e["error"]],
              "seconds": round(monotonic() - start, 1),
-             "tokens": (result.get("usage") or {}).get("output_tokens")}
+             "tokens": result.get("usage", {}).get("output_tokens")}
     if skill:
         stats["skill_loaded"] = loaded_skill(events)
-    if observe:
-        stats.update(observe(events))
-    answer = result.get("text") or ""
+    stats.update(observations)
+    answer = result.get("text", "")
     if args.answers:
         stats["answer"] = answer
     return stats, answer
