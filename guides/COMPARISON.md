@@ -250,13 +250,19 @@ on Reuse. The snapshot is held in memory during the reuse measurements.
 
 ### Replay the saved contracts
 
-On the same Elixir version and OTP major, the
+Use a disposable checkout of `60bde2b` (Sobelow 0.19.0) with Elixir 1.20.5
+and OTP 29 to reproduce these files. The scanner version appears in the
+rendered reports and versioned evidence, so another build can change
+their digests even when every finding agrees. The
 [merged base reference](../bench/results/base-elixir-1.20.5-otp-29.json) checks both
 historical hashes, normalized findings and rendered output. The
 [Next reference](../bench/results/next-elixir-1.20.5-otp-29.json) also checks
 versioned evidence. The fixture paths and original AST nodes are covered
-by the tests. See [the reproduction guide](../tools/compatibility/README.md) to collect new
-references for another runtime.
+by the tests. For a current comparison, use the
+[scanner benchmark](../bench/scanner/README.md#measure-generated-workloads)
+to capture fresh results with `--engine next --save-reference FILE`. Pass
+`--engine reuse --reference FILE` on the same build and workload. Keep the
+historical captures unchanged.
 
 PR #85 changed the help text for `SBLW014`. The full SARIF rule inventory
 contains that help in all seven workloads. In a temporary replay, restoring
@@ -265,11 +271,13 @@ Base and Next. Only those SARIF digests changed in the saved references.
 The finding and v2 evidence digests stayed unchanged.
 
 ```sh
+# Run in the disposable 60bde2b checkout.
 export MIX_ENV=test
-mix run --no-start bench/scanner/scan.exs --profile all --format all --runs 1 \
+mix deps.get --check-locked
+mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
   --engine legacy --reference bench/results/base-elixir-1.20.5-otp-29.json
 for engine in next reuse; do
-  mix run --no-start bench/scanner/scan.exs --profile all --format all --runs 1 \
+  mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
     --engine "$engine" --reference bench/results/next-elixir-1.20.5-otp-29.json
 done
 ```

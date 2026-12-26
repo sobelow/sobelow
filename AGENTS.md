@@ -121,8 +121,8 @@ defmodule Sobelow.Traversal.SendFile do
   @moduledoc """
   # Directory Traversal in `send_file`
 
-  Prose shown by `mix sobelow -d Traversal.SendFile`, and used verbatim as the
-  SARIF rule help text.
+  The CLI shows this prose with `mix sobelow -d Traversal.SendFile`.
+  SARIF help joins lines within each paragraph with spaces.
 
   Send File checks can be ignored with the following command:
 
@@ -307,8 +307,10 @@ A model is never required for CI.
 
 ## Fingerprints and skips
 
-`Finding.fingerprint/1` is `:erlang.phash2([type, vuln_source, filename, vuln_line_no])`.
-It is what `.sobelow-skips` entries match on.
+`Finding.fingerprint/1` uses `Scan.relative_filename/1` for the path and
+restores historical HEEx columns for the source node. It encodes
+`:erlang.phash2([type, source, relative_filename, vuln_line_no])` as an
+uppercase hexadecimal string for `.sobelow-skips`.
 
 **Changing any component changes the fingerprint**, which silently invalidates
 users' committed skip files and resurfaces findings they had triaged away. If a

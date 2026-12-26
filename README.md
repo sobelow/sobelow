@@ -80,10 +80,11 @@ To install the development version from `main`, run this command.
 
 ### To Use
 
-After installation, the simplest way to scan a Phoenix project is to run the
-following from the project root:
+Run the scanner from the project root.
 
-    $ mix sobelow
+- With a project dependency, run `mix deps.get` and then `mix sobelow`.
+- With a global escript, add the escript directory (usually `~/.mix/escripts`)
+  to `PATH` and run `sobelow`.
 
 ## Editor diagnostics
 
@@ -142,8 +143,9 @@ suppressions and the CI decision together.
 
 Existing `.sobelow-skips` files work with `--skip`. To try the fallback,
 use `--engine legacy --private --format json` on an individual application
-and omit the workspace and v2 review options. Both engines require `--out`
-on the command line for each report file. Move any configured `out:` path
+and omit workspace options, v2 reviews and all `--etf-*` budget overrides.
+The fallback uses fixed ETF budgets. Both engines require `--out` on the
+command line for each report file. Move any configured `out:` path
 to the invocation. Review unknown module names in `--ignore` and `--only`.
 
 In a source checkout, see the
@@ -235,8 +237,11 @@ can use absolute paths.
 
   * `--private` - Skip update checks on the legacy engine. The default is offline.
 
-  * `--out PATH` - Write a machine-readable report to a file. Specify this
-  on the command line each time. Both engines omit the path from saved settings.
+  * `--out PATH` - Save a report. With a file destination, `txt`, `compact`
+  and `flycheck` become `json`. Quiet output stays a human-readable count
+  or an empty file. For CI, specify a report format such as `--format sarif`
+  and omit `--quiet`. Both engines require `--out` on each invocation
+  and omit it from saved settings.
   Choose a new path if Windows reports multiple hard links and Sobelow
   cannot tell whether the file also holds settings, skips or a baseline.
 

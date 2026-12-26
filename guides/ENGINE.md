@@ -23,7 +23,9 @@ contracts. The new structured format is explicitly versioned.
 
 ## From a request to a report
 
-1. `Request.new!/1` validates the root, options and active checks.
+1. `Engine.scan/2` calls `Request.validate!/1` before starting the timed
+   work. Inside the deadline, `Request.select!/1` checks the root,
+   registers rule packs and validates the selection.
    `Registry` supplies ordered categories, aliases, input kind and fixed
    argument positions. Rules with multiple signatures supply the position
    on the finding. A retired alias can still be looked up for old callers
@@ -186,9 +188,11 @@ See [limits and cancellation](../usage-rules.md#repeated-library-scans).
   `Map.fetch!/2`. A later `Map.put/3` can write that key again.
   See the [field comparison](EVOLUTION.md#filtering-request-maps).
 - The ETF handoff pass makes its own bounded decisions using the shared
-  project scope and default argument resolver. It tracks up to five levels
-  of calls, 12 clauses per target, 256 evaluations and 256 branch choices
-  per entry point. A path connects the entry point to the original decoder.
+  project scope and default argument resolver. Per entry point, the default
+  budgets allow five levels of calls, 12 clauses per target, 256 evaluations
+  and 256 branch choices. The isolated engine accepts
+  [budget overrides](../AGENT_INTEGRATION.md#analysis-limits) up to the
+  documented maxima. A path connects the entry point to the original decoder.
   It omits intermediate steps. An annotation on one caller cannot suppress
   a second caller. The review records a digest of the observed paths and
   ignores line numbers in the display variable.
@@ -211,8 +215,10 @@ See [limits and cancellation](../usage-rules.md#repeated-library-scans).
   alternatives `attempted` before grouping. An unknown value prevents
   the remaining literals from proving a fixed input. Reported analysis
   limits make coverage partial and `--strict` exits 2 after rendering
-  findings. Capture expansion is bounded at 255 arguments. The scanner
-  places no overall limit on process memory, file size or runtime.
+  findings. Capture expansion is bounded at 255 arguments. The library
+  defaults to unlimited runtime. Set `timeout_ms` to bound rule selection
+  and analysis. Allow extra time for setup and shutdown. The scanner
+  places no overall limit on process memory or file size.
 - The six existing `Vuln` checks read literal package versions. They provide
   no general advisory feed. Missing dependency metadata cannot establish
   that dependencies are up to date. Keep the existing dependency audit.
