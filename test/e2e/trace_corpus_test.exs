@@ -22,8 +22,7 @@ defmodule Sobelow.TraceCorpusTest do
       end
 
       report = report_for(label)
-      expected = if label["finding"], do: 1, else: 0
-      assert report["total_findings"] == expected, "#{label["name"]} changed the finding count"
+      assert label["finding"] == true and report["total_findings"] == 1, label["name"]
       assert [finding] = findings(report)
       assert finding["type"] == @sink["type"]
       assert finding["file"] == fixture_path(@app) <> "/" <> @sink["file"]
@@ -253,10 +252,12 @@ defmodule Sobelow.TraceCorpusTest do
     assert origin["message"]["text"] =~ label["input"],
            "#{label["name"]} attributed the read to the wrong input. Expected #{label["input"]}"
 
-    assert text =~ "Possible path"
+    expected =
+      Enum.map_join([first, call, binding, sink], "\n", fn step ->
+        {file, line, column} = site(step)
+        "  #{file}:#{line}:#{column}  #{step["message"]["text"]}"
+      end)
 
-    for step <- locations do
-      assert text =~ step["location"]["message"]["text"]
-    end
+    assert text =~ "Possible path\n" <> expected
   end
 end

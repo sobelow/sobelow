@@ -80,9 +80,16 @@ defmodule Sobelow.ScanCase do
   raw `{stdout, stderr}`, including its historical diagnostic wording.
   """
   def scan_io(fixture, opts \\ []) do
+    {_report, stdout, stderr} = scan_with_report(fixture, opts)
+    {stdout, stderr}
+  end
+
+  @doc false
+  @spec scan_with_report(String.t(), keyword()) :: {Sobelow.Report.t(), String.t(), String.t()}
+  def scan_with_report(fixture, opts) do
     {report, settings, stdout, stderr} = scan_pair(fixture, opts)
     assert_compatible(report, settings, stdout, stderr)
-    {stdout, stderr}
+    {report, stdout, stderr}
   end
 
   @doc false
@@ -263,6 +270,19 @@ defmodule Sobelow.ScanCase do
     assert Enum.any?(run["tool"]["driver"]["rules"], &(&1["id"] == id))
     assert Enum.any?(run["results"], &(&1["ruleId"] == id))
   end
+
+  @doc false
+  @spec sarif_paths(map()) :: [[map()]]
+  def sarif_paths(%{"codeFlows" => flows}) do
+    [_ | _] = flows
+
+    Enum.map(flows, fn flow ->
+      %{"threadFlows" => [%{"locations" => [_ | _] = steps}]} = flow
+      Enum.map(steps, &Map.fetch!(&1, "location"))
+    end)
+  end
+
+  def sarif_paths(_result), do: []
 
   @doc false
   @spec assert_rule_ignored(String.t(), [String.t()]) :: :ok

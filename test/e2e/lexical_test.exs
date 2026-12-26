@@ -47,10 +47,11 @@ defmodule Sobelow.LexicalTest do
       end
       """)
 
-    assert [_] =
-             scan("basic")
-             |> findings_for("CI.System")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert [%{"line" => 3}] = in_file(scan("basic"), "CI.System", path)
+    assert [finding] = logged_at(path)
+
+    assert {{:., _, [{:__aliases__, _, [:OS]}, :cmd]}, _, [{:cmd, _, _}, []]} =
+             finding.vuln_source
   end
 
   test "qualified aliases resolve in defaults, implicit rescue and metadata fallback" do
@@ -170,15 +171,16 @@ defmodule Sobelow.LexicalTest do
   end
 
   test "nonliteral directives do not abort an otherwise scannable source" do
-    temp_fixture_file("basic", "lib/nonliteral_directives.ex", """
-    defmodule Directives do
-      alias variable.{SQL}
-      import Ecto.Adapters.SQL, options()
-      def read(path), do: File.read(path)
-    end
-    """)
+    path =
+      temp_fixture_file("basic", "lib/nonliteral_directives.ex", """
+      defmodule Directives do
+        alias variable.{SQL}
+        import Ecto.Adapters.SQL, options()
+        def read(path), do: File.read(path)
+      end
+      """)
 
-    assert scan("basic")["total_findings"] > 10
+    assert [%{"line" => 4}] = in_file(scan("basic"), "Traversal.FileModule", path)
   end
 
   test "explicitly imported Erlang sinks are reported by each affected check" do
