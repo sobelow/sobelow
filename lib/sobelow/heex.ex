@@ -67,8 +67,8 @@ defmodule Sobelow.HEEx do
     advance(source, byte_size(<<char::utf8>>), parser, line, column, stack, asts)
   end
 
-  # Find the end of a tag and collect its expressions together. Attribute
-  # expressions are parsed once, with the same source positions as body ones.
+  # Collect attribute expressions while locating the end of the tag.
+  # A closing angle bracket inside an expression does not end the tag.
   defp tag("", _parser, _line, _column, _quote, size, asts, disabled?),
     do: {size, asts, disabled?}
 
@@ -139,7 +139,15 @@ defmodule Sobelow.HEEx do
         {byte_size(text) + 1, ast}
 
       {text, ast} ->
-        historical = Keyword.merge(opts, column: legacy + 1, emit_warnings: false)
+        # Only the display parse should emit warnings. Elixir before 1.16
+        # uses a separate option for unnecessarily quoted keywords.
+        historical =
+          Keyword.merge(opts,
+            column: legacy + 1,
+            emit_warnings: false,
+            warn_on_unnecessary_quotes: false
+          )
+
         original = Code.string_to_quoted!(text, historical)
         {byte_size(text) + 1, remember_offsets(ast, original)}
 
