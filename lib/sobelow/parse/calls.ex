@@ -22,7 +22,7 @@ defmodule Sobelow.Parse.Calls do
         calls =
           if is_atom(module),
             do: erlang_calls_with_args(ast, name, module),
-            else: elixir_calls_with_args(ast, name, module)
+            else: get_funs(ast, name, module, :arguments)
 
         calls |> Enum.uniq() |> Enum.map(&{&1, name, arities})
       end)
@@ -33,21 +33,6 @@ defmodule Sobelow.Parse.Calls do
   defp erlang_calls_with_args(ast, name, module) do
     qualified = get_erlang_aliased_funs_of_type(ast, name, module)
     qualified ++ imported_calls(ast, name, &Sobelow.Lexical.erlang_imported?(&1, module, &2))
-  end
-
-  defp elixir_calls_with_args(ast, name, module) do
-    if Sobelow.Lexical.active?() and module != nil do
-      target =
-        case module do
-          {:required, target} -> target
-          target -> target
-        end
-
-      get_aliased_funs_of_type(ast, name, target) ++
-        imported_calls(ast, name, &Sobelow.Lexical.unqualified?(&1, target, &2))
-    else
-      legacy_funs(ast, name, module)
-    end
   end
 
   defp imported_calls(ast, name, resolver) do
@@ -132,7 +117,7 @@ defmodule Sobelow.Parse.Calls do
 
     vars =
       (get_funs(fun, type, module) -- pipefuns)
-      |> get_funs_vars(idx, type, module)
+      |> get_funs_vars(idx)
 
     {vars ++ pipevars, params, {fun_name, line_no}}
   end
@@ -149,7 +134,7 @@ defmodule Sobelow.Parse.Calls do
     vars =
       ((get_erlang_aliased_funs_of_type(fun, type, module) ++
           get_erlang_imported_funs(fun, type, module)) -- pipefuns)
-      |> get_funs_vars(idx, type, module)
+      |> get_funs_vars(idx)
 
     {vars ++ pipevars, params, {fun_name, line_no}}
   end
@@ -163,7 +148,7 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
-  defp get_funs(fun, type, module) do
+  defp get_funs(fun, type, module, mode \\ :variables) do
     if Sobelow.Lexical.active?() and module != nil do
       target =
         case module do
@@ -171,8 +156,18 @@ defmodule Sobelow.Parse.Calls do
           target -> target
         end
 
-      get_aliased_funs_of_type(fun, type, target) ++
-        Enum.filter(get_funs_of_type(fun, type), &Sobelow.Lexical.unqualified?(&1, target))
+      qualified = get_aliased_funs_of_type(fun, type, target)
+
+      unqualified =
+        case mode do
+          :arguments ->
+            imported_calls(fun, type, &Sobelow.Lexical.unqualified?(&1, target, &2))
+
+          :variables ->
+            Enum.filter(get_funs_of_type(fun, type), &Sobelow.Lexical.unqualified?(&1, target))
+        end
+
+      qualified ++ unqualified
     else
       legacy_funs(fun, type, module)
     end
@@ -222,9 +217,8 @@ defmodule Sobelow.Parse.Calls do
           qualified_pipe(node, type, target)
 
         target ->
-          if Sobelow.Lexical.active?(),
-            do: qualified_pipe(node, type, target),
-            else: qualified_pipe(node, type, target) ++ unqualified_pipe(node, type, target)
+          get_piped_aliased_funs_of_type(node, type, target) ++
+            unqualified_pipe(node, type, target)
       end
     end)
     |> Enum.uniq()
@@ -263,40 +257,24 @@ defmodule Sobelow.Parse.Calls do
     end
   end
 
-  defp get_funs_vars(funs, idx, _type, _module) do
+  defp get_funs_vars(funs, idx), do: normalize_vars(funs, &extract_opts(&1, idx))
+
+  defp get_pipefuns_vars(pipefuns, fun, 0),
+    do: normalize_vars(pipefuns, &get_pipe_val(fun, &1))
+
+  defp get_pipefuns_vars(pipefuns, _fun, idx), do: get_funs_vars(pipefuns, idx - 1)
+
+  @spec normalize_vars([Macro.t()], (Macro.t() -> Macro.t())) ::
+          [{Macro.t(), [Macro.t()] | String.t()}]
+  defp normalize_vars(funs, extract) do
     funs
-    |> Enum.map(&{&1, extract_opts(&1, idx)})
-    |> Enum.map(&normalize_finding/1)
-    |> Enum.reject(fn {_, vars} ->
-      is_list(vars) && Enum.empty?(vars)
-    end)
-  end
-
-  defp get_pipefuns_vars(pipefuns, fun, 0) do
-    pipefuns
-    |> Enum.map(&{&1, get_pipe_val(fun, &1)})
-    |> Enum.map(&normalize_finding/1)
-    |> Enum.reject(fn {_, vars} ->
-      is_list(vars) && Enum.empty?(vars)
-    end)
-  end
-
-  defp get_pipefuns_vars(pipefuns, _fun, idx) do
-    idx = idx - 1
-
-    pipefuns
-    |> Enum.map(&{&1, extract_opts(&1, idx)})
-    |> Enum.map(&normalize_finding/1)
-    |> Enum.reject(fn {_, vars} ->
-      is_list(vars) && Enum.empty?(vars)
-    end)
+    |> Enum.map(&normalize_finding({&1, extract.(&1)}))
+    |> Enum.reject(&match?({_, []}, &1))
   end
 
   @doc "Find calls qualified with the Erlang module by function name."
   @spec get_erlang_funs_of_type(Macro.t(), atom()) :: [Macro.t()]
-  def get_erlang_funs_of_type(ast, type) do
-    indexed_funs(ast, :qualified, type, &get_erlang_funs_of_type(&1, &2, type, :erlang))
-  end
+  def get_erlang_funs_of_type(ast, type), do: get_erlang_aliased_funs_of_type(ast, type, :erlang)
 
   @doc "Accumulate qualified Erlang calls and captures during traversal."
   @spec get_erlang_funs_of_type(Macro.t(), [Macro.t()], atom(), atom()) ::
@@ -341,13 +319,8 @@ defmodule Sobelow.Parse.Calls do
   @spec get_assigns_from(Macro.t(), [atom()]) :: [Macro.t()]
   def get_assigns_from(fun, module) when is_list(module) do
     get_funs_of_type(fun, :=)
-    |> Enum.filter(&contains_module?(&1, module))
+    |> Enum.filter(&(get_funs_by_module(&1, module) != []))
     |> Enum.map(&get_assign/1)
-  end
-
-  defp contains_module?(ast, module) do
-    {_, acc} = Macro.prewalk(ast, [], &contains_module(&1, &2, module))
-    acc != []
   end
 
   defp contains_module({{:., _, [{:__aliases__, _, module}, _]}, _, _} = ast, acc, module) do
@@ -363,10 +336,6 @@ defmodule Sobelow.Parse.Calls do
   # outside lexical analysis. Resolved lexical aliases take precedence.
   @doc "Find qualified calls by function name and module alias."
   @spec get_aliased_funs_of_type(Macro.t(), atom(), atom() | [atom()]) :: [Macro.t()]
-  def get_aliased_funs_of_type(ast, type, module) when is_list(module) do
-    indexed_funs(ast, :qualified, type, &get_strict_aliased_funs_of_type(&1, &2, type, module))
-  end
-
   def get_aliased_funs_of_type(ast, type, module) do
     indexed_funs(ast, :qualified, type, &get_aliased_funs_of_type(&1, &2, type, module))
   end
