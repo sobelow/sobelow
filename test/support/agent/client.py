@@ -30,12 +30,12 @@ class Client:
         self.process = process
         self.mode = mode
         self.ids = itertools.count()
-        self.wire_bytes = 0
         if mode == "--mcp":
             self.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                     "clientInfo": {"name": "smoke", "version": "1"}})
             self.write({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            assert len(self.rpc("tools/list", {})["tools"]) == tool_count
+            listing = self.rpc("tools/list", {})
+            assert len(listing["tools"]) == tool_count
         else:
             start = self.read()
             assert start["event"] == "start" and start["ok"]
@@ -65,15 +65,19 @@ class Client:
         result = self.rpc("tools/call", request)
         data = result["structuredContent"]
         assert json.loads(result["content"][0]["text"]) == data
-        assert result["isError"] != data["ok"]
+        assert type(data["ok"]) is bool
+        assert result["isError"] is (not data["ok"])
         return data
 
     def finish(self):
         self.process.stdin.close()
         if self.mode != "--mcp":
-            assert self.read()["decision"] == "pass"
-        assert self.process.wait(timeout=60) == 0
-        assert not self.process.stdout.read() and not self.process.stderr.read()
+            final = self.read()
+            assert final["decision"] == "pass"
+        status = self.process.wait(timeout=60)
+        assert status == 0
+        stdout, stderr = self.process.stdout.read(), self.process.stderr.read()
+        assert not stdout and not stderr
 
 
 @contextmanager
