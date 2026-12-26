@@ -1,10 +1,9 @@
 The release fixtures were captured from the unmodified release tree at `4eb7d16`
 (version 0.15.0), scanning `test/fixtures/apps/basic` with Elixir 1.20.4 / OTP 29.
 
-`v0_15_0.json` stores JSON findings, fingerprint components exposed in the
-Finding struct, every canonical check's SARIF rule ID, and SARIF results. SARIF
-artifact URIs are normalized relative to the fixture app, matching the path
-correction in this feature branch. Result fields are otherwise unchanged.
+`v0_15_0.json` stores JSON findings, selected Finding fields, both skip
+hashes, canonical SARIF rule IDs and SARIF results. It omits the source AST
+used to compute the hashes. Artifact URIs are relative to the fixture app.
 
 `v0_15_0.skips` contains the release's phash2 fingerprints. `legacy.skips`
 contains its MD5 fingerprints. These are fixed inputs to regression tests,
@@ -27,9 +26,9 @@ its own expected baseline.
 unmodified release on Elixir 1.12.3, 1.13.4, 1.14.5 (OTP 24), and 1.15.8 (OTP 26).
 Elixir 1.12 places qualified-call columns one character earlier; EEx before 1.16
 does not retain expression columns and SARIF uses its existing column-1 fallback.
-The compatibility test uses these fixed columns on the corresponding parser
-families and still compares every remaining SARIF result field. This preserves
-historical runtime behaviour without changing scan output or fingerprints.
+The test uses these columns on the corresponding parser families and
+checks added `codeFlows` separately. Only the captured Elixir 1.20 parser
+family compares `partialFingerprints` with the frozen SARIF results.
 
 `public_api.json` records every public function and arity on `Sobelow` and
 `Sobelow.Parse` at `97019bc`, before extracting the internal scan and parsing

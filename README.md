@@ -80,10 +80,11 @@ To install the development version from `main`, run this command.
 
 ### To Use
 
-After installation, the simplest way to scan a Phoenix project is to run the
-following from the project root:
+Run the scanner from the project root.
 
-    $ mix sobelow
+- With a project dependency, run `mix deps.get` and then `mix sobelow`.
+- With a global escript, add the escript directory (usually `~/.mix/escripts`)
+  to `PATH` and run `sobelow`.
 
 ## Editor diagnostics
 
@@ -142,8 +143,9 @@ suppressions and the CI decision together.
 
 Existing `.sobelow-skips` files work with `--skip`. To try the fallback,
 use `--engine legacy --private --format json` on an individual application
-and omit the workspace and v2 review options. The default requires `--out`
-on the command line for each report file. Move any configured `out:` path
+and omit workspace options, v2 reviews and all `--etf-*` budget overrides.
+The fallback uses fixed ETF budgets. The default requires `--out` on the
+command line for each report file. Move any configured `out:` path
 to the invocation. Review unknown module names in `--ignore` and `--only`.
 
 In a source checkout, see the
@@ -235,8 +237,10 @@ can use absolute paths.
 
   * `--private` - Skip update checks on the legacy engine. The default is offline.
 
-  * `--out PATH` - Write a machine-readable report to a file. Specify this
-  on the command line each time. The default engine leaves it out of saved settings.
+  * `--out PATH` - Save a report. With a file destination, `txt`, `compact`
+  and `flycheck` become `json`. Quiet output stays a human-readable count
+  or an empty file. For CI, specify a report format such as `--format sarif`
+  and omit `--quiet`. The default engine requires `--out` on each invocation.
 
   * `--diff FILE` - Compare a scan with a saved report in the same format.
   The default compares the current output. The fallback starts a separate Mix task.
