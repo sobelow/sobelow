@@ -65,14 +65,9 @@ defmodule Sobelow.Render.Machine do
   @doc "Convert the three confidence groups into SARIF results with relative source locations."
   @spec sarif_results(Sobelow.FindingLog.log(), Path.t()) :: [map()]
   def sarif_results(log, root) do
-    %{high: highs, medium: meds, low: lows} = log
-
-    highs = normalize_sarif_log(highs)
-    meds = normalize_sarif_log(meds)
-    lows = normalize_sarif_log(lows)
-
-    Enum.map(highs, &format_sarif(&1, root)) ++
-      Enum.map(meds, &format_sarif(&1, root)) ++ Enum.map(lows, &format_sarif(&1, root))
+    for group <- [log.high, log.medium, log.low], entry <- group do
+      format_sarif(elem(entry, 1), root)
+    end
   end
 
   @doc "Return a short count message, remaining silent for zero findings."
@@ -321,11 +316,7 @@ defmodule Sobelow.Render.Machine do
   defp sarif_num(0), do: 1
   defp sarif_num(num), do: num
 
-  defp normalize_json_log(finding),
-    do: finding |> Stream.map(fn {d, _, _} -> d end) |> normalize()
-
-  defp normalize_sarif_log(finding),
-    do: Enum.map(finding, &elem(&1, 1))
-
-  defp normalize(l), do: l |> Enum.map(&Map.new/1)
+  defp normalize_json_log(entries) do
+    Enum.map(entries, fn {details, _, _} -> Map.new(details) end)
+  end
 end

@@ -178,10 +178,7 @@ defmodule Sobelow.FindingLog do
     (highs ++ meds ++ lows)
     |> Machine.sort_findings()
     |> Enum.each(fn {_details, finding, custom_metadata} ->
-      case custom_metadata do
-        nil -> Sobelow.Print.do_print_finding_metadata(finding)
-        headers -> Sobelow.Print.do_print_custom_finding_metadata(finding, headers)
-      end
+      Sobelow.Print.do_print_custom_finding_metadata(finding, custom_metadata)
     end)
   end
 end
