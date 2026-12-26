@@ -222,9 +222,8 @@ defmodule Sobelow.Finding do
   """
   @spec fingerprint(t()) :: String.t()
   def fingerprint(%Sobelow.Finding{} = finding) do
-    filename = Sobelow.Scan.relative_filename(finding.filename)
-
-    [finding.type, finding.vuln_source, filename, finding.vuln_line_no]
+    finding
+    |> fingerprint_fields()
     |> :erlang.phash2()
     |> Integer.to_string(16)
   end
@@ -232,12 +231,18 @@ defmodule Sobelow.Finding do
   @doc "Reproduce the original skip identifier for projects with older skip files."
   @spec legacy_fingerprint(t()) :: String.t()
   def legacy_fingerprint(%Sobelow.Finding{} = finding) do
-    filename = Sobelow.Scan.relative_filename(finding.filename)
-
-    [finding.type, finding.vuln_source, filename, finding.vuln_line_no]
+    finding
+    |> fingerprint_fields()
     |> :erlang.term_to_binary()
     |> :erlang.md5()
     |> Base.encode16()
+  end
+
+  @spec fingerprint_fields(t()) :: [term()]
+  defp fingerprint_fields(finding) do
+    filename = Sobelow.Scan.relative_filename(finding.filename)
+    source = Sobelow.HEEx.fingerprint_source(finding.vuln_source)
+    [finding.type, source, filename, finding.vuln_line_no]
   end
 
   defp normalize(%Sobelow.Finding{vuln_variable: vars} = finding) when is_list(vars) do
