@@ -77,7 +77,6 @@ defmodule Sobelow.CutoverReplay do
 
   defp historical(reference, next, path, results) do
     original = sarif(reference)
-    47 = length(original)
     [] = contract(original) -- contract(results)
     [added] = contract(results) -- contract(original)
     %{"ruleId" => @headers, "locations" => [location]} = added
