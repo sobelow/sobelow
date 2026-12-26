@@ -87,14 +87,7 @@ defmodule Sobelow.Compatibility.Difference do
   end
 
   defp unmatched(first, second) do
-    counts = Enum.frequencies(second)
-
-    first
-    |> Enum.frequencies()
-    |> Enum.flat_map(fn {item, n} ->
-      List.duplicate(item, max(n - Map.get(counts, item, 0), 0))
-    end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    Enum.group_by(first -- second, &elem(&1, 0), &elem(&1, 1))
   end
 
   # Pair changed confidence at the same line first. Surface a possible move
