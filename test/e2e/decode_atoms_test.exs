@@ -21,16 +21,15 @@ defmodule SobelowTest.E2E.DecodeAtomsTest do
     end
     """)
 
-    found = scan("basic") |> findings_for("DOS.DecodeAtoms")
+    report = scan("basic")
+    controller = "lib/basic_web/controllers/decode_controller.ex"
 
-    assert Enum.frequencies_by(found, & &1["confidence"]) == %{
-             "high" => 2,
-             "medium" => 1,
-             "low" => 1
-           }
-
-    controller = Enum.filter(found, &String.ends_with?(&1["file"], "decode_controller.ex"))
-    assert Enum.sort(Enum.map(controller, & &1["line"])) == [6, 7, 8]
+    assert graded_sites(report, "DOS.DecodeAtoms") == [
+             {controller, 6, "high"},
+             {controller, 7, "high"},
+             {controller, 8, "medium"},
+             {"lib/decoder.ex", 2, "low"}
+           ]
   end
 
   test "does not flag unrelated imports or local decoder names" do
@@ -79,8 +78,13 @@ defmodule SobelowTest.E2E.DecodeAtomsTest do
     end
     """)
 
-    assert [_, _] = scan("basic") |> findings_for("DOS.DecodeAtoms")
-    assert [_] = scan("basic", skip: true) |> findings_for("DOS.DecodeAtoms")
+    for {skip, expected} <- [{false, [2, 4]}, {true, [2]}] do
+      report = scan("basic", skip: skip)
+
+      assert graded_sites(report, "DOS.DecodeAtoms") ==
+               Enum.map(expected, &{"lib/decoder.ex", &1, "low"})
+    end
+
     assert [] = scan("basic", ignored: ["DOS.DecodeAtoms"]) |> findings_for("DOS.DecodeAtoms")
     {output, _} = scan_io("basic", format: "sarif")
     [run] = Jason.decode!(output)["runs"]

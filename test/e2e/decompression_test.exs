@@ -116,21 +116,17 @@ defmodule SobelowTest.E2E.DecompressionTest do
     end
     """)
 
-    assert [_, _] =
-             scan("basic", only: ["DOS.Decompression"]) |> findings_for("DOS.Decompression")
+    for {skip, expected} <- [{false, [2, 4]}, {true, [2]}] do
+      report = scan("basic", only: ["DOS.Decompression"], skip: skip)
+      assert finding_modules(report) == ["DOS.Decompression"]
 
-    assert [_] =
-             scan("basic", only: ["DOS.Decompression"], skip: true)
-             |> findings_for("DOS.Decompression")
-
-    for ignored <- ["DOS.Decompression", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.Decompression")
+      assert graded_sites(report, "DOS.Decompression") ==
+               Enum.map(expected, &{"lib/compression_reader.ex", &1, "low"})
     end
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.Decompression"], format: format, skip: true)
-      assert output =~ if(format == "sarif", do: "SBLW047", else: "DOS.Decompression")
-    end
+    assert_rule_ignored("DOS.Decompression", ["DOS.Decompression", "DOS"])
+
+    assert_rule_formats("DOS.Decompression", "SBLW047", skip: true)
 
     assert Sobelow.DOS.Decompression.rule().name == "DOS.Decompression"
     assert Sobelow.DOS.details() =~ "DOS.Decompression"

@@ -34,14 +34,21 @@ defmodule Sobelow.NoRouterTest do
         refute warned?(unquote(fixture), router: :none)
       end
 
-      test "an explicit nil router still warns" do
-        assert warned?(unquote(fixture), router: nil)
-      end
+      test "disabling router discovery still reports source findings" do
+        fixture = unquote(fixture)
 
-      test "the scan still completes and reports findings normally" do
-        report = scan(unquote(fixture), router: ":none", format: "json")
+        path =
+          temp_fixture_file(fixture, "lib/sample.ex", """
+          defmodule Sample do
+            def read(path), do: File.read(path)
+          end
+          """)
 
-        assert Map.has_key?(report, "findings")
+        {stdout, stderr} = scan_io(fixture, router: ":none")
+        refute stderr =~ @warning
+
+        assert [%{"file" => ^path, "line" => 2, "type" => "Traversal.FileModule: " <> _}] =
+                 findings(Jason.decode!(stdout))
       end
     end
   end

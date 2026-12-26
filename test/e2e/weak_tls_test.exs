@@ -48,10 +48,7 @@ defmodule SobelowTest.E2E.WeakTLSTest do
     assert Enum.map(findings_for(report, "Config.TLSVerify"), & &1["line"]) == [3, 6]
     assert [] = scan("basic", ignored: ["Config"]) |> findings_for("Config.WeakTLS")
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["Config.WeakTLS"], format: format)
-      assert output =~ if(format == "sarif", do: "SBLW045", else: "Config.WeakTLS")
-    end
+    assert_rule_formats("Config.WeakTLS", "SBLW045")
   end
 
   test "malformed sources remain nonfatal for both TLS checks" do

@@ -113,8 +113,13 @@ defmodule SobelowTest.E2E.SecurityAdversarialTest do
     """)
 
     report = scan("basic", only: ["Config.WeakTLS", "Config.TLSVerify"])
-    assert length(findings_for(report, "Config.WeakTLS")) == 1
-    assert length(findings_for(report, "Config.TLSVerify")) == 3
+    assert graded_sites(report, "Config.WeakTLS") == [{"config/prod.exs", 2, "high"}]
+
+    assert graded_sites(report, "Config.TLSVerify") == [
+             {"config/prod.exs", 2, "high"},
+             {"lib/imported_hackney.ex", 3, "high"},
+             {"lib/imported_hackney.ex", 4, "high"}
+           ]
   end
 
   test "unusual value shapes and sigil-shaped variables never abort a scan" do
