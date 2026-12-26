@@ -2,16 +2,7 @@ defmodule Sobelow.GithubAnnotationsTest do
   use Sobelow.CoverageCase, async: false
 
   setup do
-    workspace = System.get_env("GITHUB_WORKSPACE")
-    System.delete_env("GITHUB_WORKSPACE")
-
-    on_exit(fn ->
-      if workspace,
-        do: System.put_env("GITHUB_WORKSPACE", workspace),
-        else: System.delete_env("GITHUB_WORKSPACE")
-    end)
-
-    :ok
+    Sobelow.TestEnv.unset("GITHUB_WORKSPACE")
   end
 
   defp add(overrides) do

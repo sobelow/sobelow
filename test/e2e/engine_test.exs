@@ -9,29 +9,16 @@ defmodule Sobelow.EngineTest do
       scan_io(@name, format: "sarif")
 
       expected =
-        for {_, values} <- FindingLog.log(), {_, finding, _} <- values, do: contract(finding)
+        for {_, values} <- FindingLog.log(), {_, finding, _} <- values, do: finding
 
       assert {:ok, report} = Sobelow.scan(%Request{root: fixture_path(@name)})
       assert report.status == :complete
       assert report.exit_status == 0
-      assert Enum.sort(expected) == Enum.sort(Enum.map(report.findings, &contract/1))
+      assert finding_contracts(expected) == finding_contracts(report.findings)
       assert report.counts.pending == 0
       assert Report.visible(report) == report.findings
       assert Enum.all?(report.findings, &(&1.rule in report.rules))
     end
-  end
-
-  defp contract(finding) do
-    Map.take(finding, [
-      :type,
-      :filename,
-      :vuln_line_no,
-      :vuln_col_no,
-      :vuln_variable,
-      :fingerprint,
-      :legacy_fingerprint,
-      :attributes
-    ])
   end
 
   test "concurrent requests neither wait for nor disturb the legacy lock and named state" do
@@ -86,7 +73,7 @@ defmodule Sobelow.EngineTest do
     assert Enum.any?(report.findings, &(&1.rule == Sobelow.Traversal.SendFile))
   end
 
-  test "invalid settings and template terms do not write diagnostics to standard IO" do
+  test "an invalid inline skip directive produces a diagnostic without writing to stderr" do
     temp_fixture_file("no_router", "lib/invalid.ex", "# sobelow_skip [bad]\ndef foo(), do: 1")
 
     assert capture_io(:stderr, fn ->

@@ -56,16 +56,14 @@ defmodule Sobelow.RuleMigrationTest do
 
     scan_io("all_rules", format: "sarif")
     original = for {_, entries} <- FindingLog.log(), {_, finding, _} <- entries, do: finding
-    assert contract(original) == contract(report.findings)
+    assert finding_contracts(original) == finding_contracts(report.findings)
 
     for rule <- Sobelow.rules() do
       module = Sobelow.get_mod(rule.name)
-      expected = Enum.filter(original, &(&1.rule == module))
-      assert expected != [], rule.name
+      assert Enum.any?(original, &(&1.rule == module)), rule.name
       assert {:ok, selected} = Sobelow.scan(root: root, only: [rule.name])
       assert selected.rules == [module]
       assert selected.status == :complete
-      assert contract(selected.findings) == contract(expected), rule.name
       assert selected.findings == Enum.filter(report.findings, &(&1.rule == module))
     end
   end
@@ -75,7 +73,10 @@ defmodule Sobelow.RuleMigrationTest do
     root: root
   } do
     {:ok, report} = Sobelow.scan(root: root)
+    assert [_ | _] = report.findings
     count = length(report.findings)
+    names = Enum.sort(for %{rule: module} <- report.findings, do: module.rule().name)
+    ids = Enum.sort(Enum.map(report.findings, &Sobelow.Finding.rule_id/1))
 
     for format <- ~w(txt compact flycheck json github sarif quiet) do
       output = Report.render(report, format, verbose: true)
@@ -83,40 +84,44 @@ defmodule Sobelow.RuleMigrationTest do
 
       case format do
         "json" ->
-          assert Jason.decode!(output)["total_findings"] == count
+          json = Jason.decode!(output)
+          assert json["total_findings"] == count
+          assert rendered_rules(Enum.map(findings(json), & &1["type"])) == names
 
         "sarif" ->
           [run] = Jason.decode!(output)["runs"]
-          assert length(run["results"]) == count
-          assert Enum.all?(run["results"], & &1["ruleId"])
+          rendered_ids = Enum.map(run["results"], & &1["ruleId"])
+          assert length(rendered_ids) == count
+          assert Enum.all?(rendered_ids, &is_binary/1)
+          assert Enum.sort(rendered_ids) == ids
 
         "txt" ->
           assert length(Regex.scan(~r/Confidence/, output)) == count
 
+          headers =
+            String.split(output, "\n") |> Enum.filter(&String.contains?(&1, " Confidence"))
+
+          assert rendered_rules(headers) == names
+
         "quiet" ->
-          assert output =~ "#{count} findings"
+          assert String.starts_with?(output, "Sobelow: #{count} findings found.")
 
         _ ->
-          assert length(String.split(output, "\n", trim: true)) == count
+          lines = String.split(output, "\n", trim: true)
+          assert length(lines) == count
+          assert rendered_rules(lines) == names
       end
     end
   end
 
-  defp contract(findings) do
-    findings
-    |> Enum.map(
-      &Map.take(&1, [
-        :rule,
-        :type,
-        :filename,
-        :vuln_line_no,
-        :vuln_col_no,
-        :vuln_variable,
-        :fingerprint,
-        :legacy_fingerprint,
-        :attributes
-      ])
-    )
-    |> Enum.sort()
+  @spec rendered_rules([String.t()]) :: [String.t()]
+  defp rendered_rules(lines) do
+    names =
+      for line <- lines do
+        assert [name] = Regex.run(~r/([A-Z]\w*\.[A-Z]\w*): /, line, capture: :all_but_first)
+        name
+      end
+
+    Enum.sort(names)
   end
 end

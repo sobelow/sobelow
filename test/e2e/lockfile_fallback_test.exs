@@ -1,25 +1,18 @@
 defmodule Sobelow.LockfileFallbackTest do
   use Sobelow.ScanCase, async: false
 
+  @moduletag :tmp_dir
+
   setup %{tmp_dir: root} do
-    File.mkdir_p!(Path.join(root, "lib"))
+    File.mkdir!(Path.join(root, "lib"))
 
-    File.write!(Path.join(root, "mix.exs"), """
-    defmodule Lockfile.MixProject do
-      use Mix.Project
-      def project, do: [app: :lockfile_example, version: "0.1.0"]
+    for path <- ~w(mix.exs lib/no_router.ex) do
+      File.cp!(Path.join(fixture_path("no_router"), path), Path.join(root, path))
     end
-    """)
-
-    File.write!(
-      Path.join(root, "lib/example.ex"),
-      "defmodule Example do\n  def run, do: :ok\nend\n"
-    )
 
     {:ok, root: root, lockfile: Path.join(root, "mix.lock")}
   end
 
-  @tag :tmp_dir
   test "Mix-written atom keys produce advisory findings without installed dependencies or warnings",
        %{root: root, lockfile: path} do
     refute File.dir?(Path.join(root, "deps"))
@@ -40,7 +33,6 @@ defmodule Sobelow.LockfileFallbackTest do
     assert stderr == ""
   end
 
-  @tag :tmp_dir
   test "absent advisory packages stay quiet while falling back to a Mix-written lockfile",
        %{root: root, lockfile: path} do
     File.write!(path, ~S'''
@@ -49,16 +41,12 @@ defmodule Sobelow.LockfileFallbackTest do
 
     {stdout, stderr} = scan_root(root)
 
-    assert [] ==
-             stdout
-             |> Jason.decode!()
-             |> finding_modules()
-             |> Enum.filter(&String.starts_with?(&1, "Vuln."))
-
+    report = Jason.decode!(stdout)
+    assert findings(report) == []
+    assert report["total_findings"] == 0
     assert stderr == ""
   end
 
-  @tag :tmp_dir
   test "an unusable dependency input cannot silently count as absent", %{
     root: root,
     lockfile: lock
@@ -100,16 +88,9 @@ defmodule Sobelow.LockfileFallbackTest do
       ExUnit.CaptureIO.capture_io(:stderr, fn ->
         stdout =
           ExUnit.CaptureIO.capture_io(fn ->
-            Mix.Tasks.Sobelow.run([
-              "--root",
-              root,
-              "--private",
-              "--no-router",
-              "--format",
-              "json",
-              "--ignore",
-              "XSS,SQL,Traversal,RCE,Misc,Config,CI,DOS"
-            ])
+            Mix.Tasks.Sobelow.run(
+              ["--root", root] ++ ~w(--private --no-router --format json --only Vuln)
+            )
           end)
 
         send(self(), {:lockfile_report, stdout})

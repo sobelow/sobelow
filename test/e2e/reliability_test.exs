@@ -103,7 +103,8 @@ defmodule Sobelow.ReliabilityTest do
     stderr =
       capture_io(:stderr, fn ->
         json = capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ~w(--with-code --format json)) end)
-        assert Jason.decode!(json)["total_findings"] > 0
+        assert %{"total_findings" => count} = Jason.decode!(json)
+        assert is_integer(count) and count > 0
       end)
 
     assert stderr =~ "deprecated"

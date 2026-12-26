@@ -4,16 +4,7 @@ defmodule SobelowTest.E2E.GithubTest do
   import ExUnit.CaptureIO
 
   setup do
-    workspace = System.get_env("GITHUB_WORKSPACE")
-    System.delete_env("GITHUB_WORKSPACE")
-
-    on_exit(fn ->
-      if workspace,
-        do: System.put_env("GITHUB_WORKSPACE", workspace),
-        else: System.delete_env("GITHUB_WORKSPACE")
-    end)
-
-    :ok
+    Sobelow.TestEnv.unset("GITHUB_WORKSPACE")
   end
 
   defp cli_scan(root, opts \\ []) do
@@ -52,8 +43,7 @@ defmodule SobelowTest.E2E.GithubTest do
   end
 
   test "emits nothing when there are no findings" do
-    all_categories = ~w(XSS SQL Traversal RCE Misc Config CI DOS Vuln)
-    {stdout, _stderr} = scan_io("basic", format: "github", ignored: all_categories)
+    {stdout, _stderr} = scan_io("basic", format: "github", only: ["Crypto"])
     assert stdout == ""
   end
 
