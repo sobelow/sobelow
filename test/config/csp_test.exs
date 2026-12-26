@@ -4,51 +4,19 @@ defmodule SobelowTest.Config.CSPTest do
   alias Sobelow.Config.CSP
 
   test "Missing CSP" do
-    router = "./test/fixtures/csp/bad_router.ex"
-
-    meta_file =
-      Parse.ast(router)
-      |> Parse.get_meta_funs()
-
-    assert Config.get_pipelines(router)
-           |> Enum.map(&CSP.check_vuln_pipeline(&1, meta_file))
-           |> Enum.any?(&vuln?/1)
+    assert {true, :high, _, _} = check_router("bad_router.ex")
   end
 
   test "Inline CSP" do
-    router = "./test/fixtures/csp/good_router.ex"
-
-    meta_file =
-      Parse.ast(router)
-      |> Parse.get_meta_funs()
-
-    refute Config.get_pipelines(router)
-           |> Enum.map(&CSP.check_vuln_pipeline(&1, meta_file))
-           |> Enum.any?(&vuln?/1)
+    assert {false, _, _, _} = check_router("good_router.ex")
   end
 
   test "Module Attribute CSP" do
-    router = "./test/fixtures/csp/good_router_attr.ex"
-
-    meta_file =
-      Parse.ast(router)
-      |> Parse.get_meta_funs()
-
-    refute Config.get_pipelines(router)
-           |> Enum.map(&CSP.check_vuln_pipeline(&1, meta_file))
-           |> Enum.any?(&vuln?/1)
+    assert {false, _, _, _} = check_router("good_router_attr.ex")
   end
 
   test "Module Attribute Missing CSP" do
-    router = "./test/fixtures/csp/bad_router_attr.ex"
-
-    meta_file =
-      Parse.ast(router)
-      |> Parse.get_meta_funs()
-
-    assert Config.get_pipelines(router)
-           |> Enum.map(&CSP.check_vuln_pipeline(&1, meta_file))
-           |> Enum.any?(&vuln?/1)
+    assert {true, :high, _, _} = check_router("bad_router_attr.ex")
   end
 
   test "an empty CSP header is still missing" do
@@ -82,6 +50,15 @@ defmodule SobelowTest.Config.CSPTest do
                end
              end
              """)
+  end
+
+  @spec check_router(String.t()) ::
+          {boolean(), Sobelow.Finding.confidence(), Macro.t(), Macro.t()}
+  defp check_router(fixture) do
+    router = "./test/fixtures/csp/#{fixture}"
+    meta = Parse.ast(router) |> Parse.get_meta_funs()
+    [pipeline] = Config.get_pipelines(router)
+    CSP.check_vuln_pipeline(pipeline, meta)
   end
 
   defp check_source(source) do

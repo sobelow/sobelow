@@ -3,31 +3,24 @@ defmodule SobelowTest.Config.CSRFTest do
   alias Sobelow.Config
 
   test "checks normal router" do
-    router = "./test/fixtures/csrf/good_router.ex"
-
-    refute Config.get_pipelines(router)
-           |> Enum.any?(&Config.vuln_pipeline?(&1, :csrf))
+    refute vulnerable?("good_router.ex")
   end
 
   test "checks normal router with named session key" do
-    router = "./test/fixtures/csrf/good_router_with_session_key.ex"
-
-    refute Config.get_pipelines(router)
-           |> Enum.any?(&Config.vuln_pipeline?(&1, :csrf))
+    refute vulnerable?("good_router_with_session_key.ex")
   end
 
   test "checks normal router with with" do
-    router = "./test/fixtures/csrf/good_router_with_with.ex"
-
-    refute Config.get_pipelines(router)
-           |> Enum.any?(&Config.vuln_pipeline?(&1, :csrf))
+    refute vulnerable?("good_router_with_with.ex")
   end
 
   test "checks bad router" do
-    router = "./test/fixtures/csrf/bad_router.ex"
+    assert vulnerable?("bad_router.ex")
+  end
 
-    assert Config.get_pipelines(router)
-           |> Enum.any?(&Config.vuln_pipeline?(&1, :csrf))
+  test "a pipeline without a session does not require forgery protection" do
+    pipeline = Code.string_to_quoted!(~s|pipeline :browser, do: plug(:accepts, ["html"])|)
+    refute Config.vuln_pipeline?(pipeline, :csrf)
   end
 
   test "honors sobelow_skip on vulnerable pipelines" do
@@ -42,5 +35,11 @@ defmodule SobelowTest.Config.CSRFTest do
 
     # :browser is skipped, :other is not
     assert [{:pipeline, _, [:other, _]}] = vulnerable
+  end
+
+  @spec vulnerable?(String.t()) :: boolean()
+  defp vulnerable?(fixture) do
+    [pipeline] = Config.get_pipelines("./test/fixtures/csrf/#{fixture}")
+    Config.vuln_pipeline?(pipeline, :csrf)
   end
 end
