@@ -19,6 +19,7 @@ defmodule Sobelow.Parse do
   # Definitions, module scopes and pipeline skips.
   defdelegate get_meta_funs(ast), to: Metadata
   defdelegate get_meta_funs(ast, acc), to: Metadata
+  defdelegate get_meta_funs_from_ast(ast), to: Metadata
   defdelegate get_module_meta_funs(ast), to: Metadata
   defdelegate file_metadata(ast), to: Metadata
   defdelegate get_pipelines_with_skips(ast), to: Metadata
