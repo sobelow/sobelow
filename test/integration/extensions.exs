@@ -189,7 +189,8 @@ defmodule Sobelow.ExtensionTest do
 
       for name <- names do
         assert [rule] = Enum.filter(rules, &(&1["name"] == name))
-        assert rule["help"]["text"] != ""
+        help = rule["help"]["text"]
+        assert is_binary(help) and String.trim(help) != ""
       end
 
       assert Enum.frequencies_by(run["results"], & &1["ruleId"]) ==
@@ -201,6 +202,9 @@ defmodule Sobelow.ExtensionTest do
 
       ignored = run_scan(ctx, @engine, "json", flags ++ ["--ignore", "XSS,Config.PipelineProbe"])
       assert ignored["total_findings"] == 1
+
+      assert [%{"type" => "Misc.ChoiceProbe:" <> _}] =
+               ignored["findings"] |> Map.values() |> List.flatten()
     end
   end
 
@@ -227,24 +231,35 @@ defmodule Sobelow.ExtensionTest do
     assert packaged["policy"] == registered["policy"]
     assert packaged["coverage"] == registered["coverage"]
 
-    comparison = fn report ->
-      report["findings"]
-      |> Enum.map(fn item -> Map.take(item, ~w(location confidence call)) end)
+    ids = %{
+      "SBLW991" => "ExamplePack/dynamic-choice",
+      "SBLW992" => "ExamplePack/dynamic-preview",
+      "SBLW993" => "ExamplePack/review-pipeline"
+    }
+
+    mapped =
+      for item <- registered["findings"] do
+        Map.update!(item, "rule_id", &Map.fetch!(ids, &1))
+      end
+
+    comparison = fn findings ->
+      findings
+      |> Enum.map(&Map.take(&1, ~w(rule_id location confidence call)))
       |> Enum.sort()
     end
 
     assert length(packaged["findings"]) == 5
-    assert comparison.(packaged) == comparison.(registered)
+    assert comparison.(packaged["findings"]) == comparison.(mapped)
+    assert Enum.sort(packaged["rules"]) == Enum.sort(Map.values(ids))
 
-    assert Enum.sort(packaged["rules"]) ==
-             ~w(ExamplePack/dynamic-choice ExamplePack/dynamic-preview ExamplePack/review-pipeline)
+    choice = fn findings ->
+      assert [item] = Enum.filter(findings, &(&1["rule_id"] == ids["SBLW991"]))
+      assert is_map(item["evidence"])
 
-    choice = fn report, id ->
-      item = Enum.find(report["findings"], &(&1["rule_id"] == id))
       item["evidence"]
     end
 
-    assert choice.(packaged, "ExamplePack/dynamic-choice") == choice.(registered, "SBLW991")
+    assert choice.(packaged["findings"]) == choice.(mapped)
   end
 
   test "a router rule is excluded when no router was discovered", ctx do
