@@ -203,5 +203,18 @@ older builds still require review.
 A reference that halts before rendering has no comparable findings.
 The candidate still runs and its policy and coverage remain in the report.
 
+A candidate's SARIF invocation must agree with its v2 coverage status.
+A failed invocation or a blocking notification alongside a complete v2
+report makes the comparison `inconsistent`. A missing-router warning alone
+is allowed. The comparator also checks the v2 suppression count, the
+unsuppressed counts by confidence, the visible grades in both JSON formats
+and the exit decision. The display and exit thresholds apply independently.
+
+Missing or malformed comparison inputs make the report `unavailable`.
+The error identifies the scanner, format and process exit. These checks
+cover the fields used for comparison, including candidate SARIF locations
+and trace steps. They do not validate the full JSON or SARIF schemas.
+Older references can omit invocations, locations and partial fingerprints.
+
 Read [the engine design](../../guides/ENGINE.md) and the [measured comparison](../../guides/COMPARISON.md)
 before deciding what to run on a broader corpus.

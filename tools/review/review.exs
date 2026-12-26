@@ -80,8 +80,15 @@ defmodule ReviewQueue do
   end
 
   def main(args) do
-    [baseline, report] = Enum.map(args, fn path -> path |> File.read!() |> Jason.decode!() end)
-    IO.puts(Jason.encode!(build(baseline, report), pretty: true))
+    [baseline, bytes] = Enum.map(args, &File.read!/1)
+    report = Jason.decode!(bytes)
+
+    # Only early v2 reports without input metadata rely on the ID checks alone.
+    if Map.has_key?(report, "inputs") and
+         report["inputs"]["baseline_sha256"] != ReviewInputs.baseline_digest(baseline),
+       do: raise(ArgumentError)
+
+    IO.puts(Jason.encode!(build(Jason.decode!(baseline), report), pretty: true))
   rescue
     _ ->
       IO.puts(
