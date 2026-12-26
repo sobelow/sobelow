@@ -39,8 +39,8 @@ defmodule Sobelow.ParserBehaviorTest do
         "conn = Plug.Conn.put_resp_header(conn, \"header\", value)\nother = Other.Conn.call(conn)"
       )
 
-    assert [sink] = Parse.get_funs_by_module(ast, [:Plug, :Conn])
-    assert Macro.to_string(sink) =~ "Plug.Conn.put_resp_header"
+    {:__block__, _, [{:=, _, [_, sink]} | _]} = ast
+    assert [^sink] = Parse.get_funs_by_module(ast, [:Plug, :Conn])
     assert Parse.get_assigns_from(ast, [:Plug, :Conn]) == [:conn]
     assert Parse.get_assigns_from(ast, [:Missing]) == []
   end
