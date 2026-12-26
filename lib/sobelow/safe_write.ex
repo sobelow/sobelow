@@ -63,9 +63,7 @@ defmodule Sobelow.SafeWrite do
 
       with {:ok, file} <- :file.open(temporary, [:write, :binary, :exclusive]) do
         try do
-          result = persist(file, contents)
-
-          with :ok <- result,
+          with :ok <- persist(file, contents),
                :ok <- permissions(temporary, mode),
                do: File.rename(temporary, target)
         after

@@ -74,8 +74,14 @@ contracts. The new structured format is explicitly versioned.
 
 A non-strict partial result can exit 0. Always inspect `status`, `counts`
 and `diagnostics`. `report.findings` includes all unsuppressed occurrences.
-`Report.visible/1` selects the display subset. `checks_run` counts individual
-invocations. A rule can run many times.
+`Report.visible/1` selects the display subset.
+
+A rule can run many times. In `report.stats`, `checks_run` counts successful
+checks, `checks_reused` counts validated results from a previous scan and
+`checks_failed` counts failed invocations. Checking a router with no pipelines
+counts as one success per selected custom pipeline rule. There is no pipeline
+callback to invoke in that case. A scan with rule failures and no successful
+or reused checks fails with exit status 2, even if it parsed files successfully.
 
 `json-v2` includes `projects`, `coverage`, active rule IDs, diagnostics,
 policy totals, displayed findings, suppression reasons and review state.

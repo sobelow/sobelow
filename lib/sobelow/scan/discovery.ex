@@ -118,45 +118,40 @@ defmodule Sobelow.Scan.Discovery do
   end
 
   defp get_meta_templates(paths) do
-    ignored_files = Sobelow.get_env(:ignored_files)
-
-    paths
-    |> Sobelow.Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Sobelow.Snapshot.prepare(:template, fn path ->
-      Scan.protect(path, :template, nil, fn -> get_template_meta(path) end)
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Map.new()
+    paths |> prepare_files(:template, :template, &get_template_meta/1) |> Map.new()
   end
 
-  defp get_template_meta(filename) do
-    meta_funs = Parse.get_meta_template_funs(filename)
-    raw = meta_funs.raw
-    ast = meta_funs.ast
-    filename = Utils.normalize_path(filename)
+  defp get_meta_files(paths), do: prepare_files(paths, :metadata, :source, &get_file_meta/1)
+
+  @spec prepare_files([Path.t()], atom(), atom(), (Path.t() -> result)) :: [result]
+        when result: term()
+  defp prepare_files(paths, kind, stage, build) do
+    ignored_files = Sobelow.get_env(:ignored_files) || []
+    ignored? = &Scan.ignored_file?(&1, ignored_files)
+
+    paths
+    |> Scan.discover(ignored?)
+    |> Enum.reject(ignored?)
+    |> Sobelow.Snapshot.prepare(kind, fn path ->
+      Scan.protect(path, stage, nil, fn -> build.(path) end)
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp get_template_meta(path) do
+    %{raw: raw, ast: ast} = Parse.get_meta_template_funs(path)
+    filename = Utils.normalize_path(path)
 
     {
       filename,
       %{
         filename: filename,
+        file_path: Path.expand(path),
         raw: raw,
         ast: [ast],
         controller?: false
       }
     }
-  end
-
-  defp get_meta_files(paths) do
-    ignored_files = Sobelow.get_env(:ignored_files)
-
-    paths
-    |> Scan.discover(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Enum.reject(&Scan.ignored_file?(&1, ignored_files || []))
-    |> Sobelow.Snapshot.prepare(:metadata, fn path ->
-      Scan.protect(path, :source, nil, fn -> get_file_meta(path) end)
-    end)
-    |> Enum.reject(&is_nil/1)
   end
 
   defp get_file_meta(filename) do
@@ -209,11 +204,7 @@ defmodule Sobelow.Scan.Discovery do
     scan_contexts =
       Enum.map(contexts, fn context ->
         functions =
-          context.def_funs
-          |> Enum.filter(&Metadata.definition_key/1)
-          |> Enum.map(fn fun ->
-            key = Metadata.definition_key(fun)
-
+          for fun <- context.def_funs, key = Metadata.definition_key(fun) do
             annotated =
               case Map.get(skips, key) do
                 nil -> fun
@@ -221,7 +212,7 @@ defmodule Sobelow.Scan.Discovery do
               end
 
             {annotated, Map.get(lexical, key)}
-          end)
+          end
 
         %{
           functions: functions,
