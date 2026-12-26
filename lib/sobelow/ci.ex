@@ -22,17 +22,7 @@ defmodule Sobelow.CI do
       $ mix sobelow -i CI
   """
   @submodules Sobelow.Registry.checks(__MODULE__)
-  use Sobelow.FindingType
-
-  @doc "Run the selected command execution checks for one definition, respecting inline skips."
-  @spec get_vulns(Macro.t(), map(), Path.t() | nil, [module()]) :: :ok
-  def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do
-    allowed = Sobelow.allowed_checks(__MODULE__, @submodules, skip_mods)
-
-    Enum.each(allowed, fn mod ->
-      apply(mod, :run, [fun, meta_file])
-    end)
-  end
+  use Sobelow.FindingType, dispatch: :function
 
   @doc "Return the category overview printed by the CLI."
   @spec details() :: String.t()
