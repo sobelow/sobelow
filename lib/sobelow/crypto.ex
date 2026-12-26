@@ -14,15 +14,7 @@ defmodule Sobelow.Crypto do
       $ mix sobelow -i Crypto
   """
   @submodules Sobelow.Registry.checks(__MODULE__)
-  use Sobelow.FindingType
-
-  @doc "Run the selected cryptography checks for one definition, respecting inline skips."
-  @spec get_vulns(Macro.t(), map(), Path.t() | nil, [module()]) :: :ok
-  def get_vulns(fun, meta_file, _web_root, skip_mods \\ []) do
-    __MODULE__
-    |> Sobelow.allowed_checks(@submodules, skip_mods)
-    |> Enum.each(& &1.run(fun, meta_file))
-  end
+  use Sobelow.FindingType, dispatch: :function
 
   @doc false
   # Report each `{call, label, confidence}` from a check's `parse_def`.
