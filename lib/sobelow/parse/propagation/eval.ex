@@ -65,10 +65,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
                  match?({:ok, _}, entry.body) and state.work > 0 do
               {defaults, state} =
                 Lexical.with_context(declaration.scope, fn ->
-                  Enum.map_reduce(defaults, state, fn default, state ->
-                    {value, _env, state} = eval(default, %{}, entry, project, stack, state)
-                    {value, state}
-                  end)
+                  eval_many(defaults, %{}, entry, project, stack, state)
                 end)
 
               bindings =
@@ -203,12 +200,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   end
 
   defp eval(values, env, entry, project, stack, state) when is_list(values) do
-    {values, state} =
-      Enum.map_reduce(values, state, fn value, state ->
-        {value, _inner, state} = eval(value, env, entry, project, stack, state)
-        {value, state}
-      end)
-
+    {values, state} = eval_many(values, env, entry, project, stack, state)
     {{:list, values}, env, state}
   end
 
@@ -227,28 +219,19 @@ defmodule Sobelow.Parse.Propagation.Eval do
           {{key, value}, state}
 
         {key, rhs}, state ->
-          {key_value, _inner, state} = eval(key, env, entry, project, stack, state)
-          {value, _inner, state} = eval(rhs, env, entry, project, stack, state)
-          {{@dynamic_key, {:unknown, [key_value, value]}}, state}
+          {values, state} = eval_many([key, rhs], env, entry, project, stack, state)
+          {{@dynamic_key, {:unknown, values}}, state}
       end)
 
     {{:map, fields}, env, state}
   end
 
   # Elixir quotes two-element tuple literals directly, without a :{} AST tag.
-  defp eval({left, right}, env, entry, project, stack, state) do
-    {left, _inner, state} = eval(left, env, entry, project, stack, state)
-    {right, _inner, state} = eval(right, env, entry, project, stack, state)
-    {{:tuple, [left, right]}, env, state}
-  end
+  defp eval({left, right}, env, entry, project, stack, state),
+    do: eval({:{}, [], [left, right]}, env, entry, project, stack, state)
 
   defp eval({:{}, _, fields}, env, entry, project, stack, state) when is_list(fields) do
-    {values, state} =
-      Enum.map_reduce(fields, state, fn field, state ->
-        {value, _env, state} = eval(field, env, entry, project, stack, state)
-        {value, state}
-      end)
-
+    {values, state} = eval_many(fields, env, entry, project, stack, state)
     {{:tuple, values}, env, state}
   end
 
@@ -282,6 +265,22 @@ defmodule Sobelow.Parse.Propagation.Eval do
     do: invoke_call(node, args, env, entry, project, stack, state)
 
   defp eval(value, env, _entry, _project, _stack, state), do: {value, env, state}
+
+  @spec eval_many(
+          [Macro.t()],
+          map(),
+          map(),
+          Propagation.project(),
+          [Propagation.signature()],
+          map()
+        ) ::
+          {list(), map()}
+  defp eval_many(expressions, env, entry, project, stack, state) do
+    Enum.map_reduce(expressions, state, fn expression, state ->
+      {value, _inner, state} = eval(expression, env, entry, project, stack, state)
+      {value, state}
+    end)
+  end
 
   defp update_map({:map, original}, {:map, changes}) do
     # Two dynamic keys need not denote the same field. Only a known key
@@ -318,12 +317,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   end
 
   defp invoke_call(node, args, env, entry, project, stack, state) do
-    {values, state} =
-      Enum.map_reduce(args, state, fn argument, state ->
-        {value, _inner, state} = eval(argument, env, entry, project, stack, state)
-        {value, state}
-      end)
-
+    {values, state} = eval_many(args, env, entry, project, stack, state)
     signatures = targets(node, values, env, entry, project)
 
     if length(signatures) > @max_clauses do
@@ -457,16 +451,8 @@ defmodule Sobelow.Parse.Propagation.Eval do
     end)
   end
 
-  defp bind({left, right}, value, env) do
-    env = bind(left, field(value, 0), env)
-    bind(right, field(value, 1), env)
-  end
-
-  defp bind({:{}, _, patterns}, value, env) do
-    Enum.reduce(Enum.with_index(patterns), env, fn {pattern, index}, bindings ->
-      bind(pattern, field(value, index), bindings)
-    end)
-  end
+  defp bind({left, right}, value, env), do: bind([left, right], value, env)
+  defp bind({:{}, _, patterns}, value, env), do: bind(patterns, value, env)
 
   defp bind(patterns, value, env) when is_list(patterns) do
     Enum.reduce(Enum.with_index(patterns), env, fn {pattern, index}, bindings ->
@@ -497,45 +483,40 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp alternatives(nil), do: []
   defp alternatives(value), do: [value]
 
-  defp union(values) do
-    choices =
-      values
-      |> Enum.flat_map(fn
-        {:choices, branches} -> branches
-        branch -> [branch]
-      end)
-      |> Enum.uniq()
+  defp union(values), do: values |> flatten_choices() |> Enum.uniq() |> collapse()
 
-    case choices do
-      [value] -> value
-      [] -> nil
-      _ -> {:choices, choices}
-    end
+  @spec flatten_choices(list()) :: list()
+  defp flatten_choices(values) do
+    Enum.flat_map(values, fn
+      {:choices, branches} -> branches
+      branch -> [branch]
+    end)
   end
 
-  defp combine(values, state) do
-    choices =
-      Enum.flat_map(values, fn
-        {:choices, branches} -> branches
-        branch -> [branch]
-      end)
+  @spec collapse(list()) :: term()
+  defp collapse([]), do: nil
+  defp collapse([value]), do: value
+  defp collapse(choices), do: {:choices, choices}
 
-    if length(Enum.uniq(choices)) > @max_clauses do
+  defp combine(values, state) do
+    choices = flatten_choices(values)
+    unique = Enum.uniq(choices)
+
+    if length(unique) > @max_clauses do
       # Retain every tracked alternative even when precise branching exceeds
       # the budget; a take-first cap could otherwise drop a late source.
       {{:unknown, choices}, maybe_truncate(state, :alternative_limit, choices)}
     else
-      {union(values), state}
+      {collapse(unique), state}
     end
   end
 
-  defp tracked?({:choices, values}), do: tracked?(values)
+  defp tracked?({tag, values}) when tag in [:choices, :unknown, :tuple, :list],
+    do: tracked?(values)
+
   defp tracked?(values) when is_list(values), do: Enum.any?(values, &tracked?/1)
   defp tracked?({:source, _}), do: true
-  defp tracked?({:unknown, values}), do: tracked?(values)
   defp tracked?({:map, fields}), do: Enum.any?(fields, fn {_, value} -> tracked?(value) end)
-  defp tracked?({:tuple, values}), do: tracked?(values)
-  defp tracked?({:list, values}), do: tracked?(values)
   defp tracked?(_), do: false
 
   defp spend(state, count, values) do

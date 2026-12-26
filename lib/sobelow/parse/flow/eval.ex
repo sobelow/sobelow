@@ -370,8 +370,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   end
 
   # Limit the legacy SARIF pass to its original set of modeled arguments.
-  defp sink_indexes(name) when name in [:query, :query!], do: [0, 1]
-  defp sink_indexes(:stream), do: [0, 1]
+  defp sink_indexes(name) when name in [:query, :query!, :stream], do: [0, 1]
   defp sink_indexes(:send_file), do: [2]
   defp sink_indexes(name), do: FileModule.path_indexes(name)
 
@@ -475,8 +474,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   # function agrees. An unknown visit invalidates a previous literal summary.
   defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
     if Scan.next?() do
-      literal? =
-        values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
+      literal? = Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
       fixed(acc, file, index, node, literal?)
     else

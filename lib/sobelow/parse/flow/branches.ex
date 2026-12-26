@@ -3,8 +3,6 @@ defmodule Sobelow.Parse.Flow.Branches do
 
   alias Sobelow.Parse.Flow.{Choices, Eval, Pattern, Value}
 
-  # Evaluate each possible arm with its own bindings. The expression returns
-  # alternatives, while bindings introduced inside a clause stay inside it.
   @doc "Evaluate matching clause arms while keeping branch bindings local."
   @spec clauses([Macro.t()], Value.t(), Pattern.env(), Eval.context(), Eval.state(), atom()) ::
           Eval.result()
@@ -125,18 +123,12 @@ defmodule Sobelow.Parse.Flow.Branches do
   @spec with_expr([Macro.t()], Macro.t(), Pattern.env(), Eval.context(), Eval.state()) ::
           Eval.result()
   def with_expr(args, node, env, ctx, st) do
-    {clauses, tail} = Enum.split(args, -1)
+    {opts, clauses} = List.pop_at(args, -1)
 
-    case tail do
-      [opts] when is_list(opts) ->
-        if Keyword.keyword?(opts) and Keyword.has_key?(opts, :do) do
-          with_body(clauses, opts, node, env, ctx, st)
-        else
-          {Value.unknown(), env, st}
-        end
-
-      _ ->
-        {Value.unknown(), env, st}
+    if is_list(opts) and Keyword.keyword?(opts) and Keyword.has_key?(opts, :do) do
+      with_body(clauses, opts, node, env, ctx, st)
+    else
+      {Value.unknown(), env, st}
     end
   end
 

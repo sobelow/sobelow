@@ -113,7 +113,6 @@ defmodule Sobelow.Parse.Flow.LiveView do
     for expression <- calls,
         {call, arg} <- raw_argument(expression),
         [key | _] = fields <- [assign_fields(arg)],
-        is_atom(key),
         [trail | _] <- [Enum.reduce(fields, assigns, &Value.field(&2, &1)) |> Value.trails()],
         into: %{} do
       sink = Finding.flow_location(file, call, "raw outputs the @#{key} assign")
