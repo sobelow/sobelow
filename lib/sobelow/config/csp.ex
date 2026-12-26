@@ -66,15 +66,11 @@ defmodule Sobelow.Config.CSP do
   def check_vuln_pipeline({:pipeline, _, [_name, [do: block]]} = pipeline, meta_file) do
     {vuln?, conf, plug} =
       Config.get_plug_list(block)
-      |> Enum.find(&header_plug?/1)
+      |> Enum.find(&Config.plug?(&1, :put_secure_browser_headers))
       |> missing_csp_status(meta_file)
 
     {vuln?, conf, plug, pipeline}
   end
-
-  defp header_plug?({:plug, _, [:put_secure_browser_headers]}), do: true
-  defp header_plug?({:plug, _, [:put_secure_browser_headers, _]}), do: true
-  defp header_plug?(_), do: false
 
   defp missing_csp_status({_, _, [:put_secure_browser_headers]} = plug, _),
     do: {true, :high, plug}
@@ -84,9 +80,11 @@ defmodule Sobelow.Config.CSP do
     {missing?, confidence, plug}
   end
 
-  defp missing_csp_status({_, _, [:put_secure_browser_headers, {:@, _, opts}]} = plug, meta_file) do
-    [{attr, _, nil} | _] = opts
-
+  defp missing_csp_status(
+         {_, _, [:put_secure_browser_headers, {:@, _, [{attr, _, args}]}]} = plug,
+         meta_file
+       )
+       when args in [nil, []] do
     headers =
       Enum.find_value(meta_file.module_attrs, fn mod_attr ->
         case mod_attr do

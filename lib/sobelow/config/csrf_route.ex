@@ -23,8 +23,6 @@ defmodule Sobelow.Config.CSRFRoute do
       $ mix sobelow -i Config.CSRFRoute
   """
 
-  alias Sobelow.Parse
-
   @uid 4
   @finding_type "Config.CSRFRoute: CSRF via Action Reuse"
 
@@ -44,8 +42,8 @@ defmodule Sobelow.Config.CSRFRoute do
     router
     |> Parse.ast()
     |> Parse.get_top_level_funs_of_type(:scope)
-    |> combine_scopes()
-    |> Stream.flat_map(&route_findings(&1, finding))
+    |> Enum.reverse()
+    |> route_findings(finding)
     # Sort for deterministic txt-format output
     |> Enum.sort()
   end
@@ -54,13 +52,13 @@ defmodule Sobelow.Config.CSRFRoute do
   @spec route_findings(Macro.t(), Sobelow.Finding.t()) :: Enumerable.t()
   def route_findings(scope, finding) do
     scope
-    |> Parse.get_funs_of_type([:get | @state_changing_methods])
-    |> Enum.reduce(%{}, &transform_routes/2)
+    |> collect_routes([], %{})
     |> Stream.filter(&get_and_state_changing?/1)
     |> Stream.flat_map(&put_finding_details(&1, finding))
   end
 
   defp put_finding_details({_, meta}, %Finding{fun_source: nil} = finding) do
+    meta = Enum.reverse(meta)
     src = Enum.map(meta, fn {_, v} -> v end)
 
     Enum.reduce(
@@ -70,14 +68,14 @@ defmodule Sobelow.Config.CSRFRoute do
     )
   end
 
-  defp put_finding_details({:get, fun}, acc, finding) do
+  defp put_finding_details({:get, {_, _, [_, _, action | _]} = fun}, acc, finding) do
     finding = %{
       finding
       | vuln_source: fun,
         vuln_line_no: Parse.get_fun_line(fun),
         vuln_col_no: Parse.get_fun_column(fun),
-        fun_name: get_action(fun),
-        attributes: %{route: get_action(fun)},
+        fun_name: action,
+        attributes: %{route: action},
         confidence: :high
     }
 
@@ -86,31 +84,76 @@ defmodule Sobelow.Config.CSRFRoute do
 
   defp put_finding_details(_, acc, _), do: acc
 
-  @doc "Group routes by scope alias so equivalent controller names can be compared together."
+  @doc """
+  Group the original bodies by outer scope alias. To compare effective controller
+  names across nested scopes, pass the scope nodes directly to `route_findings/2`.
+  """
   @spec combine_scopes([Macro.t()]) :: [Macro.t()]
   def combine_scopes(scopes) do
     scopes
-    |> Stream.flat_map(&get_alias_and_list/1)
-    |> Enum.reduce(%{}, &transform_scopes/2)
+    |> Enum.reduce(%{}, fn scope, groups ->
+      case scope_parts(scope) do
+        {opts, body} -> Map.update(groups, scope_alias(opts, []), [body], &[body | &1])
+        nil -> groups
+      end
+    end)
     |> Map.values()
   end
 
-  defp get_alias_and_list({:scope, _, [_path, alias, _opts, [do: routes]]}),
-    do: [{get_alias(alias), routes}]
+  defp scope_parts({:scope, _, [_path, name, _opts, [do: body]]}), do: {name, body}
+  defp scope_parts({:scope, _, [_path, opts, [do: body]]}), do: {opts, body}
+  defp scope_parts({:scope, _, [opts, [do: body]]}), do: {opts, body}
+  defp scope_parts(_), do: nil
 
-  defp get_alias_and_list({:scope, _, [_path, opts, [do: routes]]}),
-    do: [{get_alias(opts), routes}]
+  # Phoenix appends nested aliases, inherits omitted ones and resets on false.
+  defp scope_alias(opts, parent) when is_list(opts), do: scope_alias(opts[:alias], parent)
+  defp scope_alias(false, _), do: []
+  defp scope_alias(nil, parent), do: parent
 
-  defp get_alias_and_list({:scope, _, [opts, [do: routes]]}), do: [{get_alias(opts), routes}]
-  defp get_alias_and_list(_), do: []
+  defp scope_alias(name, parent) when is_atom(name) or is_tuple(name),
+    do: parent ++ module_parts(name)
 
-  defp get_alias({fun, _, opts}), do: {fun, [], opts}
+  defp scope_alias(_, parent), do: parent
 
-  defp get_alias(opts) when is_list(opts) do
-    opts[:alias]
+  defp collect_routes(body, prefix, routes) do
+    {_, routes} =
+      Macro.prewalk(body, routes, fn
+        {:scope, _, _} = scope, acc ->
+          case scope_parts(scope) do
+            {opts, nested} -> {[], collect_routes(nested, scope_alias(opts, prefix), acc)}
+            nil -> {scope, acc}
+          end
+
+        {verb, _, [_, controller, action | opts]} = route, acc
+        when verb in [:get | @state_changing_methods] ->
+          key = {controller_name(controller, prefix, opts), action}
+          entry = {verb, route}
+          {route, Map.update(acc, key, [entry], &[entry | &1])}
+
+        {kind, _, _} = definition, acc when kind in [:def, :defp, :defmacro] ->
+          {block, _} = Parse.get_funs_of_type(definition, [], [])
+          {[], collect_routes(block, prefix, acc)}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    routes
   end
 
-  defp get_alias(_), do: nil
+  defp controller_name(controller, prefix, opts) do
+    options =
+      case opts do
+        [options] when is_list(options) -> options
+        _ -> []
+      end
+
+    # A lowercase atom denotes an Erlang plug, which Phoenix never prefixes.
+    case module_parts(controller) do
+      [<<first, _::binary>> | _] when is_atom(controller) and first in ?a..?z -> [controller]
+      parts -> if Keyword.get(options, :alias, true), do: prefix ++ parts, else: parts
+    end
+  end
 
   defp get_and_state_changing?({_, meta}) do
     has_method?(meta, :get) && Enum.any?(@state_changing_methods, &has_method?(meta, &1))
@@ -120,25 +163,15 @@ defmodule Sobelow.Config.CSRFRoute do
     Enum.any?(meta, fn {method, _} -> method == action end)
   end
 
-  defp transform_routes({method, _, [_, _, _ | _] = opts} = fun, acc) do
-    value = {method, fun}
-    Map.update(acc, get_ca(opts), [value], &[value | &1])
+  defp module_parts({:__aliases__, _, [:"Elixir" | parts]}),
+    do: Enum.flat_map(parts, &module_parts/1)
+
+  defp module_parts({:__aliases__, _, parts}), do: Enum.flat_map(parts, &module_parts/1)
+
+  defp module_parts(name) when is_atom(name) do
+    name |> Atom.to_string() |> String.replace_prefix("Elixir.", "") |> String.split(".")
   end
 
-  defp transform_routes(_, acc), do: acc
-
-  defp transform_scopes({scope, routes}, acc) do
-    Map.update(acc, scope, [routes], &[routes | &1])
-  end
-
-  defp get_action({_, _, opts}) when is_list(opts), do: get_action(opts)
-  defp get_action([_, _, action | _]), do: action
-
-  defp get_ca([_path, controller, action | _]) do
-    [normalize_controller(controller), action]
-  end
-
-  defp normalize_controller({:__aliases__, _, controller}), do: controller
-  defp normalize_controller({fun, _, opts}), do: {fun, [], opts}
-  defp normalize_controller(other), do: other
+  defp module_parts({fun, _, opts}), do: [{fun, [], opts}]
+  defp module_parts(other), do: [other]
 end

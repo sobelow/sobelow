@@ -41,28 +41,5 @@ defmodule Sobelow.Config.CSRF do
 
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
-  def findings(router) do
-    finding = Finding.init(@finding_type, Utils.normalize_path(router))
-
-    Config.pipeline_findings(router, __MODULE__, fn pipeline ->
-      if vuln_pipeline?(pipeline), do: pipeline_finding(pipeline, finding)
-    end)
-  end
-
-  defp vuln_pipeline?(pipeline) do
-    Config.vuln_pipeline?(pipeline, :csrf)
-  end
-
-  defp pipeline_finding({:pipeline, _, [pipeline_name, _]} = pipeline, finding) do
-    %{
-      finding
-      | vuln_source: pipeline_name,
-        vuln_line_no: Parse.get_fun_line(pipeline),
-        vuln_col_no: Parse.get_fun_column(pipeline),
-        fun_source: pipeline,
-        fun_name: pipeline_name,
-        attributes: %{pipeline: pipeline_name},
-        confidence: :high
-    }
-  end
+  def findings(router), do: Config.pipeline_findings(router, __MODULE__, @finding_type, :csrf)
 end
