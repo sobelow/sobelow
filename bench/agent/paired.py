@@ -28,7 +28,8 @@ def run(root, files, runs, budget):
     with connect(root, "native", 0) as fresh, connect(root, "native", budget) as cached:
         clients = [fresh, cached]
         for client in clients:
-            assert client.call("changes")["total"] == 0
+            warmup = client.call("changes")
+            assert warmup["total"] == 0
         for index in range(runs):
             controller.write_text(original)
             edit(root, "callers" if index % 2 == 0 else "field")
@@ -54,6 +55,8 @@ def run(root, files, runs, budget):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("The agent benchmark requires enabled assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", type=int, default=1800, help="additional inert modules")
     parser.add_argument("--runs", type=int, default=6)
