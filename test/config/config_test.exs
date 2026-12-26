@@ -18,5 +18,11 @@ defmodule SobelowTest.Config.ConfigTest do
     File.write!(path, "config :basic, BasicWeb.Endpoint, [\"https\"]\n")
 
     assert Config.get_app_configs(:https, path) == []
+
+    File.write!(path, "config :basic, BasicWeb.Endpoint, [{:https, true}, :bad]\n")
+    assert Config.get_app_configs(:https, path) == []
+
+    File.write!(path, "config :basic, BasicWeb.Endpoint, [https: true]\n")
+    assert [{_, :https, true}] = Config.get_app_configs(:https, path)
   end
 end
