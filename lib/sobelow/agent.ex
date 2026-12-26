@@ -8,8 +8,9 @@ defmodule Sobelow.Agent do
       {changes, _session} = Sobelow.Agent.call(session, "sobelow_changes", %{"to" => reply.scan})
 
   Keep the returned session private and pass it to the next call. Only the
-  reply is suitable for a tool client. The starting scan and three recent
-  scans are available for follow-up. Drop the session to release all state.
+  reply is suitable for a tool client. The session retains the starting
+  scan and up to three recent scans for follow-up. A fresh comparison or
+  verification preserves its source scan. Drop the session to release all state.
   For repeated feedback, set a positive `:max_cache_bytes` on the session
   to keep an incremental cache and, when it fits, one complete observation
   in private host memory. Reuse requires revalidating all observed inputs.
@@ -37,7 +38,7 @@ defmodule Sobelow.Agent do
   def new(task, options) do
     with [max_cache_bytes: limit] when is_integer(limit) and limit >= 0 <- options,
          initial when not is_nil(initial) <- Verification.initial(task) do
-      %__MODULE__{task: task, start: entry(initial), max_cache_bytes: limit}
+      %__MODULE__{task: task, start: entry(initial, []), max_cache_bytes: limit}
     else
       _ -> raise ArgumentError, "expected a task and a non-negative max_cache_bytes"
     end
@@ -93,7 +94,7 @@ defmodule Sobelow.Agent do
   # this exact opaque finding reference belongs to one retained scan here.
   defp retry_hint(%{error: reason} = error, session, %{"finding" => ref})
        when reason in [:unknown_scan, :unknown_finding] do
-    case Enum.filter([session.start | session.recent], &Map.has_key?(&1.ids, ref)) do
+    case Enum.filter(entries(session), &Map.has_key?(&1.ids, ref)) do
       [entry] ->
         Map.merge(error, %{
           hint:
@@ -131,21 +132,23 @@ defmodule Sobelow.Agent do
   end
 
   defp execute(session, "sobelow_rule", %{"rule" => key}) do
-    with {:ok, description} <-
-           Guidance.lookup(key, Verification.initial(session.task).custom_rules) do
+    rules = Enum.flat_map(entries(session), &Map.values(&1.rules))
+    lookup = Enum.find_value(rules, key, fn rule -> if rule.ref == key, do: rule.id end)
+
+    with {:ok, description} <- Guidance.lookup(lookup, rules) do
       {:ok, description, session}
     end
   end
 
   defp execute(session, "sobelow_scan", args) do
-    with {:ok, scan, next} <- resolve(session, args["scan"]) do
+    with {:ok, scan, next} <- resolve(session, args["scan"], nil) do
       {:ok, View.scan(scan, args), next}
     end
   end
 
   defp execute(session, "sobelow_changes", args) do
     with {:ok, left} <- stored(session, args["from"] || "start"),
-         {:ok, right, next} <- resolve(session, args["to"]),
+         {:ok, right, next} <- resolve(session, args["to"], left),
          {:ok, diff} <- compare(left, right) do
       policy =
         if left.ref == session.start.ref,
@@ -170,7 +173,7 @@ defmodule Sobelow.Agent do
           {:error, result}
 
         result ->
-          right = entry(current)
+          right = entry(current, entries(session))
           data = View.changes(result.comparison, session.start, right, args)
 
           answer =
@@ -180,7 +183,7 @@ defmodule Sobelow.Agent do
             |> Map.merge(data)
             |> Map.merge(%{advisory: true, target: recheck(original, row, right)})
 
-          {:ok, answer, retain(session, right)}
+          {:ok, answer, retain(session, right, original)}
       end
     end
   end
@@ -214,30 +217,52 @@ defmodule Sobelow.Agent do
 
   defp target(_, _), do: {:ok, nil, nil}
 
-  defp resolve(session, nil) do
+  defp resolve(session, nil, source) do
     with {:ok, current, cache, stats} <-
            Verification.feedback(session.task, session.cache, session.max_cache_bytes) do
-      scan = entry(current)
-      {:ok, scan, retain(%{session | cache: cache, stats: stats}, scan)}
+      scan = entry(current, entries(session))
+      {:ok, scan, retain(%{session | cache: cache, stats: stats}, scan, source)}
     end
   end
 
-  defp resolve(session, ref) do
+  defp resolve(session, ref, _) do
     with {:ok, scan} <- stored(session, ref), do: {:ok, scan, session}
   end
+
+  defp entries(session), do: [session.start | session.recent]
 
   defp stored(session, "start"), do: {:ok, session.start}
 
   defp stored(session, ref) do
-    case Enum.find([session.start | session.recent], &(&1.ref == ref)) do
+    case Enum.find(entries(session), &(&1.ref == ref)) do
       nil -> {:error, :unknown_scan}
       scan -> {:ok, scan}
     end
   end
 
-  defp retain(session, scan), do: %{session | recent: [scan | Enum.take(session.recent, 2)]}
+  defp retain(session, scan, source) do
+    previous =
+      case session.recent do
+        [latest, _, ^source] -> [latest, source]
+        recent -> Enum.take(recent, 2)
+      end
 
-  defp entry(scan) do
+    %{session | recent: [scan | previous]}
+  end
+
+  defp entry(scan, previous) do
+    # A newly discovered router can activate a selected pipeline rule.
+    # Keep its guidance and reference only while a scan using it is retained.
+    rules =
+      Map.new(scan.custom_rules, fn rule ->
+        ref =
+          if Tools.validate("sobelow_rule", %{"rule" => rule.id}) != :ok do
+            Enum.find_value(previous, &get_in(&1, [:rules, rule.id, :ref])) || token("R")
+          end
+
+        {rule.id, Map.put(rule, :ref, ref)}
+      end)
+
     refs = Map.new(scan.data.rows, fn {id, _} -> {id, token("F")} end)
 
     %{
@@ -246,6 +271,7 @@ defmodule Sobelow.Agent do
       skips: scan.skips,
       data: scan.data,
       diagnostics: scan.diagnostics,
+      rules: rules,
       refs: refs,
       ids: Map.new(refs, fn {id, ref} -> {ref, id} end)
     }

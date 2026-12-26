@@ -25,7 +25,7 @@ defmodule Sobelow.Agent.Tools do
      "Show one occurrence. Copy scan and finding from the change's explain_arguments. Save verify_arguments for the recheck. Offset counts steps.",
      Map.merge(@page, @target), ["scan", "finding"]},
     {"sobelow_rule",
-     "Look up a rule by ID or name for remediation guidance and a regression test idea.",
+     "Look up remediation guidance and a test idea by rule ID or name. Use rule_arguments when present.",
      %{"rule" => %{type: "string", minLength: 1, maxLength: 256}}, ["rule"]},
     {"sobelow_verify",
      "Recheck the whole task. For a target, copy scan and finding from the pre-repair explanation's verify_arguments as two top-level strings. Omitting both gives no target result.",
@@ -72,8 +72,8 @@ defmodule Sobelow.Agent.Tools do
     do:
       "This scan is unavailable. Request current results. They cannot reconstruct a lost target."
 
-  defp hint("sobelow_rule", :unknown_rule),
-    do: "Use the exact rule_id from the change or finding as rule."
+  defp hint("sobelow_rule", reason) when reason in [:unknown_rule, :invalid_arguments],
+    do: "Use rule_arguments when present, otherwise supply the exact rule_id as rule."
 
   defp hint("sobelow_verify", reason) when reason in [:invalid_arguments, :unknown_finding],
     do:
