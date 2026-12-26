@@ -68,23 +68,19 @@ defmodule Sobelow.Agent.CLI do
   end
 
   defp options(argv) do
-    case OptionParser.parse(argv, strict: @switches ++ Limits.switches()) do
-      {opts, [], []} ->
-        settings =
-          Enum.map(opts, fn
-            {:no_router, true} -> {:router, :none}
-            {key, value} when key in [:ignore, :only] -> {key, String.split(value, ",")}
-            {key, value} when key in [:exit, :new_finding_threshold] -> {key, level(value)}
-            option -> option
-          end)
+    with {opts, [], []} <- OptionParser.parse(argv, strict: @switches ++ Limits.switches()),
+         {budget, opts} when budget >= 0 <- Keyword.pop(opts, :max_cache_bytes, 0) do
+      settings =
+        Enum.map(opts, fn
+          {:no_router, true} -> {:router, :none}
+          {key, value} when key in [:ignore, :only] -> {key, String.split(value, ",")}
+          {key, value} when key in [:exit, :new_finding_threshold] -> {key, level(value)}
+          option -> option
+        end)
 
-        case Keyword.pop(settings, :max_cache_bytes, 0) do
-          {budget, settings} when budget >= 0 -> {:ok, settings, budget}
-          _ -> {:error, Result.inconclusive(:invalid_options)}
-        end
-
-      _ ->
-        {:error, Result.inconclusive(:invalid_options)}
+      {:ok, settings, budget}
+    else
+      _ -> {:error, Result.inconclusive(:invalid_options)}
     end
   end
 
