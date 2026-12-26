@@ -24,13 +24,21 @@ defmodule Sobelow.Parse.Flow.LiveView do
   @doc "Apply a literal-key assignment to known socket alternatives and record its origin."
   @spec assign([Value.t()], Macro.t(), map()) :: Value.t()
   def assign([socket, [%{[] => {:literal, key}}], value], node, fun) when is_atom(key) do
-    sockets = Enum.filter(Choices.expand(socket), &(Map.get(&1, []) == :socket))
     step = Finding.flow_location(fun.file, node, "assign stores the event value in @#{key}")
 
-    for shape <- sockets do
-      assigns = [shape] |> Value.field(:assigns) |> Value.put(key, Value.step(value, step))
-      Value.put([shape], :assigns, assigns)
-    end
+    socket
+    |> Choices.expand()
+    |> Enum.map(fn
+      %{[] => :socket} = shape ->
+        assigns = [shape] |> Value.field(:assigns) |> Value.put(key, Value.step(value, step))
+        Value.put([shape], :assigns, assigns)
+
+      %{[] => :unknown} ->
+        Value.unknown()
+
+      _ ->
+        []
+    end)
     |> Value.union()
   end
 
