@@ -14,6 +14,7 @@ defmodule Sobelow.ScanCase do
   alias Sobelow.FindingLog
   alias Sobelow.Fingerprint
   alias Sobelow.MetaLog
+  alias Sobelow.TestEnv
 
   @state_processes [FindingLog, MetaLog, Fingerprint]
 
@@ -57,8 +58,8 @@ defmodule Sobelow.ScanCase do
     original_env = Application.get_all_env(:sobelow)
 
     on_exit(fn ->
-      stop_state_processes()
-      restore_env(original_env)
+      TestEnv.stop_collectors(@state_processes, 1_000)
+      TestEnv.reset_env(original_env)
     end)
 
     :ok
@@ -94,7 +95,7 @@ defmodule Sobelow.ScanCase do
 
   @doc false
   def scan_pair(fixture, opts) do
-    stop_state_processes()
+    TestEnv.stop_collectors(@state_processes, 1_000)
     settings = @default_env |> Keyword.merge(opts) |> Keyword.put(:root, fixture_path(fixture))
 
     # Read the same inputs before the legacy invocation can write skips.
@@ -108,12 +109,8 @@ defmodule Sobelow.ScanCase do
         send(self(), {:stdout, stdout})
       end)
 
-    receive do
-      {:stdout, stdout} ->
-        {report, settings, stdout, stderr}
-    after
-      0 -> flunk("The fallback did not return its captured output")
-    end
+    assert_received {:stdout, stdout}, "The fallback did not return its captured output"
+    {report, settings, stdout, stderr}
   end
 
   @doc """
@@ -302,19 +299,23 @@ defmodule Sobelow.ScanCase do
   restored afterwards rather than deleted, so a test can vary a checked-in
   fixture without destroying it.
   """
+  @spec temp_fixture_file(Path.t(), Path.t(), iodata()) :: Path.t()
   def temp_fixture_file(fixture, relative_path, contents) do
     path = Path.join(fixture_path(fixture), relative_path)
-    original = File.read(path)
 
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, contents)
+    case File.read(path) do
+      {:ok, original} ->
+        File.write!(path, contents)
+        on_exit(fn -> File.write!(path, original) end)
 
-    ExUnit.Callbacks.on_exit(fn ->
-      case original do
-        {:ok, original} -> File.write!(path, original)
-        {:error, _} -> File.rm_rf!(path)
-      end
-    end)
+      {:error, :enoent} ->
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, contents, [:exclusive])
+        on_exit(fn -> assert File.rm(path) in [:ok, {:error, :enoent}] end)
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "read", path: path
+    end
 
     path
   end
@@ -400,33 +401,5 @@ defmodule Sobelow.ScanCase do
 
   defp traces(findings) do
     for f <- findings, f.code_flows != [], do: {occurrence(f), f.code_flows}
-  end
-
-  # These are named, so a previous scan's process would silently be reused with
-  # its accumulated findings. Stopping normally avoids killing the linked test
-  # process.
-  defp stop_state_processes do
-    Enum.each(@state_processes, fn mod ->
-      case Process.whereis(mod) do
-        nil -> :ok
-        pid -> safe_stop(pid)
-      end
-    end)
-  end
-
-  defp safe_stop(pid) do
-    GenServer.stop(pid, :normal, 1_000)
-  catch
-    :exit, _ -> :ok
-  end
-
-  defp restore_env(original_env) do
-    Enum.each(Application.get_all_env(:sobelow), fn {key, _} ->
-      Application.delete_env(:sobelow, key)
-    end)
-
-    Enum.each(original_env, fn {key, value} ->
-      Application.put_env(:sobelow, key, value)
-    end)
   end
 end
