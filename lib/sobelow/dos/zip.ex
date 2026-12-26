@@ -50,10 +50,7 @@ defmodule Sobelow.DOS.Zip do
     Enum.flat_map([{@archive_calls, confidence}, {@handle_calls, :low}], fn {calls, confidence} ->
       Finding.init(@finding_type, meta_file.filename, confidence)
       |> Finding.multi_from_def(fun, parse_calls(fun, calls))
-      |> Enum.map(fn finding ->
-        confidence = if finding.confidence == :high, do: :medium, else: :low
-        %{finding | confidence: confidence}
-      end)
+      |> Enum.map(&Finding.lower_confidence/1)
     end)
   end
 

@@ -34,30 +34,20 @@ defmodule Sobelow.SQL.Query do
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
+    seed = Finding.init(@finding_type, meta_file.filename, confidence)
 
-    first =
-      Enum.flat_map(@query_funcs, fn query_func ->
-        Finding.init(@finding_type, meta_file.filename, confidence)
-        |> Finding.multi_from_def(
-          fun,
-          parse_sql_def(fun, query_func, meta_file.imports_ecto_sql?),
-          Flow.for_argument(meta_file, 1),
-          1
-        )
+    passes = [
+      {1, &parse_sql_def/3, meta_file.imports_ecto_sql?},
+      {0, &parse_repo_query_def/3, meta_file.ecto_repo?}
+    ]
+
+    Enum.flat_map(passes, fn {index, parse, unqualified?} ->
+      flows = Flow.for_argument(meta_file, index)
+
+      Enum.flat_map(@query_funcs, fn name ->
+        Finding.multi_from_def(seed, fun, parse.(fun, name, unqualified?), flows, index)
       end)
-
-    second =
-      Enum.flat_map(@query_funcs, fn query_func ->
-        Finding.init(@finding_type, meta_file.filename, confidence)
-        |> Finding.multi_from_def(
-          fun,
-          parse_repo_query_def(fun, query_func, meta_file.ecto_repo?),
-          Flow.for_argument(meta_file, 0),
-          0
-        )
-      end)
-
-    first ++ second
+    end)
   end
 
   ## query(repo, sql, params \\ [], opts \\ [])

@@ -5,7 +5,7 @@ defmodule Sobelow.CI.OS do
   This submodule of the `CI` module checks for Command Injection
   vulnerabilities through usage of the `:os.cmd` function.
 
-  Ensure the the command passed to `:os.cmd` is not user-controlled.
+  Ensure the command passed to `:os.cmd` is not user-controlled.
 
   `:os.cmd` Injection checks can be ignored with the following command:
 
@@ -23,10 +23,7 @@ defmodule Sobelow.CI.OS do
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
-    confidence = if !meta_file.controller?, do: :low
-
-    Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
+    Finding.from_function(@finding_type, meta_file, fun, &parse_def/1)
   end
 
   @doc "Find dynamic command arguments to `:os.cmd`."

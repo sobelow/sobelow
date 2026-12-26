@@ -30,7 +30,11 @@ defmodule Sobelow.SQL.Stream do
   end
 
   ## stream(repo, sql, params \\ [], opts \\ [])
-  @doc "Find dynamic statements passed to a qualified SQL stream call."
+  @doc """
+  Find dynamic statements in qualified SQL stream calls. With lexical context,
+  also consider bare and piped calls through imports of `Ecto.Adapters.SQL`.
+  A local function and an import with adjacent arities can make a pipe ambiguous.
+  """
   @spec parse_sql_def(Macro.t()) :: Sobelow.Finding.definition()
   def parse_sql_def(fun) do
     Parse.get_fun_vars_and_meta(fun, 1, :stream, {:required, :SQL})

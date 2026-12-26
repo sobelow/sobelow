@@ -5,7 +5,7 @@ defmodule Sobelow.RCE.CodeModule do
   Arbitrary strings passed to the `Code.eval_*` functions can be
   executed as malicious code.
 
-  Ensure the the code passed to the function is not user-controlled
+  Ensure the code passed to the function is not user-controlled
   or remove the function call completely.
 
   Read more about Elixir RCE here:

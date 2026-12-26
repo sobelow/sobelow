@@ -34,17 +34,9 @@ defmodule Sobelow.RCE.Compile do
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
-    confidence = if !meta_file.controller?, do: :low
-
-    Finding.init(@finding_type, meta_file.filename, confidence)
-    |> Finding.multi_from_def(fun, parse_def(fun))
+    Finding.from_function(@finding_type, meta_file, fun, &parse_def/1)
     |> Enum.map(fn finding ->
-      confidence =
-        if file_call?(finding.vuln_source),
-          do: if(finding.confidence == :high, do: :medium, else: :low),
-          else: finding.confidence
-
-      %{finding | confidence: confidence}
+      if file_call?(finding.vuln_source), do: Finding.lower_confidence(finding), else: finding
     end)
   end
 
