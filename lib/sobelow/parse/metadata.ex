@@ -17,12 +17,14 @@ defmodule Sobelow.Parse.Metadata do
 
   @doc "Collect definitions, imports, uses and attributes from a path or quoted source."
   @spec get_meta_funs(Macro.t()) :: metadata()
-  def get_meta_funs(filepath) when is_binary(filepath) do
-    ast = Source.ast(filepath)
-    get_meta_funs(ast)
-  end
+  def get_meta_funs(filepath) when is_binary(filepath),
+    do: get_meta_funs_from_ast(Source.ast(filepath))
 
-  def get_meta_funs(ast) do
+  def get_meta_funs(ast), do: get_meta_funs_from_ast(ast)
+
+  @doc "Collect declarations from a parsed AST, including a standalone string literal."
+  @spec get_meta_funs_from_ast(Macro.t() | {}) :: metadata()
+  def get_meta_funs_from_ast(ast) do
     init_acc = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
     {_, acc} = Macro.traverse(ast, init_acc, &collect/2, &leave/2)
 
@@ -69,7 +71,7 @@ defmodule Sobelow.Parse.Metadata do
 
     case modules do
       [] ->
-        [get_meta_funs(ast)]
+        [get_meta_funs_from_ast(ast)]
 
       bodies ->
         bodies
@@ -79,7 +81,7 @@ defmodule Sobelow.Parse.Metadata do
           |> Macro.prewalk(fn node ->
             if match?({:ok, _}, module_body(node)), do: {}, else: node
           end)
-          |> get_meta_funs()
+          |> get_meta_funs_from_ast()
         end)
     end
   end

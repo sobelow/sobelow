@@ -40,7 +40,7 @@ defmodule Sobelow.Config.CSWH do
 
     endpoints =
       Enum.filter(modules, fn {_module, body} ->
-        body |> Parse.get_meta_funs() |> Map.fetch!(:use_funs) |> Utils.endpoint?()
+        body |> Parse.get_meta_funs_from_ast() |> Map.fetch!(:use_funs) |> Utils.endpoint?()
       end)
 
     # Direct callers historically scan even bodies with no literal endpoint

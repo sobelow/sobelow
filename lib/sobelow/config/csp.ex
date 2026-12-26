@@ -52,7 +52,7 @@ defmodule Sobelow.Config.CSP do
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do
-    meta_file = Parse.ast(router) |> Parse.get_meta_funs()
+    meta_file = Parse.get_meta_funs(router)
     finding = Finding.init(@finding_type, Utils.normalize_path(router))
 
     Config.pipeline_findings(router, __MODULE__, fn pipeline ->

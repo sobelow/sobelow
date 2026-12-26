@@ -9,10 +9,10 @@ defmodule Sobelow.SQL.Query do
   Ensure that the query is parameterized and not user-controlled.
 
   Calls are matched when they are qualified — `Repo.query(sql)` or
-  `Ecto.Adapters.SQL.query(Repo, sql, [])`. A bare `query(...)` is only treated
-  as Ecto's in a file that has `import Ecto.Adapters.SQL` or `use Ecto.Repo`,
-  since otherwise the name almost always belongs to a function of the project's
-  own.
+  `Ecto.Adapters.SQL.query(Repo, sql, [])`. A bare `query(...)` can also
+  belong to Ecto when the call is in scope of an `Ecto.Adapters.SQL` import
+  or the enclosing module uses `Ecto.Repo`. Nested modules inherit imports
+  and aliases, but each repository needs its own `use Ecto.Repo`.
 
   SQLi Query checks can be ignored with the following command:
 
@@ -76,10 +76,8 @@ defmodule Sobelow.SQL.Query do
     Parse.get_fun_vars_and_meta(fun, 0, type, module(:Repo, unqualified?))
   end
 
-  # `query`/`query!` are common names. Matching them unqualified flags every
-  # local function that happens to be called one, so it is only done for a file
-  # that imported `Ecto.Adapters.SQL` or is itself an `Ecto.Repo` — the two ways
-  # the bare name can reach Ecto. Everywhere else the call must be qualified.
+  # Without a lexical index, rely on the caller's declaration metadata to
+  # distinguish bare Ecto calls from unrelated local functions.
   defp module(module, true), do: module
   defp module(module, false), do: {:required, module}
 end
