@@ -273,15 +273,20 @@ Base and Next. Only those SARIF digests changed in the saved references.
 The finding and v2 evidence digests stayed unchanged.
 
 ```sh
-# Run in the disposable 60bde2b checkout.
-export MIX_ENV=test
-mix deps.get --check-locked
-mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
-  --engine legacy --reference bench/results/base-elixir-1.20.5-otp-29.json
-for engine in next reuse; do
+# Keep the old harness's temporary files inside the disposable 60bde2b checkout.
+(
+  set -e
+  export MIX_ENV=test
+  mix deps.get --check-locked
+  scratch=$(mktemp -d "$PWD/replay.XXXXXXXX")
+  export TMPDIR="$scratch"
   mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
-    --engine "$engine" --reference bench/results/next-elixir-1.20.5-otp-29.json
-done
+    --engine legacy --reference bench/results/base-elixir-1.20.5-otp-29.json
+  for engine in next reuse; do
+    mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
+      --engine "$engine" --reference bench/results/next-elixir-1.20.5-otp-29.json
+  done
+)
 ```
 
 ### Further comparisons
