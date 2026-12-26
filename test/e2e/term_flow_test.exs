@@ -23,16 +23,23 @@ defmodule SobelowTest.E2E.TermFlowTest do
     path =
       temp_fixture_file("basic", "lib/ignored.ex", """
       defmodule Ignored do
-        def read(conn), do: Plug.Crypto.non_executable_binary_to_term(conn.params["item"], [:safe])
+        def read(conn), do: step(conn.params["item"])
+        defp step(item) when is_binary(item), do: Plug.Crypto.non_executable_binary_to_term(item, [:safe])
+        defp step(item), do: step(item)
       end
       """)
+
+    {out, err} = scan_io("basic")
+    assert err =~ ~r/ignored\.ex:2:\d+[^\n]*recursive call/
+    assert [%{"file" => ^path, "line" => 3}] = findings_for(Jason.decode!(out), "Misc.BinToTerm")
 
     for options <- [
           [only: ["Misc.BinToTerm"], ignored_files: [Path.expand(path)]],
           [only: ["DOS.BinToAtom"]],
           [ignored: ["Misc.BinToTerm"]]
         ] do
-      {_out, err} = scan_io("basic", options)
+      {out, err} = scan_io("basic", options)
+      assert [] = findings_for(Jason.decode!(out), "Misc.BinToTerm")
       refute err =~ "ETF handoff"
       refute err =~ "recursive call"
     end
@@ -142,15 +149,19 @@ defmodule SobelowTest.E2E.TermFlowTest do
   end
 
   test "one-line implementations can resolve local helpers without lending them to siblings" do
-    assert lines("""
-           defimpl Fetch, for: Map, do: (
-             defp read(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
-             def call(conn), do: read(conn.params["q"])
-           )
-           defimpl Fetch, for: List, do: (
-             def call(conn), do: read(conn.params["q"])
-           )
-           """) == [2]
+    source = """
+    defimpl Fetch, for: Map, do: (
+      defp read(raw), do: Plug.Crypto.non_executable_binary_to_term(raw, [:safe])
+      def call(conn), do: read(conn.params["q"])
+    )
+    defimpl Fetch, for: List, do: (
+      def call(conn), do: read(conn.params["q"])
+    )
+    """
+
+    assert lines(source) == [2]
+    only_list = String.replace(source, "def call(conn)", "defp call(conn)", global: false)
+    assert lines(only_list) == []
   end
 
   test "incomplete macro forms never prevent later usable functions from being scanned" do

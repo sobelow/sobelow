@@ -48,13 +48,14 @@ defmodule Sobelow.SourceFactsTest do
     temp_fixture_file("no_router", "lib/only.ex", """
     defmodule Only do
       # sobelow_skip ["Traversal"]
-      def read(p), do: File.read(p)
+      def read(p), do: File.read("fixed/" <> p)
     end
     """)
 
     {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), skip: true)
     assert report.findings == []
-    assert [%{reason: :inline}] = report.suppressed
+    assert [%{reason: :inline, finding: finding}] = report.suppressed
+    assert {{:., _, [_, :read]}, _, [{:<>, _, ["fixed/", {:p, _, _}]}]} = finding.vuln_source
   end
 
   test "shared lexical facts cover sources and config exactly once per scan" do
