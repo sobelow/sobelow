@@ -3,7 +3,9 @@
 Measure feedback latency, response size and memory use in a trusted
 source checkout. The timing scripts use copies of
 [the public quality fixture](../../test/fixtures/apps/quality). Run the
-commands from the repository root with Python 3.9 or newer.
+commands from the repository root with Python 3.9 or newer. Both scripts
+require assertions for response and cache checks. Leave `PYTHONOPTIMIZE`
+unset and run without `-O`.
 
 ```sh
 MIX_ENV=prod mix escript.build
