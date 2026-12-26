@@ -13,10 +13,17 @@ defmodule Sobelow.ReviewSummaryTest do
   @caller ~s|from_constant("guide.txt")|
   @request ~s|from_constant(params["PRIVATE_FIELD"])|
 
-  defp export(root, opts \\ []) do
+  defp export(root) do
     {:ok, report} = Sobelow.scan(root: root, router: :none)
-    {:ok, baseline} = Baseline.export(report, opts ++ @review)
+    {:ok, baseline} = Baseline.export(report, @review)
     baseline
+  end
+
+  @spec reviewed_base(Path.t(), keyword()) :: {String.t(), String.t()}
+  defp reviewed_base(root, opts \\ []) do
+    File.cp_r!(fixture_path("quality"), root)
+    trusted = export(root)
+    {trusted, report(root, trusted, opts)}
   end
 
   defp report(root, baseline, opts \\ []) do
@@ -47,9 +54,7 @@ defmodule Sobelow.ReviewSummaryTest do
   test "only the caller changes, reopening the unchanged helper with an ordered path", %{
     tmp_dir: root
   } do
-    File.cp_r!(fixture_path("quality"), root)
-    trusted = export(root)
-    base = report(root, trusted)
+    {trusted, base} = reviewed_base(root)
     edit(root, @caller, @request)
     head = report(root, trusted)
     assert head =~ "PRIVATE_FIELD"
@@ -135,7 +140,14 @@ defmodule Sobelow.ReviewSummaryTest do
     base = report(root, @empty)
     edit(copy, "defmodule Quality.PageController", "\n\n\ndefmodule Quality.PageController")
     moved = report(copy, @empty)
-    refute moved == base
+    before = Enum.find(Jason.decode!(base)["findings"], &(&1["location"]["file"] == @controller))
+    shifted = Enum.find(Jason.decode!(moved)["findings"], &(&1["id"] == before["id"]))
+    assert shifted["location"]["line"] == before["location"]["line"] + 3
+
+    for hash <- ~w(phash2 md5) do
+      refute Map.fetch!(shifted["fingerprints"], hash) == Map.fetch!(before["fingerprints"], hash)
+    end
+
     assert {md, 1} = ReviewSummary.compare(@empty, base, moved)
     assert md =~ "0 new findings · 0 evidence changes"
     assert md =~ "15 unchanged (15 never reviewed)"
@@ -205,9 +217,7 @@ defmodule Sobelow.ReviewSummaryTest do
   end
 
   test "an existing high finding still fails and a new low finding can pass", %{tmp_dir: root} do
-    File.cp_r!(fixture_path("quality"), root)
-    trusted = export(root)
-    base = report(root, trusted)
+    {trusted, base} = reviewed_base(root)
 
     File.write!(
       Path.join(root, "lib/new.ex"),
@@ -230,9 +240,7 @@ defmodule Sobelow.ReviewSummaryTest do
   end
 
   test "partial coverage stays visible even with a passing non-strict scan", %{tmp_dir: root} do
-    File.cp_r!(fixture_path("quality"), root)
-    trusted = export(root)
-    base = report(root, trusted, strict: false)
+    {trusted, base} = reviewed_base(root, strict: false)
     File.write!(Path.join(root, "lib/broken.ex"), "def PRIVATE(")
     partial = report(root, trusted, strict: false)
     assert Jason.decode!(partial)["policy"]["exit_status"] == 0
@@ -250,9 +258,7 @@ defmodule Sobelow.ReviewSummaryTest do
   end
 
   test "unexamined, filtered and incompatible selections cannot produce a delta", %{tmp_dir: root} do
-    File.cp_r!(fixture_path("quality"), root)
-    trusted = export(root)
-    base = report(root, trusted)
+    {trusted, base} = reviewed_base(root)
     only_sql = report(root, trusted, only: ["SQL"])
     md = unavailable(trusted, base, only_sql)
     assert md =~ "unexamined"
@@ -338,9 +344,7 @@ defmodule Sobelow.ReviewSummaryTest do
   test "inconsistent report rows and counts, bad inputs and missing metadata fail closed", %{
     tmp_dir: root
   } do
-    File.cp_r!(fixture_path("quality"), root)
-    trusted = export(root)
-    base = report(root, trusted)
+    {trusted, base} = reviewed_base(root)
     edit(root, @caller, @request)
     head = report(root, trusted)
     data = Jason.decode!(head)

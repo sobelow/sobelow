@@ -322,9 +322,12 @@ defmodule Sobelow.Agent.WatchTest do
 
   test "bounded reuse falls back to function checks when the observation does not fit", ctx do
     small = Agent.new(ctx.task, max_cache_bytes: 4_096) |> check() |> check()
-    refute Map.has_key?(Agent.stats(small), :unchanged_inputs)
-    assert Agent.stats(small).cache_bytes <= 4_096
-    assert Agent.stats(small).evictions > 0
+    stats = Agent.stats(small)
+    refute Map.has_key?(stats, :unchanged_inputs)
+    assert stats.cache_bytes <= 4_096
+    assert stats.evictions > 0
+    assert Map.get(stats, :checks_run, 0) > 0
+    assert Map.get(stats, :checks_reused, 0) > 0
   end
 
   test "evicted syntax is rebuilt without hiding a later edit or its reversal", ctx do
