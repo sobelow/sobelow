@@ -1,7 +1,7 @@
 defmodule SobelowTest.XSS.SendRespAttachmentTest do
   use ExUnit.Case, async: true
-  alias Sobelow.{Finding, Lexical}
-  alias Sobelow.XSS.SendResp
+  import Sobelow.SendRespFixture, only: [findings: 1]
+  alias Sobelow.Finding
 
   test "literal attachments suppress PDF and XML document findings in either setter order" do
     for type <- ["application/pdf", "application/xml", "text/xml", "application/example+xml"],
@@ -164,7 +164,7 @@ defmodule SobelowTest.XSS.SendRespAttachmentTest do
   end
 
   test "attachment state cannot leak from an unselected branch" do
-    assert [%Finding{confidence: :low}] =
+    assert [%Finding{confidence: :low, vuln_line_no: 7}] =
              findings("""
              def show(conn, download?, input) do
                if download? do
@@ -216,19 +216,5 @@ defmodule SobelowTest.XSS.SendRespAttachmentTest do
                end
              end
              """)
-  end
-
-  defp findings(source) do
-    source
-    |> Code.string_to_quoted!(columns: true)
-    |> Lexical.functions()
-    |> Enum.flat_map(fn {fun, context} ->
-      Lexical.with_context(context, fn ->
-        %Finding{}
-        |> Finding.multi_from_def(fun, SendResp.parse_def(fun))
-        |> Enum.map(&SendResp.set_confidence/1)
-        |> Enum.reject(&SendResp.nil_confidence?/1)
-      end)
-    end)
   end
 end

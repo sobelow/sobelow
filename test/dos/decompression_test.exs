@@ -85,11 +85,17 @@ defmodule SobelowTest.DOS.DecompressionTest do
 
   test "preserves original piped call nodes and capture locations" do
     for expression <- ["stream |> :zlib.inflate(data, [])", "&:zlib.inflate/2"] do
-      ast = Code.string_to_quoted!("def read(stream, data), do: #{expression}")
-      assert {[{call, _}], _, _} = Decompression.parse_def(ast)
-      {_, nodes} = Macro.prewalk(ast, [], fn node, nodes -> {node, [node | nodes]} end)
-      assert call in nodes
-      assert Sobelow.Parse.get_fun_line(call) == 1
+      ast = Code.string_to_quoted!("def read(stream, data), do: #{expression}", columns: true)
+      {:def, _, [_, [do: body]]} = ast
+
+      original =
+        case body do
+          {:|>, _, [_, rhs]} -> rhs
+          {:&, _, _} -> body
+        end
+
+      assert {[{^original, _}], _, _} = Decompression.parse_def(ast)
+      assert Sobelow.Parse.get_fun_line(original) == 1
     end
   end
 end

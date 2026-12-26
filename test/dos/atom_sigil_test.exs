@@ -18,7 +18,11 @@ defmodule SobelowTest.DOS.AtomSigilTest do
 
   test "ordinary atom interpolation retains its original source and fingerprint inputs" do
     ast = Code.string_to_quoted!(~S'def run(input), do: :"prefix_#{input}"', columns: true)
+    {:def, _, [_, [do: body]]} = ast
     old = Sobelow.Parse.get_erlang_fun_vars_and_meta(ast, 0, :binary_to_atom, :erlang)
-    assert BinToAtom.parse_def(ast) == old
+    result = BinToAtom.parse_def(ast)
+
+    assert {[{^body, [:input]}], [:input], {:run, 1}} = result
+    assert result == old
   end
 end
