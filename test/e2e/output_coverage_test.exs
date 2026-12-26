@@ -22,8 +22,7 @@ defmodule Sobelow.OutputCoverageTest do
       logged = Sobelow.FindingLog.log() |> Map.values() |> List.flatten()
 
       assert Enum.any?(logged, fn {_, finding, _} ->
-               String.starts_with?(finding.type, "Config.CSP:") or
-                 String.contains?(finding.type, "Config.CSP:")
+               String.contains?(finding.type, "Config.CSP:")
              end)
 
       assert Enum.any?(logged, fn {_, finding, _} ->
@@ -31,9 +30,19 @@ defmodule Sobelow.OutputCoverageTest do
              end)
 
       case unquote(format) do
-        "json" -> assert Jason.decode!(stdout)["total_findings"] == length(logged)
-        "quiet" -> assert stdout =~ "#{length(logged)} findings found"
-        _ -> assert stdout =~ "Config.CSP:"
+        "json" ->
+          report = Jason.decode!(stdout)
+          assert report["total_findings"] == length(logged)
+          modules = finding_modules(report)
+          assert "Config.CSP" in modules
+          assert "Config.CSRFRoute" in modules
+
+        "quiet" ->
+          assert String.starts_with?(stdout, "Sobelow: #{length(logged)} findings found.")
+
+        _ ->
+          assert stdout =~ "Config.CSP:"
+          assert stdout =~ "Config.CSRFRoute:"
       end
     end
   end

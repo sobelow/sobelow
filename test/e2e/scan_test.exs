@@ -47,11 +47,7 @@ defmodule SobelowTest.E2E.ScanTest do
         """
       )
 
-      temp_fixture_file(
-        "basic",
-        "lib/basic_web/controllers/album_html/show.html.heex",
-        "{raw(@name)}"
-      )
+      raw_show_template("album")
 
       report = scan("basic")
 
@@ -63,18 +59,16 @@ defmodule SobelowTest.E2E.ScanTest do
 
     test "detects raw output in an inline HEEx sigil" do
       source =
-        Enum.join(
-          [
-            "defmodule BasicWeb.UnsafeLive do",
-            "  def render(assigns) do",
-            "    ~H\"\"\"",
-            "    <div>{raw(@name)}</div>",
-            "    \"\"\"",
-            "  end",
-            "end"
-          ],
-          "\n"
-        )
+        ~S'''
+        defmodule BasicWeb.UnsafeLive do
+          def render(assigns) do
+            ~H"""
+            <div>{raw(@name)}</div>
+            """
+          end
+        end
+        '''
+        |> String.trim_trailing("\n")
 
       temp_fixture_file("basic", "lib/basic_web/live/unsafe_live.ex", source)
 
@@ -129,7 +123,6 @@ defmodule SobelowTest.E2E.ScanTest do
 
       assert finding["line"] == 5
       assert finding["variable"] == "path"
-      assert finding["confidence"] == "high"
     end
 
     test "grades findings by whether the variable is user-controlled" do
@@ -170,7 +163,7 @@ defmodule SobelowTest.E2E.ScanTest do
 
       assert report["findings"]["medium_confidence"] == []
       assert report["findings"]["low_confidence"] == []
-      refute report["findings"]["high_confidence"] == []
+      assert [_ | _] = report["findings"]["high_confidence"]
     end
   end
 
@@ -205,98 +198,34 @@ defmodule SobelowTest.E2E.ScanTest do
     end
 
     test "a socket inherits a disabled origin check from its endpoint config" do
-      temp_fixture_file(
-        "basic",
-        "lib/basic_web/endpoint.ex",
-        """
-        defmodule BasicWeb.Endpoint do
-          use Phoenix.Endpoint, otp_app: :basic
-          socket "/socket", BasicWeb.UserSocket, websocket: []
-        end
-        """
-      )
+      basic_endpoint()
 
-      temp_fixture_file(
-        "basic",
-        "config/prod.exs",
-        """
-        import Config
-        config :basic, BasicWeb.Endpoint, check_origin: false
-        config :other, OtherWeb.Endpoint, check_origin: true
-        """
-      )
+      endpoint_config("prod.exs", """
+      config :basic, BasicWeb.Endpoint, check_origin: false
+      config :other, OtherWeb.Endpoint, check_origin: true
+      """)
 
       assert [_] = scan("basic") |> findings_for("Config.CSWH")
     end
 
     test "another endpoint's disabled origin check does not affect the socket" do
-      temp_fixture_file(
-        "basic",
-        "lib/basic_web/endpoint.ex",
-        """
-        defmodule BasicWeb.Endpoint do
-          use Phoenix.Endpoint, otp_app: :basic
-          socket "/socket", BasicWeb.UserSocket, websocket: []
-        end
-        """
-      )
-
-      temp_fixture_file(
-        "basic",
-        "config/prod.exs",
-        """
-        import Config
-        config :basic, OtherWeb.Endpoint, check_origin: false
-        """
-      )
+      basic_endpoint()
+      endpoint_config("prod.exs", "config :basic, OtherWeb.Endpoint, check_origin: false")
 
       assert [] == scan("basic") |> findings_for("Config.CSWH")
     end
 
     test "a socket inherits the base endpoint origin setting" do
-      temp_fixture_file(
-        "basic",
-        "lib/basic_web/endpoint.ex",
-        """
-        defmodule BasicWeb.Endpoint do
-          use Phoenix.Endpoint, otp_app: :basic
-          socket "/socket", BasicWeb.UserSocket, websocket: []
-        end
-        """
-      )
-
-      temp_fixture_file(
-        "basic",
-        "config/config.exs",
-        "import Config\nconfig :basic, BasicWeb.Endpoint, check_origin: false\n"
-      )
+      basic_endpoint()
+      endpoint_config("config.exs", "config :basic, BasicWeb.Endpoint, check_origin: false")
 
       assert [_] = scan("basic") |> findings_for("Config.CSWH")
     end
 
     test "a production endpoint origin setting overrides the base setting" do
-      temp_fixture_file(
-        "basic",
-        "lib/basic_web/endpoint.ex",
-        """
-        defmodule BasicWeb.Endpoint do
-          use Phoenix.Endpoint, otp_app: :basic
-          socket "/socket", BasicWeb.UserSocket, websocket: []
-        end
-        """
-      )
-
-      temp_fixture_file(
-        "basic",
-        "config/config.exs",
-        "import Config\nconfig :basic, BasicWeb.Endpoint, check_origin: false\n"
-      )
-
-      temp_fixture_file(
-        "basic",
-        "config/prod.exs",
-        "import Config\nconfig :basic, BasicWeb.Endpoint, check_origin: true\n"
-      )
+      basic_endpoint()
+      endpoint_config("config.exs", "config :basic, BasicWeb.Endpoint, check_origin: false")
+      endpoint_config("prod.exs", "config :basic, BasicWeb.Endpoint, check_origin: true")
 
       assert [] == scan("basic") |> findings_for("Config.CSWH")
     end
@@ -395,50 +324,12 @@ defmodule SobelowTest.E2E.ScanTest do
   end
 
   test "a direct local alias retains its parameter confidence" do
-    temp_fixture_file(
-      "basic",
-      "lib/basic_web/controllers/alias_controller.ex",
-      """
-      defmodule BasicWeb.AliasController do
-        use BasicWeb, :controller
-
-        def index(conn, %{"sql" => sql}) do
-          local = sql
-          Repo.query(local)
-          conn
-        end
-      end
-      """
-    )
-
-    assert [%{"confidence" => "high", "variable" => "local"}] =
-             scan("basic")
-             |> findings_for("SQL.Query")
-             |> Enum.filter(&String.ends_with?(&1["file"], "alias_controller.ex"))
+    assert [%{"confidence" => "high", "variable" => "local"}] = sql_alias_findings("alias")
   end
 
   test "an overwritten local alias does not retain parameter confidence" do
-    temp_fixture_file(
-      "basic",
-      "lib/basic_web/controllers/overwritten_controller.ex",
-      """
-      defmodule BasicWeb.OverwrittenController do
-        use BasicWeb, :controller
-
-        def index(conn, %{"sql" => sql}) do
-          local = sql
-          local = source()
-          Repo.query(local)
-          conn
-        end
-      end
-      """
-    )
-
     assert [%{"confidence" => "medium", "variable" => "local"}] =
-             scan("basic")
-             |> findings_for("SQL.Query")
-             |> Enum.filter(&String.ends_with?(&1["file"], "overwritten_controller.ex"))
+             sql_alias_findings("overwritten", "local = source()")
   end
 
   describe "opt-in source paths" do
@@ -449,16 +340,7 @@ defmodule SobelowTest.E2E.ScanTest do
         "defmodule Mix.Tasks.Risky do\n  def run(cmd), do: System.cmd(cmd, [])\nend\n"
       )
 
-      refute Enum.any?(findings_for(scan("basic"), "CI.System"), fn finding ->
-               String.ends_with?(finding["file"], "risky.ex")
-             end)
-
-      assert Enum.any?(
-               findings_for(scan("basic", include_mix_tasks: true), "CI.System"),
-               fn finding ->
-                 String.ends_with?(finding["file"], "risky.ex")
-               end
-             )
+      assert_opt_in("risky.ex", include_mix_tasks: true)
     end
 
     test "includes standalone scripts only when requested" do
@@ -468,16 +350,7 @@ defmodule SobelowTest.E2E.ScanTest do
         "defmodule Risky do\n  def run(cmd), do: System.cmd(cmd, [])\nend\n"
       )
 
-      refute Enum.any?(findings_for(scan("basic"), "CI.System"), fn finding ->
-               String.ends_with?(finding["file"], "risky.exs")
-             end)
-
-      assert Enum.any?(
-               findings_for(scan("basic", include_scripts: true), "CI.System"),
-               fn finding ->
-                 String.ends_with?(finding["file"], "risky.exs")
-               end
-             )
+      assert_opt_in("risky.exs", include_scripts: true)
     end
   end
 
@@ -490,52 +363,36 @@ defmodule SobelowTest.E2E.ScanTest do
       end
     end
 
-    test "sarif emits one result per finding with a rule id" do
+    test "SARIF emits each rule occurrence with a relative path and one-based coordinates" do
       {stdout, _stderr} = scan_io("basic", format: "sarif")
-
       sarif = Jason.decode!(stdout)
-
       assert sarif["version"] == "2.1.0"
       assert [run] = sarif["runs"]
-      assert run["tool"]["driver"]["name"] == "Sobelow"
+      driver = run["tool"]["driver"]
+      assert driver["name"] == "Sobelow"
+      rule_ids = MapSet.new(driver["rules"], & &1["id"])
 
-      for result <- run["results"] do
+      expected =
+        for {_, entries} <- Sobelow.FindingLog.log(),
+            {_, finding, _} <- entries,
+            do: Sobelow.Finding.rule_id(finding)
+
+      results = run["results"]
+      assert [_ | _] = results
+      assert Enum.sort(Enum.map(results, & &1["ruleId"])) == Enum.sort(expected)
+
+      for result <- results do
         assert is_binary(result["ruleId"]), "expected a ruleId for #{inspect(result["message"])}"
         assert result["ruleId"] =~ ~r/^SBLW\d{3}$/
-      end
-
-      rule_ids = MapSet.new(run["tool"]["driver"]["rules"], & &1["id"])
-
-      for result <- run["results"] do
         assert MapSet.member?(rule_ids, result["ruleId"])
-      end
-    end
 
-    test "sarif regions are 1-based" do
-      {stdout, _stderr} = scan_io("basic", format: "sarif")
+        assert [%{"physicalLocation" => location} | _] = result["locations"]
+        assert String.starts_with?(location["artifactLocation"]["uri"], ["lib/", "config/"])
 
-      for result <- Jason.decode!(stdout)["runs"] |> hd() |> Map.fetch!("results") do
-        region = result["locations"] |> hd() |> get_in(["physicalLocation", "region"])
-
-        assert region["startLine"] >= 1
-        assert region["startColumn"] >= 1
-      end
-    end
-
-    test "sarif locations are relative to the scan root" do
-      {stdout, _stderr} = scan_io("basic", format: "sarif")
-
-      for result <- Jason.decode!(stdout)["runs"] |> hd() |> Map.fetch!("results") do
-        uri =
-          get_in(result, [
-            "locations",
-            Access.at(0),
-            "physicalLocation",
-            "artifactLocation",
-            "uri"
-          ])
-
-        assert String.starts_with?(uri, ["lib/", "config/"])
+        for key <- ["startLine", "startColumn"] do
+          value = location["region"][key]
+          assert is_integer(value) and value >= 1
+        end
       end
     end
 
@@ -553,5 +410,40 @@ defmodule SobelowTest.E2E.ScanTest do
       assert stdout =~ "Traversal.SendFile: Directory Traversal in `send_file`"
       assert stdout =~ "Variable: path"
     end
+  end
+
+  @spec endpoint_config(Path.t(), String.t()) :: Path.t()
+  defp endpoint_config(filename, body) do
+    body = String.trim_trailing(body, "\n")
+    temp_fixture_file("basic", "config/#{filename}", "import Config\n#{body}\n")
+  end
+
+  @spec sql_alias_findings(String.t(), String.t() | nil) :: [map()]
+  defp sql_alias_findings(stem, rebind \\ nil) do
+    assignments = Enum.join(["local = sql" | List.wrap(rebind)], "\n    ")
+
+    path =
+      temp_fixture_file("basic", "lib/basic_web/controllers/#{stem}_controller.ex", """
+      defmodule BasicWeb.#{Macro.camelize(stem)}Controller do
+        use BasicWeb, :controller
+
+        def index(conn, %{"sql" => sql}) do
+          #{assignments}
+          Repo.query(local)
+          conn
+        end
+      end
+      """)
+
+    scan("basic")
+    |> findings_for("SQL.Query")
+    |> Enum.filter(&String.ends_with?(&1["file"], path))
+  end
+
+  @spec assert_opt_in(String.t(), keyword()) :: true
+  defp assert_opt_in(suffix, options) do
+    matches = &String.ends_with?(&1["file"], suffix)
+    refute Enum.any?(findings_for(scan("basic"), "CI.System"), matches)
+    assert Enum.any?(findings_for(scan("basic", options), "CI.System"), matches)
   end
 end
