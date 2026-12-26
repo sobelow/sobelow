@@ -55,6 +55,30 @@ defmodule Sobelow.CallTest do
     end)
   end
 
+  test "import selection uses effective arities for pipes and zero-arity captures" do
+    ast =
+      Code.string_to_quoted!("""
+      defmodule Imported do
+        import File, only: [read: 1, cwd: 0]
+        def visit(path) do
+          read(path, [])
+          path |> read()
+          &cwd/0
+        end
+      end
+      """)
+
+    [{fun, context}] = Map.to_list(Lexical.functions(ast))
+    specs = [{{:required, [:File]}, :read, [1, 2]}, {[:File], :cwd, [0]}]
+    calls = fn -> Calls.calls_with_args(fun, specs) end
+    assert calls.() == []
+
+    Lexical.with_context(context, fn ->
+      assert [{{:read, _, []}, :read, [{:path, _, nil}]}, {{:&, _, _}, :cwd, []}] = calls.()
+      assert FunctionAnalysis.with_fun(fun, calls) == calls.()
+    end)
+  end
+
   test "unresolved callable expressions do not assume an owner or a name" do
     ast = Code.string_to_quoted!("callback.(value)")
     assert Call.describe(ast, %{}, %{}) == %{kind: :direct, arity: 1, name: nil, module: nil}

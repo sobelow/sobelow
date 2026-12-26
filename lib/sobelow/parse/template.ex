@@ -1,7 +1,7 @@
 defmodule Sobelow.Parse.Template do
   @moduledoc false
 
-  alias Sobelow.Parse.Calls
+  alias Sobelow.Parse.{Calls, Source}
 
   @doc "Load a template and collect raw output, returning empty metadata on a parse failure."
   @spec get_meta_template_funs(Path.t()) :: %{raw: [Macro.t()], ast: Macro.t() | {}}
@@ -12,8 +12,6 @@ defmodule Sobelow.Parse.Template do
     end
   end
 
-  # A template we cannot parse should be skipped like an unparseable `.ex` file,
-  # not abort the whole scan.
   defp template_ast(filepath) do
     case Sobelow.Scan.source(filepath) do
       {:ok, source} ->
@@ -36,21 +34,13 @@ defmodule Sobelow.Parse.Template do
         result
 
       {:error, reason} ->
-        message = "Could not read #{filepath}: #{:file.format_error(reason)}"
-        Sobelow.Scan.record(filepath, :unreadable, message)
-        unless Sobelow.Scan.next?(), do: IO.puts(:stderr, message <> "; skipping it.")
+        Source.record_unreadable(filepath, reason)
         :error
     end
   rescue
     e in [EEx.SyntaxError, SyntaxError, TokenMissingError] ->
       record_failure(filepath, e)
-
-      if Sobelow.get_env(:strict) do
-        IO.puts(:stderr, Exception.message(e))
-        System.halt(2)
-      else
-        :error
-      end
+      :error
   end
 
   @doc false
@@ -60,17 +50,15 @@ defmodule Sobelow.Parse.Template do
       Macro.prewalk(ast, [], fn
         {:sigil_H, meta, [{:<<>>, literal_meta, [source]}, _]} = node, acc
         when is_binary(source) ->
-          line_offset =
-            if Keyword.get(meta, :delimiter) in ["\"\"\"", "'''"] do
-              Keyword.get(meta, :line, 0)
-            else
-              Keyword.get(meta, :line, 1) - 1
-            end
+          heredoc? = Keyword.get(meta, :delimiter) in ["\"\"\"", "'''"]
+
+          first_line =
+            if heredoc?, do: Keyword.get(meta, :line, 0) + 1, else: Keyword.get(meta, :line, 1)
 
           found =
             source
-            |> inline_heex_ast(file, line_offset + 1)
-            |> shift_inline_columns(meta, literal_meta, line_offset + 1)
+            |> inline_heex_ast(file, first_line)
+            |> shift_inline_columns(meta, literal_meta, first_line, heredoc?)
             |> heex_assigns()
             |> Sobelow.Lexical.index_inline(node)
             |> get_meta_template_fun()
@@ -90,12 +78,6 @@ defmodule Sobelow.Parse.Template do
   rescue
     e in [EEx.SyntaxError, SyntaxError, TokenMissingError] ->
       record_failure(file, e)
-
-      if Sobelow.get_env(:strict) do
-        IO.puts(:stderr, Exception.message(e))
-        System.halt(2)
-      end
-
       {}
   end
 
@@ -106,10 +88,14 @@ defmodule Sobelow.Parse.Template do
         else: Exception.message(error)
 
     Sobelow.Scan.record(file, :unparseable, detail, Map.take(error, [:line, :column]))
+
+    if Sobelow.get_env(:strict) do
+      IO.puts(:stderr, Exception.message(error))
+      System.halt(2)
+    end
   end
 
-  defp shift_inline_columns(ast, sigil, literal, first_line) do
-    heredoc? = Keyword.get(sigil, :delimiter) in ["\"\"\"", "'''"]
+  defp shift_inline_columns(ast, sigil, literal, first_line, heredoc?) do
     indentation = Keyword.get(literal, :indentation, 0)
 
     prefix =
@@ -158,30 +144,25 @@ defmodule Sobelow.Parse.Template do
   # Keep the entire pipe so taint extraction includes its left-hand value.
   @doc "Accumulate bare and qualified raw output expressions during traversal."
   @spec get_meta_template_fun(Macro.t(), map()) :: {Macro.t(), map()}
-  def get_meta_template_fun({:|>, _, [_, {:raw, _, _}]} = ast, acc) do
-    {ast, Map.update!(acc, :raw, &[ast | &1])}
-  end
+  def get_meta_template_fun(ast, acc) do
+    call =
+      case ast do
+        {:|>, _, [_, target]} -> target
+        _ -> ast
+      end
 
-  def get_meta_template_fun(
-        {:|>, _, [_, {{:., _, [{:__aliases__, _, modules}, :raw]}, _, _} = call]} = ast,
-        acc
-      ) do
-    if Calls.alias_matches?(call, modules, :HTML),
+    if raw_call?(call),
       do: {ast, Map.update!(acc, :raw, &[ast | &1])},
       else: {ast, acc}
   end
 
-  def get_meta_template_fun({:raw, _, _} = ast, acc) do
-    {ast, Map.update!(acc, :raw, &[ast | &1])}
-  end
+  @spec raw_call?(Macro.t()) :: boolean()
+  defp raw_call?({:raw, _, _}), do: true
 
-  def get_meta_template_fun({{:., _, [{:__aliases__, _, modules}, :raw]}, _, _} = ast, acc) do
-    if Calls.alias_matches?(ast, modules, :HTML),
-      do: {ast, Map.update!(acc, :raw, &[ast | &1])},
-      else: {ast, acc}
-  end
+  defp raw_call?({{:., _, [{:__aliases__, _, modules}, :raw]}, _, _} = call),
+    do: Calls.alias_matches?(call, modules, :HTML)
 
-  def get_meta_template_fun(ast, acc), do: {ast, acc}
+  defp raw_call?(_), do: false
 
   @doc "Extract the variable labels used by raw template expressions."
   @spec get_template_vars([Macro.t()]) :: [Macro.t()]
@@ -208,10 +189,7 @@ defmodule Sobelow.Parse.Template do
 
     template = if is_nil(opts) || Enum.empty?(opts), do: "", else: Enum.at(opts, idx)
 
-    reflected_vars =
-      Enum.filter(vars, fn var ->
-        (reflected_var?(var) && in_params?(var, params)) || conn_params?(var)
-      end)
+    reflected_vars = Enum.filter(vars, &(reflected_var?(&1, params) or conn_params?(&1)))
 
     var_keys =
       Enum.map(vars, fn {key, val} ->
@@ -236,12 +214,9 @@ defmodule Sobelow.Parse.Template do
     end
   end
 
-  defp reflected_var?({_, {_, _, nil}}), do: true
-  defp reflected_var?(_), do: false
-
-  defp in_params?({_, {var, _, _}}, params) do
-    Enum.member?(params, var)
-  end
+  @spec reflected_var?(Macro.t(), [atom()]) :: boolean()
+  defp reflected_var?({_, {var, _, nil}}, params), do: Enum.member?(params, var)
+  defp reflected_var?(_, _), do: false
 
   @doc "Recognize an assign that reads a parameter from the connection."
   @spec conn_params?(Macro.t()) :: boolean()

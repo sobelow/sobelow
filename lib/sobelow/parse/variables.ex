@@ -45,7 +45,6 @@ defmodule Sobelow.Parse.Variables do
     {finding, List.flatten(opts)}
   end
 
-  # This handles normalizations for the case where the finding is a dot-access tuple
   def normalize_finding({finding, {:., _, [{var, _, _}, field]}}) when is_atom(field) do
     {finding, "#{atom_to_string(var)}.#{atom_to_string(field)}"}
   end
@@ -201,7 +200,6 @@ defmodule Sobelow.Parse.Variables do
   def extract_opts(opts) when is_list(opts), do: Enum.map(opts, &parse_opts/1)
   def extract_opts(_), do: []
 
-  # Extract the tainted argument at the check's zero-based argument index.
   @doc "Extract variable labels from a single argument by its zero-based index."
   @spec extract_opts(Macro.t(), integer()) :: Macro.t()
   def extract_opts({_, _, nil}, _idx), do: []
@@ -213,10 +211,7 @@ defmodule Sobelow.Parse.Variables do
   defp parse_opts({:@, _, _}), do: []
   defp parse_opts({key, _, nil}), do: key
 
-  defp parse_opts({:<<>>, _, opts}) do
-    Enum.map(opts, &parse_string_interpolation/1)
-    |> List.flatten()
-  end
+  defp parse_opts({:<<>>, _, _} = binary), do: List.flatten(extract_opts(binary))
 
   defp parse_opts({{:., _, [Access, :get]}, _, [{{:., _, [{:conn, _, nil}, :params]}, _, _}, _]}) do
     "conn.params"
@@ -294,7 +289,6 @@ defmodule Sobelow.Parse.Variables do
     {[], {"", ""}}
   end
 
-  ## Get function parameters.
   defp get_params({_, _, params}) when is_list(params) do
     Enum.flat_map(params, &get_params/1)
   end
@@ -364,10 +358,7 @@ defmodule Sobelow.Parse.Variables do
     Enum.map(opts, &parse_opts/1)
   end
 
-  defp parse_string_interpolation({:<<>>, _, opts}) do
-    opts
-    |> Enum.map(&parse_string_interpolation/1)
-  end
+  defp parse_string_interpolation({:<<>>, _, _} = binary), do: extract_opts(binary)
 
   defp parse_string_interpolation(_) do
     []

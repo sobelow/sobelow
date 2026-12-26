@@ -174,4 +174,28 @@ defmodule Sobelow.MetadataTest do
                {Parse.get_meta_funs(ast), Parse.get_module_meta_funs(ast)}
     end
   end
+
+  test "nested skip blocks retain traversal order when declaration locations repeat" do
+    blocks =
+      for check <- ["first", "second"] do
+        Code.string_to_quoted!("""
+        @sobelow_skip ["#{check}"]
+        @doc false
+        defp helper, do: :ok
+        @sobelow_skip ["#{check}"]
+        pipeline :browser do
+          plug :fetch_session
+        end
+        """)
+      end
+
+    ast = {:__block__, [], blocks}
+    Application.put_env(:sobelow, :skip, true)
+    assert Map.values(Metadata.function_skips(ast)) == [["second"]]
+    assert [{pipeline, ["second"]}, {pipeline, ["second"]}] = Parse.get_pipelines_with_skips(ast)
+
+    Application.put_env(:sobelow, :skip, false)
+    assert Metadata.function_skips(ast) == %{}
+    assert [{^pipeline, []}, {^pipeline, []}] = Parse.get_pipelines_with_skips(ast)
+  end
 end
