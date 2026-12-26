@@ -78,14 +78,14 @@ def launch(command, root, options, assistant):
 
 def run(root, command, timeout_ms=30000, assistant=None, exit_level="high", **settings):
     # Both sessions use the same operator arguments. Keep the mandatory pipes private.
-    options = ["--root", str(root), "--exit", exit_level, "--timeout-ms", str(timeout_ms)]
+    options = [f"--root={root}", f"--exit={exit_level}", f"--timeout-ms={timeout_ms}"]
     for name in FLAGS:
         if settings.pop(name.replace("-", "_"), False):
             options.append("--" + name)
     for name in (*VALUES, *BUDGETS, "max-cache-bytes"):
         value = settings.pop(name.replace("-", "_"), None)
         if value is not None:
-            options.extend(["--" + name, str(value)])
+            options.append(f"--{name}={value}")
     if settings:
         raise ValueError("Unexpected operator setting")
     args = [str(BINARY), "--agent", *options]

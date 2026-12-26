@@ -77,7 +77,7 @@ defmodule Sobelow.ScanStateTest do
     Task.await(second)
   end
 
-  test "parallel preparation retains order, shares cache and restores worker state" do
+  test "parallel preparation preserves order, shares the cache and detaches the caller" do
     Scan.with_scan(fn ->
       values =
         Scan.map(Enum.to_list(1..64), fn value ->
@@ -92,7 +92,7 @@ defmodule Sobelow.ScanStateTest do
     refute Scan.active?()
   end
 
-  test "worker options and ignored fingerprints use the scan snapshot and then refresh" do
+  test "workers restore the scan snapshot after detaching and the next scan refreshes it" do
     original = Application.get_all_env(:sobelow)
 
     on_exit(fn ->
@@ -110,7 +110,20 @@ defmodule Sobelow.ScanStateTest do
       Scan.configure([Sobelow.Traversal])
       Application.put_env(:sobelow, :threshold, :high)
 
+      owner = self()
+      table = Scan.current()
+
       assert Scan.map([1, 2], fn _ ->
+               assert self() != owner
+               assert Scan.current() == table
+               assert Sobelow.get_env(:threshold) == :low
+
+               Scan.attach(nil, fn ->
+                 refute Scan.active?()
+                 assert Sobelow.get_env(:threshold) == :high
+               end)
+
+               assert Scan.current() == table
                assert Sobelow.get_env(:threshold) == :low
                assert Scan.ignored_fingerprint?("legacy")
                refute Scan.ignored_fingerprint?("new")

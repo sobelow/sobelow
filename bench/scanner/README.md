@@ -18,10 +18,12 @@ python3 bench/scanner/source_memory.py /path/to/reference/sobelow ./sobelow --ru
 Each workload has 1,000 modules with 25 functions apiece plus a controller
 and a helper. The workloads cover pipelines, controller actions and pipelines
 with a project-wide check. Each scan starts a fresh VM. The driver requires
-complete coverage, one high-confidence finding and equal decoded JSON v2
-reports. It prints median peak resident memory and elapsed time for each
-build, including VM startup. Allow several GiB of free memory for the
-reference build. Runtime, allocator and scheduler count affect the results.
+complete coverage and equal decoded JSON v2 reports. Each report must
+contain one high-confidence `SBLW019` finding at `lib/store.ex:3` with a
+request path from `lib/entry.ex:4`. The driver prints median peak resident
+memory and elapsed time for each build, including VM startup. Allow several
+GiB of free memory for the reference build. Runtime, allocator and scheduler
+count affect the results.
 
 ## Measure generated workloads
 
@@ -31,20 +33,17 @@ MIX_ENV=test mix run --no-start bench/scanner/scan.exs
 
 # All workloads and output formats. Memory sampling runs separately.
 MIX_ENV=test mix run --no-start bench/scanner/scan.exs --profile all --format all --memory
-
-# Capture a reviewable reference before editing the analyzer.
-MIX_ENV=test mix run --no-start bench/scanner/scan.exs --profile all --format all --save-reference /tmp/scan-contracts.json --out /tmp/before.json
-
-# Reject any changed findings or rendered output after editing.
-MIX_ENV=test mix run --no-start bench/scanner/scan.exs --profile all --format all --reference /tmp/scan-contracts.json --out /tmp/after.json
 ```
 
 Selections are `--profile mixed|config|phoenix|pipelines|large-functions|small-files|heex|all`
 and `--format quiet|json|sarif|all`. `--files` and `--endpoints` customize only
-`mixed`; `--runs` controls measured iterations. Dimensions must be positive.
+`mixed`. Dimensions and `--runs` must be positive. For an even number of
+runs the median averages the two middle samples, for both elapsed time
+and reductions.
 
-The script generates source-only applications in unique temporary directories
-and removes them, including on failures. No target code is compiled or executed.
+The script creates a temporary directory for each case and removes it even
+on failure. It stops if the directory already exists. No generated project
+code is compiled or executed.
 Each combination warms module loading, then measures independent scans.
 Only the explicit reuse mode carries prepared file data between calls.
 Timing includes discovery, preparation, checks, collection and output.
@@ -60,31 +59,36 @@ same branch harness from both trees to distinguish those from real changes.
 
 The benchmark script defaults to `--engine legacy`. Use `--engine next`
 for a fresh scan or `--engine reuse` for unchanged files using the same
-immutable snapshot. The two new paths also
-require complete scans and hash `json-v2` evidence outside the timed region.
-Use `--reference` to compare unchanged reuse with a fresh capture. For a
-candidate expected to change findings, collect a separate reference first
-and inspect each difference.
+immutable snapshot. Both require complete scans and hash `json-v2` evidence
+outside the timed region. References must contain runtime and contract
+objects. Legacy captures omit evidence. When present, the evidence object
+must supply a matching digest for every selected case. For a candidate
+expected to change findings, collect a separate reference first and inspect
+each difference.
 
 ```sh
-# Continue in the same shell as the a83fb57 build in the compatibility guide.
-harness="$PWD/bench/scanner/scan.exs"
+comparison_dir=$(mktemp -d)
 run_matrix() {
-  MIX_ENV=test mix run --no-start "$harness" --profile all --format all \
+  MIX_ENV=test mix run --no-start bench/scanner/scan.exs --profile all --format all \
     --runs 5 --memory "$@"
 }
-(
-  cd "$comparison_dir/base"
-  run_matrix --engine legacy --save-reference "$comparison_dir/base-ref.json" \
-    --out "$comparison_dir/base.json"
-)
-run_matrix --engine legacy --reference "$comparison_dir/base-ref.json" \
+
+# Capture and review the fallback on the current version before editing.
+run_matrix --engine legacy --save-reference "$comparison_dir/legacy-ref.json" \
+  --out "$comparison_dir/before.json"
+
+# After editing, check the fallback and compare fresh and reused scans.
+run_matrix --engine legacy --reference "$comparison_dir/legacy-ref.json" \
   --out "$comparison_dir/legacy.json"
 run_matrix --engine next --save-reference "$comparison_dir/next-ref.json" \
   --out "$comparison_dir/next.json"
 run_matrix --engine reuse --reference "$comparison_dir/next-ref.json" \
   --out "$comparison_dir/reuse.json"
 ```
+
+Keep the Sobelow version fixed. JSON and SARIF include it, so a version
+change alone can fail the comparison. To reproduce the `a83fb57` and
+`60bde2b` results, follow the [Sobelow 0.19.0 replay](../../guides/COMPARISON.md#replay-the-saved-contracts).
 
 The legacy measurement uses the Mix task with captured output. The two next
 paths use `Sobelow.scan/1` and `Report.render/3` directly. All include rendering
@@ -109,6 +113,9 @@ whole-VM counters around the timed scan, so background work can affect them.
 | large-functions | 10 files, two functions each, 100 groups of aliases, file sinks and conditional atom sinks per function |
 | small-files | 1,000 files, two functions each |
 | heex | One controller and a template with 4,000 alternating body/attribute interpolations |
+
+The `functions_per_file` count includes `response/2` and `inline/1` in each
+controller. Older captures count only the numbered actions in those profiles.
 
 These are synthetic stress profiles, not production throughput guarantees.
 The large-function case intentionally emits many findings sharing a large
@@ -155,10 +162,15 @@ metadata, HEEx, fingerprint and collection paths, then matched by all 21
 optimized workload/format combinations. The qualified reference is
 [contracts-elixir-1.20.4-otp-29.json](../results/contracts-elixir-1.20.4-otp-29.json).
 
-For example, on the captured runtime:
+Use a disposable checkout of `91b4201` with Elixir 1.20.4 and OTP 29 to
+replay this earlier capture. The original harness predates the collision
+check, so keep its temporary directory inside that checkout.
 
 ```sh
-MIX_ENV=test mix run --no-start bench/scanner/scan.exs --profile all --format all --reference bench/results/contracts-elixir-1.20.4-otp-29.json
+scratch=$(mktemp -d "$PWD/replay.XXXXXXXX") &&
+  TMPDIR="$scratch" MIX_ENV=test mix run --no-start bench/scan.exs \
+    --profile all --format all --runs 1 \
+    --reference bench/results/contracts-elixir-1.20.4-otp-29.json
 ```
 
 The changes share function call/pipe/parameter analysis, consume HEEx closing

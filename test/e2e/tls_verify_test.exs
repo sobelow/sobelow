@@ -19,7 +19,6 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
     findings = scan("basic") |> findings_for("Config.TLSVerify")
     assert length(findings) == 2
     assert Enum.all?(findings, &(&1["confidence"] == "high"))
-    refute Enum.any?(findings, &String.ends_with?(&1["file"], "dev.exs"))
     assert Enum.any?(findings, &String.ends_with?(&1["file"], "prod.exs"))
     assert Enum.any?(findings, &String.ends_with?(&1["file"], "tls_client.ex"))
   end
@@ -35,7 +34,6 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
     """)
 
     findings = scan("basic") |> findings_for("Config.TLSVerify")
-    assert length(findings) == 2
     assert Enum.sort(Enum.map(findings, & &1["line"])) == [2, 5]
   end
 
@@ -123,10 +121,7 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
     fingerprints = Enum.map(Sobelow.FindingLog.log().high, fn {_, f, _} -> f.fingerprint end)
     assert length(Enum.uniq(fingerprints)) == 2
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["Config.TLSVerify"], format: format, verbose: true)
-      assert output =~ if(format == "sarif", do: "SBLW034", else: "Config.TLSVerify")
-    end
+    assert_rule_formats("Config.TLSVerify", "SBLW034", verbose: true)
   end
 
   for skip <- ["Config.TLSVerify", "Config"] do

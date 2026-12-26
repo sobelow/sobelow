@@ -1,6 +1,7 @@
 # Compiled only inside the two disposable copies in historical.py.
 defmodule Historical do
   @moduledoc false
+  @version Mix.Project.config()[:version]
 
   def start(context) do
     Process.put(__MODULE__, {context.module, context.test, 0})
@@ -29,7 +30,8 @@ defmodule Historical do
         if Enum.any?(report.diagnostics, &(&1.status == :analysis_error)),
           do: raise("unexpected analysis failure in #{inspect(test)}")
 
-        {report.status, results, rendered || ""}
+        output = if settings.out in [nil, ""], do: output(settings.format, rendered || "")
+        {report.status, rows(results), output}
       end
 
     {[inspect(module), to_string(test), index, fixture, settings.format], settings.out,
@@ -38,14 +40,9 @@ defmodule Historical do
 
   # An expected write error never reaches this hook in either build.
   def record({key, out, observation}, stdout) do
-    legacy = original()
-    {status, results, rendered} = observation || {:original, legacy, stdout}
-    format = List.last(key)
-    output = if out in [nil, ""], do: output(format, rendered)
-    fallback = if out in [nil, ""], do: output(format, stdout)
-
-    current = rows(results)
-    previous = rows(legacy)
+    previous = rows(original())
+    fallback = if out in [nil, ""], do: output(List.last(key), stdout)
+    {status, current, output} = observation || {:original, previous, fallback}
 
     data =
       Jason.encode!(%{
@@ -139,7 +136,11 @@ defmodule Historical do
     for {_, group} <- Sobelow.FindingLog.log(), {_, finding, _} <- group, do: finding
   end
 
-  defp output("json", bytes), do: digest(Jason.decode!(bytes))
+  # Both pins report 0.19.0. Check the build before comparing their JSON digests.
+  defp output("json", bytes) do
+    %{"sobelow_version" => @version} = report = Jason.decode!(bytes)
+    digest(%{report | "sobelow_version" => "0.19.0"})
+  end
 
   defp output(format, bytes) when format in ["compact", "flycheck"],
     do: bytes |> String.split("\n", trim: true) |> Enum.sort() |> digest()

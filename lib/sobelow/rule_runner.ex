@@ -35,7 +35,7 @@ defmodule Sobelow.RuleRunner do
   def functions(rules, fun, meta, root, scope, skips) do
     input = input(:function, fun, meta.filename, root, meta.controller?)
 
-    invoke(rules, input, meta.filename, skips, fn finding, match ->
+    invoke(rules, input, meta, skips, fn finding, match ->
       {_, {name, line}} = Variables.get_fun_declaration(fun)
       finding = %{finding | scope: scope, fun_name: name, fun_line_no: line, fun_source: fun}
 
@@ -55,7 +55,7 @@ defmodule Sobelow.RuleRunner do
 
   def templates(rules, meta, root) do
     input = input(:template, meta.ast, meta.filename, root, false)
-    invoke(rules, input, meta.filename, [], fn finding, _ -> finding end)
+    invoke(rules, input, meta, [], fn finding, _ -> finding end)
   end
 
   @doc "Run pipeline rules on router declarations with their associated skip directives."
@@ -69,7 +69,7 @@ defmodule Sobelow.RuleRunner do
           []
 
         _ ->
-          filename = Utils.normalize_path(file)
+          meta = %{filename: Utils.normalize_path(file), file_path: file}
 
           case Config.get_pipelines_with_skips(file) do
             [] ->
@@ -78,9 +78,9 @@ defmodule Sobelow.RuleRunner do
 
             pipelines ->
               Enum.flat_map(pipelines, fn {{:pipeline, _, [name, _]} = node, skips} ->
-                input = input(:pipeline, node, filename, root, false)
+                input = input(:pipeline, node, meta.filename, root, false)
 
-                invoke(rules, input, filename, skips, fn finding, _ ->
+                invoke(rules, input, meta, skips, fn finding, _ ->
                   %{finding | attributes: if(is_atom(name), do: %{pipeline: name}, else: %{})}
                 end)
               end)
@@ -98,31 +98,27 @@ defmodule Sobelow.RuleRunner do
     }
   end
 
-  defp invoke(rules, input, filename, skips, prepare) do
-    Enum.flat_map(rules, &run(&1, input, filename, skips, prepare))
+  defp invoke(rules, input, meta, skips, prepare) do
+    Enum.flat_map(rules, fn rule ->
+      run(rule, input, meta, skips, prepare) |> Scan.finish_check()
+    end)
   end
 
-  defp run(rule, input, filename, skips, prepare) do
+  defp run(rule, input, meta, skips, prepare) do
     matches = rule.module.check(input)
 
     unless is_list(matches), do: raise(ArgumentError, "Expected a list of matches")
 
     suppression = if Enum.any?(skips, &Registry.known?([rule], &1)), do: :inline
 
-    results =
-      Enum.map(matches, fn match ->
-        match
-        |> finding(rule, input.kind, filename, suppression)
-        |> prepare.(match)
-        |> Finding.fetch_fingerprint()
-      end)
-
-    Scan.checked()
-    results
-  rescue
-    _ -> failed(rule, filename)
+    Enum.map(matches, fn match ->
+      match
+      |> finding(rule, input.kind, meta.filename, suppression)
+      |> prepare.(match)
+      |> Finding.fetch_fingerprint()
+    end)
   catch
-    _, _ -> failed(rule, filename)
+    _, _ -> failed(rule, meta)
   end
 
   defp finding(%Match{node: {_, metadata, _} = node} = match, rule, kind, filename, suppression)
@@ -159,14 +155,14 @@ defmodule Sobelow.RuleRunner do
   defp basis(:template), do: :template_expression
   defp basis(:pipeline), do: :configuration
 
-  defp failed(rule, filename) do
+  defp failed(rule, meta) do
     Scan.diagnostic(%{
-      file: "/" <> filename,
+      file: Map.get(meta, :file_path, meta.filename),
       status: :analysis_error,
       rule_id: rule.id,
       message: "Custom rule #{rule.name} failed"
     })
 
-    []
+    :failed
   end
 end

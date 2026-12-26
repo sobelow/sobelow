@@ -1,5 +1,64 @@
 # Changelog
 
+## Unreleased
+
+### Findings and existing reviews
+
+  * `Config.Secrets` now checks each literal option, including repeated keys
+    after dynamic values or placeholders. A key containing both `password`
+    and `secret` produces one finding per occurrence. Reports remain redacted.
+  * **Check existing skips when upgrading.** Equal values in a config call
+    could share the wrong source line. A corrected line changes both the
+    current and legacy skip fingerprints. A skip for the original line can
+    still match a finding there. Review any findings that reappear before
+    updating `.sobelow-skips`. Separate settings on a single line can still
+    share a skip. V2 reviews can reopen when the number of occurrences changes.
+  * Handle parenthesized header attributes in `Config.CSP`. Group equivalent
+    literal aliases in nested router scopes in `Config.CSRFRoute`. Dynamic
+    aliases such as `alias: @prefix` can still resolve differently in Phoenix.
+    Honor `check_origin` on a matching Phoenix endpoint even when its name does
+    not end in `Endpoint`.
+  * Preserve possible LiveView request paths across assignments to an
+    unresolved socket. Stop tracking a path when evaluating a map entry
+    cannot return. On `next` these changes can affect confidence, reviewed
+    evidence and the decision under `--exit`.
+  * Resolve aliases in map keys and tuple elements in evaluation order.
+    Both engines can report newly recognized calls or drop calls whose
+    receiver resolves to a different module.
+  * Keep generated Ecto repository functions local to the declaring module.
+    Treat a parsed string literal as source data even when it names a file.
+    Count graphemes in HEEx brace expression columns while preserving
+    historical skip fingerprints. Rebuild older snapshots and incremental
+    caches on first use.
+
+### CLI, library and agent integrations
+
+  * `next` reports a failed scan and exits 2 when checks fail and none
+    succeed. Fresh and reused successes still count toward partial scans.
+    Reports count failed checks in `stats.checks_failed` when present.
+    Reject malformed option and rule pack lists during validation and report
+    custom check failures at the discovered file path.
+  * `--diff` accepts the missing final newline in saved GitHub and quiet
+    reports. Clean legacy scans clear stale output files in both formats.
+    GitHub annotations recognize workspace paths reached through symlinks.
+  * Keep a comparison's source scan available for paging and explanations.
+    For long custom rule IDs, pass the returned `rule_arguments` object to
+    `sobelow_rule`. Generated client commands preserve paths starting with `-`.
+
+### Review tools and examples
+
+  * Require the exact baseline bytes when a v2 report includes `inputs`.
+    For early v2 reports without that field, the two-file review queue can
+    only check IDs and review states. Regenerate the report to verify the
+    baseline digest. The comparison tool now exits 2 for malformed data
+    and for inconsistent SARIF and v2 coverage.
+  * Apply one startup deadline to the entire Lemieux example handshake.
+    Reject tool events after a final result and isolate malformed trial
+    responses so later trials can run.
+  * Protect pre-existing benchmark directories, reject invalid reference
+    files and correct the median for even runs. Live Phoenix and HEEx
+    workload counts now include both helper functions.
+
 ## v0.20.0
 
 The Mix task and escript now use the offline `next` engine by default.

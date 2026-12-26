@@ -23,30 +23,24 @@ defmodule Sobelow.VersionCheck do
   end
 
   defp refresh(cache, installed, fetch_version) do
-    case last_version_check(cache) do
-      {:ok, timestamp} ->
-        unless fresh?(timestamp), do: refresh_locked(cache, installed, fetch_version)
-
-      :error ->
-        refresh_locked(cache, installed, fetch_version)
+    unless fresh?(cache) do
+      Sobelow.SafeWrite.transaction!(cache, fn ->
+        # Another process may have refreshed the cache before we took the lock.
+        unless fresh?(cache), do: update(cache, installed, fetch_version)
+      end)
     end
   end
 
-  defp fresh?(timestamp) do
-    age = System.system_time(:second) - timestamp
-    age >= 0 and age <= 12 * 60 * 60
-  end
+  @spec fresh?(Path.t()) :: boolean()
+  defp fresh?(cache) do
+    case last_version_check(cache) do
+      {:ok, timestamp} ->
+        age = System.system_time(:second) - timestamp
+        age >= 0 and age <= 12 * 60 * 60
 
-  defp refresh_locked(cache, installed, fetch_version) do
-    Sobelow.SafeWrite.transaction!(cache, fn ->
-      case last_version_check(cache) do
-        {:ok, timestamp} ->
-          unless fresh?(timestamp), do: update(cache, installed, fetch_version)
-
-        :error ->
-          update(cache, installed, fetch_version)
-      end
-    end)
+      :error ->
+        false
+    end
   end
 
   defp update(cache, installed, fetch_version) do

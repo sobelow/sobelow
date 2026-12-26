@@ -1,6 +1,6 @@
 defmodule Sobelow.Render.Machine do
   @moduledoc false
-  alias Sobelow.{Finding, Utils}
+  alias Sobelow.{Finding, SafeWrite, Utils}
 
   @doc "Encode confidence groups and the total finding count as legacy JSON."
   @spec json(Sobelow.FindingLog.log(), String.t()) :: String.t()
@@ -65,14 +65,9 @@ defmodule Sobelow.Render.Machine do
   @doc "Convert the three confidence groups into SARIF results with relative source locations."
   @spec sarif_results(Sobelow.FindingLog.log(), Path.t()) :: [map()]
   def sarif_results(log, root) do
-    %{high: highs, medium: meds, low: lows} = log
-
-    highs = normalize_sarif_log(highs)
-    meds = normalize_sarif_log(meds)
-    lows = normalize_sarif_log(lows)
-
-    Enum.map(highs, &format_sarif(&1, root)) ++
-      Enum.map(meds, &format_sarif(&1, root)) ++ Enum.map(lows, &format_sarif(&1, root))
+    for group <- [log.high, log.medium, log.low], entry <- group do
+      format_sarif(elem(entry, 1), root)
+    end
   end
 
   @doc "Return a short count message, remaining silent for zero findings."
@@ -89,7 +84,8 @@ defmodule Sobelow.Render.Machine do
   @spec github(Sobelow.FindingLog.log(), Path.t(), Path.t()) :: String.t() | nil
   def github(log, project_root, base) do
     %{high: highs, medium: meds, low: lows} = log
-    paths = {Utils.normalize_path(project_root), project_root, base}
+    root = Path.expand(project_root)
+    paths = {Utils.normalize_path(project_root), root, workspace_bases(root, base)}
 
     (highs ++ meds ++ lows)
     |> sort_findings()
@@ -127,9 +123,44 @@ defmodule Sobelow.Render.Machine do
     |> Enum.map_join(",", fn {key, value} -> "#{key}=#{escape_property(value)}" end)
   end
 
+  # Resolve the workspace spelling once per report. A symlink may name
+  # the workspace itself or a project directory below it.
+  defp workspace_bases(root, base) do
+    aliases =
+      case workspace_ancestor(root, base) do
+        ^base -> []
+        nil -> linked_project(root, base)
+        ancestor -> [{ancestor, ""}]
+      end
+
+    [{base, ""} | aliases]
+  end
+
+  defp workspace_ancestor(path, base) do
+    parent = Path.dirname(path)
+
+    cond do
+      Path.relative_to(path, base) != path -> base
+      SafeWrite.same_file?(path, base) -> path
+      path == parent -> nil
+      true -> workspace_ancestor(parent, base)
+    end
+  end
+
+  defp linked_project(root, base) do
+    with {:ok, link} <- File.read_link(root),
+         target = Path.expand(link, Path.dirname(root)),
+         true <- SafeWrite.same_file?(root, target),
+         ancestor when is_binary(ancestor) <- workspace_ancestor(target, base) do
+      [{root, Path.relative_to(target, ancestor)}]
+    else
+      _ -> []
+    end
+  end
+
   defp github_filename(nil, _base), do: nil
 
-  defp github_filename(filename, {root, project_root, base}) do
+  defp github_filename(filename, {root, project_root, bases}) do
     relative = Path.relative_to(filename, root)
 
     # Findings retain their historical normalized paths (including the removed
@@ -138,16 +169,19 @@ defmodule Sobelow.Render.Machine do
     path =
       cond do
         Path.type(filename) == :absolute ->
-          filename
+          Path.expand(filename)
 
         root == "" or relative != filename ->
-          Path.expand(relative, Path.expand(project_root))
+          Path.expand(relative, project_root)
 
         true ->
           Path.expand(filename)
       end
 
-    Path.relative_to(path, base)
+    Enum.find_value(bases, fn {from, prefix} ->
+      suffix = Path.relative_to(path, from)
+      if Path.type(suffix) == :relative, do: Path.join(prefix, suffix)
+    end) || path
   end
 
   defp positive_integer(value) when is_integer(value) and value > 0, do: value
@@ -282,11 +316,7 @@ defmodule Sobelow.Render.Machine do
   defp sarif_num(0), do: 1
   defp sarif_num(num), do: num
 
-  defp normalize_json_log(finding),
-    do: finding |> Stream.map(fn {d, _, _} -> d end) |> normalize()
-
-  defp normalize_sarif_log(finding),
-    do: Enum.map(finding, &elem(&1, 1))
-
-  defp normalize(l), do: l |> Enum.map(&Map.new/1)
+  defp normalize_json_log(entries) do
+    Enum.map(entries, fn {details, _, _} -> Map.new(details) end)
+  end
 end

@@ -15,6 +15,8 @@ defmodule Sobelow.Finding do
   separate package, see `Sobelow.Rule` and `Sobelow.RulePack`.
   """
 
+  alias Sobelow.FunctionAnalysis
+
   @typedoc "The confidence assigned to a reported occurrence."
   @type confidence :: :high | :medium | :low
 
@@ -92,6 +94,22 @@ defmodule Sobelow.Finding do
     }
   end
 
+  @doc "Grade each matched call in controllers and start other findings at low confidence."
+  @spec from_function(String.t(), map(), Macro.t(), (Macro.t() -> definition())) :: [t()]
+  def from_function(type, meta_file, fun, parse) do
+    confidence = if !meta_file.controller?, do: :low
+
+    init(type, meta_file.filename, confidence)
+    |> multi_from_def(fun, parse.(fun))
+  end
+
+  @doc "Lower high confidence to medium and all other grades to low."
+  @spec lower_confidence(t()) :: t()
+  def lower_confidence(%Sobelow.Finding{} = finding) do
+    confidence = if finding.confidence == :high, do: :medium, else: :low
+    %{finding | confidence: confidence}
+  end
+
   @doc """
   Build one finding per call, retaining the original expression and any argument-specific
   trace.
@@ -147,7 +165,7 @@ defmodule Sobelow.Finding do
   end
 
   defp confidence_variable({_, _, [_head, [do: _body]]} = fun, vuln, var) when is_atom(var) do
-    case Sobelow.FunctionAnalysis.confidence_aliases(fun, vuln) do
+    case FunctionAnalysis.confidence_aliases(fun, vuln) do
       {:ok, aliases} -> Map.get(aliases, var, var)
       :error -> uncached_confidence_variable(fun, vuln, var)
     end
@@ -156,18 +174,12 @@ defmodule Sobelow.Finding do
   defp confidence_variable(_, _, var), do: var
 
   defp uncached_confidence_variable({_, _, [_head, [do: body]]}, vuln, var) do
-    statements =
-      case body do
-        {:__block__, _, list} -> list
-        single -> [single]
-      end
-
     aliases =
-      Enum.reduce_while(statements, %{}, fn statement, aliases ->
+      Enum.reduce_while(FunctionAnalysis.statements(body), %{}, fn statement, aliases ->
         if contains_node?(statement, vuln) do
           {:halt, aliases}
         else
-          {:cont, track_alias(statement, aliases)}
+          {:cont, FunctionAnalysis.track_alias(statement, aliases)}
         end
       end)
 
@@ -181,18 +193,6 @@ defmodule Sobelow.Finding do
     found?
   end
 
-  defp track_alias({:=, _, [{left, _, nil}, {right, _, nil}]}, aliases)
-       when is_atom(left) and is_atom(right) do
-    Map.put(aliases, left, Map.get(aliases, right, right))
-  end
-
-  defp track_alias({:=, _, [{left, _, nil}, _]}, aliases) when is_atom(left) do
-    Map.delete(aliases, left)
-  end
-
-  defp track_alias(_, aliases), do: aliases
-
-  # Public callers can still create findings from just a type string.
   @doc "Resolve the rule, falling back to the historical type prefix for older callers."
   @spec rule_module(t()) :: module() | nil
   def rule_module(%{rule: nil, type: type}) when is_binary(type) do
@@ -222,9 +222,8 @@ defmodule Sobelow.Finding do
   """
   @spec fingerprint(t()) :: String.t()
   def fingerprint(%Sobelow.Finding{} = finding) do
-    filename = Sobelow.Scan.relative_filename(finding.filename)
-
-    [finding.type, finding.vuln_source, filename, finding.vuln_line_no]
+    finding
+    |> fingerprint_fields()
     |> :erlang.phash2()
     |> Integer.to_string(16)
   end
@@ -232,12 +231,18 @@ defmodule Sobelow.Finding do
   @doc "Reproduce the original skip identifier for projects with older skip files."
   @spec legacy_fingerprint(t()) :: String.t()
   def legacy_fingerprint(%Sobelow.Finding{} = finding) do
-    filename = Sobelow.Scan.relative_filename(finding.filename)
-
-    [finding.type, finding.vuln_source, filename, finding.vuln_line_no]
+    finding
+    |> fingerprint_fields()
     |> :erlang.term_to_binary()
     |> :erlang.md5()
     |> Base.encode16()
+  end
+
+  @spec fingerprint_fields(t()) :: [term()]
+  defp fingerprint_fields(finding) do
+    filename = Sobelow.Scan.relative_filename(finding.filename)
+    source = Sobelow.HEEx.fingerprint_source(finding.vuln_source)
+    [finding.type, source, filename, finding.vuln_line_no]
   end
 
   defp normalize(%Sobelow.Finding{vuln_variable: vars} = finding) when is_list(vars) do

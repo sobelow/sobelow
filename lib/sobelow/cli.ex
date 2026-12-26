@@ -209,7 +209,7 @@ defmodule Sobelow.CLI do
     output = Report.render(report, settings.format, options)
 
     if target = opts[:diff] do
-      diff(target, if(output, do: output <> "\n", else: ""))
+      diff(target, if(output, do: output <> "\n", else: ""), settings.format)
     else
       write(settings.out, output)
     end
@@ -242,16 +242,27 @@ defmodule Sobelow.CLI do
 
   # Launching Mix from an escript could load a different scanner or
   # execute a target's mix.exs. Compare the actual output of this scan.
-  @doc "Compare the current output with a regular file, ignoring JSON object key order."
+  @doc """
+  Compare stdout with a saved report, accepting JSON object key reordering and the
+  missing final newline of GitHub and quiet files written with `--out`.
+  """
   @spec diff(Path.t(), binary()) :: :ok | nil
-  def diff(target, bytes) do
+  @spec diff(Path.t(), binary(), String.t() | nil) :: :ok | nil
+  def diff(target, bytes, format \\ nil) do
     unless File.regular?(target),
       do: raise(ScanError, "Could not compare against #{target}. Expected a regular file.")
 
-    unless same_json?(target, bytes), do: show_diff(target, bytes)
+    unless same_report?(target, bytes, format), do: show_diff(target, bytes)
   end
 
-  defp same_json?(target, "{" <> _ = bytes) do
+  defp same_report?(target, bytes, format) when format in ["github", "quiet"] do
+    case File.read(target) do
+      {:ok, saved} -> bytes == saved or bytes == saved <> "\n"
+      {:error, _} -> false
+    end
+  end
+
+  defp same_report?(target, "{" <> _ = bytes, _) do
     with {:ok, previous} <- File.read(target),
          {:ok, report} <- Jason.decode(bytes) do
       Jason.decode(previous) === {:ok, report}
@@ -260,7 +271,7 @@ defmodule Sobelow.CLI do
     end
   end
 
-  defp same_json?(_, _), do: false
+  defp same_report?(_, _, _), do: false
 
   defp show_diff(target, bytes) do
     dir =

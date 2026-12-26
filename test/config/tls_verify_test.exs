@@ -46,11 +46,14 @@ defmodule SobelowTest.Config.TLSVerifyTest do
 
   test "reports a nested unsafe call once, at its own line" do
     ast =
-      Code.string_to_quoted!(
-        "def fetch(url), do: wrapper(HTTPoison.get(url, [], ssl: [verify: :verify_none]))"
+      Code.string_to_quoted!("""
+      def fetch(url), do: wrapper(
+        HTTPoison.get(url, [], ssl: [verify: :verify_none])
       )
+      """)
 
-    assert [call] = TLSVerify.insecure_calls(ast)
-    assert Macro.to_string(call) =~ "HTTPoison.get"
+    {:def, _, [_, [do: {:wrapper, _, [inner]}]]} = ast
+    assert [^inner] = TLSVerify.insecure_calls(ast)
+    assert Sobelow.Parse.get_fun_line(inner) == 2
   end
 end

@@ -80,10 +80,15 @@ defmodule Sobelow.SourceEdgeCasesTest do
 
   test "finding macros retain generated IDs, help text and category registration" do
     module = Module.concat(Sobelow, "CoverageExample")
+    category = Module.concat(Sobelow, "CoverageCategory")
 
     on_exit(fn ->
-      :code.purge(module)
-      :code.delete(module)
+      for temporary <- [category, module] do
+        :code.delete(temporary)
+        :code.soft_purge(temporary)
+        refute :code.is_loaded(temporary)
+        refute :erlang.check_old_code(temporary)
+      end
     end)
 
     Code.compile_string("""
@@ -98,12 +103,6 @@ defmodule Sobelow.SourceEdgeCasesTest do
     assert module.id() == "SBLW999"
     assert module.rule().name == "Example.Check"
     assert module.rule().help.text =~ "Second paragraph."
-    category = Module.concat(Sobelow, "CoverageCategory")
-
-    on_exit(fn ->
-      :code.purge(category)
-      :code.delete(category)
-    end)
 
     Code.compile_string("""
     defmodule #{inspect(category)} do

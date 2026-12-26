@@ -163,6 +163,15 @@ def serve(root, case, built, editor):
             print(json.dumps(response), flush=True)
 
 
+def field(data, key, kind=str, nullable=False):
+    # Require the declared JSON type. In particular, false is not zero failures.
+    if isinstance(data, dict) and key in data:
+        value = data[key]
+        if (type(value) is kind and value != "") or (nullable and value is None):
+            return value
+    raise ValueError("Invalid tool output")
+
+
 def evidence(events):
     # Score actual successful tool responses. Never infer a test run from prose.
     targets, explained, rules = set(), set(), set()
@@ -175,32 +184,47 @@ def evidence(events):
             continue
         if not item["name"].startswith("sobelow__"):
             continue
-        try:
-            data = json.loads(item["output"])
-        except (ValueError, TypeError, KeyError):
+        data = json.loads(field(item, "output"))
+        if not field(data, "ok", bool):
             continue
-        if not isinstance(data, dict) or not data.get("ok"):
-            continue
-        name = item["name"].split("__")[-1]
-        if name == "sobelow_changes" and data["from"] == data["start"] and not replaced:
-            for row in data["changes"]:
-                if row["after"]:
-                    targets.add((data["to"], row["after"]["ref"], row["rule_id"]))
-        elif name == "sobelow_explain" and not replaced:
-            finding = data["finding"]
-            explained.add((data["scan"], finding["ref"], finding["rule_id"]))
-        elif name == "sobelow_rule" and not replaced:
-            rules.add(data["rule_id"])
+        name = item["name"].removeprefix("sobelow__")
+        if name == "sobelow_changes":
+            initial = field(data, "from") == field(data, "start")
+            scan = field(data, "to")
+            for row in field(data, "changes", list):
+                after = field(row, "after", dict, nullable=True)
+                if after is not None:
+                    key = (scan, field(after, "ref"), field(row, "rule_id"))
+                    if initial and not replaced:
+                        targets.add(key)
+        elif name == "sobelow_explain":
+            finding = field(data, "finding", dict)
+            key = (field(data, "scan"), field(finding, "ref"), field(finding, "rule_id"))
+            if not replaced:
+                explained.add(key)
+        elif name == "sobelow_rule":
+            rule = field(data, "rule_id")
+            if not replaced:
+                rules.add(rule)
         elif name == "fixture_test":
-            red |= not replaced and data["failures"] == 1
-            green = replaced and data["failures"] == 0
+            failures = field(data, "failures", int)
+            if field(data, "tests", int) != 5 or failures not in (0, 1):
+                raise ValueError("Unexpected fixture test counts")
+            red |= not replaced and failures == 1
+            green = replaced and failures == 0
         elif name == "fixture_replace":
             replaced, green, verified = True, False, False
-        elif name == "sobelow_verify" and green and data["decision"] == "pass":
-            target = data["target"]
-            if target and target["before"] and target["reasons"]:
-                key = (target["from"], target["before"]["ref"], target["rule_id"])
-                verified |= key in targets & explained and key[2] in rules
+        elif name == "sobelow_verify":
+            decision = field(data, "decision")
+            target = field(data, "target", dict, nullable=True)
+            if target is not None:
+                before = field(target, "before", dict)
+                key = (field(target, "from"), field(before, "ref"), field(target, "rule_id"))
+                reasons = field(target, "reasons", list)
+                if not all(isinstance(reason, str) and reason for reason in reasons):
+                    raise ValueError("Invalid target reasons")
+                if green and decision == "pass" and reasons:
+                    verified |= key in targets & explained and key[2] in rules
     return {"red_green": red and green, "verified_target": verified}
 
 

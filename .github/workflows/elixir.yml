@@ -135,6 +135,12 @@ jobs:
           MIX_ENV=prod mix escript.build
           bash test/escript_smoke.sh
 
+      - name: Check report consumers and benchmark inputs
+        if: ${{ matrix.checkFormatAndWarnings }}
+        run: |
+          python3 -B -m test.integration.compatibility
+          python3 -B -m test.integration.benchmarks
+
       - name: Replay agent reviews and Phoenix repairs without a model
         if: ${{ matrix.checkFormatAndWarnings }}
         run: |

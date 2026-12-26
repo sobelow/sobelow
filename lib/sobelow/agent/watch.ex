@@ -8,8 +8,8 @@ defmodule Sobelow.Agent.Watch do
       host = self()
       watch = Sobelow.Agent.Watch.open(task, &send(host, {:feedback, &1}),
         max_cache_bytes: 16 * 1024 * 1024)
-      Sobelow.Agent.Watch.refresh(watch)
-      # Use Watch.call/3 with the references from the latest feedback.
+      # Wait for feedback and investigate it with Watch.call/3.
+      # Call Watch.refresh/1 after each batch of saved edits.
       Sobelow.Agent.Watch.close(watch)
       Sobelow.Verification.finish(task)
 

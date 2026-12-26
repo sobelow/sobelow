@@ -193,17 +193,21 @@ defmodule Sobelow.Parse.Flow.Eval do
   def eval(_, env, _, st), do: {Value.unknown(), env, st}
 
   defp map_fields(fields, base, env, ctx, st) do
-    Enum.reduce(fields, {base, env, st}, fn
+    Enum.reduce_while(fields, {base, env, st}, fn
+      _, {[], _, _} = stop ->
+        {:halt, stop}
+
       {key, expr}, {acc, merged, state} when is_atom(key) or is_binary(key) or is_number(key) ->
         {value, next, state} = eval(expr, env, ctx, state)
-        {Value.put(acc, key, value), Pattern.merge_writes(env, next, merged), state}
+        {:cont, {Value.put(acc, key, value), Pattern.merge_writes(env, next, merged), state}}
 
       {key, expr}, {_acc, merged, state} ->
-        {_, next, state} = arguments([key, expr], env, ctx, state)
-        {Value.unknown(), Pattern.merge_writes(env, next, merged), state}
+        {values, next, state} = arguments([key, expr], env, ctx, state)
+        value = if [] in values, do: [], else: Value.unknown()
+        {:cont, {value, Pattern.merge_writes(env, next, merged), state}}
 
       _, {_acc, merged, state} ->
-        {Value.unknown(), merged, state}
+        {:cont, {Value.unknown(), merged, state}}
     end)
   end
 
@@ -366,8 +370,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   end
 
   # Limit the legacy SARIF pass to its original set of modeled arguments.
-  defp sink_indexes(name) when name in [:query, :query!], do: [0, 1]
-  defp sink_indexes(:stream), do: [0, 1]
+  defp sink_indexes(name) when name in [:query, :query!, :stream], do: [0, 1]
   defp sink_indexes(:send_file), do: [2]
   defp sink_indexes(name), do: FileModule.path_indexes(name)
 
@@ -471,8 +474,7 @@ defmodule Sobelow.Parse.Flow.Eval do
   # function agrees. An unknown visit invalidates a previous literal summary.
   defp observe(acc, %{visibility: :defp, file: file}, node, index, values) do
     if Scan.next?() do
-      literal? =
-        values != [] and Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
+      literal? = Enum.all?(Choices.expand(values), &match?(%{[] => {:literal, _}}, &1))
 
       fixed(acc, file, index, node, literal?)
     else

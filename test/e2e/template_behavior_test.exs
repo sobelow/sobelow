@@ -7,10 +7,7 @@ defmodule Sobelow.TemplateBehaviorTest do
       <div title=" phx-no-curly-interpolation ">{raw(@user_input)}</div>
       """)
 
-    assert [%{"line" => 1}] =
-             scan("basic")
-             |> findings_for("XSS.Raw")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert [%{"line" => 1}] = in_file(scan("basic"), "XSS.Raw", path)
   end
 
   test "inline HEEx uses the aliases in scope at each sigil" do
@@ -27,9 +24,7 @@ defmodule Sobelow.TemplateBehaviorTest do
       end
       ''')
 
-    assert scan("basic")
-           |> findings_for("XSS.Raw")
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert in_file(scan("basic"), "XSS.Raw", path)
            |> Enum.map(& &1["line"]) == [3, 8]
   end
 
@@ -42,9 +37,7 @@ defmodule Sobelow.TemplateBehaviorTest do
       <script><%= raw @script %></script>
       """)
 
-    assert scan("basic")
-           |> findings_for("XSS.Raw")
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert in_file(scan("basic"), "XSS.Raw", path)
            |> Enum.map(& &1["line"]) == [3, 4]
   end
 
@@ -55,9 +48,7 @@ defmodule Sobelow.TemplateBehaviorTest do
       <span>{@qualified |> Phoenix.HTML.raw()}</span>
       """)
 
-    assert scan("basic")
-           |> findings_for("XSS.Raw")
-           |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert in_file(scan("basic"), "XSS.Raw", path)
            |> Enum.map(&{&1["line"], &1["variable"]}) == [{1, "@bare"}, {2, "@qualified"}]
   end
 
@@ -70,10 +61,7 @@ defmodule Sobelow.TemplateBehaviorTest do
       end
       ''')
 
-    assert [%{"line" => 3, "variable" => "@input"}] =
-             scan("basic")
-             |> findings_for("XSS.Raw")
-             |> Enum.filter(&String.ends_with?(&1["file"], path))
+    assert [%{"line" => 3, "variable" => "@input"}] = in_file(scan("basic"), "XSS.Raw", path)
   end
 
   for format <- ["json", "txt", "compact", "flycheck", "quiet"] do
@@ -100,8 +88,37 @@ defmodule Sobelow.TemplateBehaviorTest do
       assert [%Sobelow.Finding{vuln_variable: "@message", vuln_line_no: 4}] =
                Enum.filter(findings, &String.ends_with?(&1.filename, path))
 
-      assert stdout != ""
+      assert_rendered_assign(unquote(format), stdout, path)
     end
+  end
+
+  defp assert_rendered_assign("json", stdout, path) do
+    medium = Jason.decode!(stdout)["findings"]["medium_confidence"]
+
+    assert [%{"type" => "XSS.Raw: XSS", "line" => 4, "variable" => "@message"}] =
+             Enum.filter(medium, &(&1["file"] == path))
+  end
+
+  defp assert_rendered_assign("txt", stdout, path) do
+    assert stdout =~
+             "XSS.Raw: XSS - Medium Confidence#{IO.ANSI.reset()}\nFile: #{path}\nLine: 4\n"
+  end
+
+  defp assert_rendered_assign("compact", stdout, path) do
+    assert "#{IO.ANSI.yellow()}[+]#{IO.ANSI.reset()} XSS.Raw: XSS - #{path}:4" in String.split(
+             stdout,
+             "\n"
+           )
+  end
+
+  defp assert_rendered_assign("flycheck", stdout, path) do
+    assert "#{path}:4: XSS.Raw: XSS" in String.split(stdout, "\n")
+  end
+
+  defp assert_rendered_assign("quiet", stdout, _path) do
+    total = Sobelow.FindingLog.log() |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
+    assert total == 12
+    assert stdout =~ "Sobelow: #{total} findings found."
   end
 
   test "dynamic template names remain nonfatal and medium thresholds retain high findings" do
@@ -113,11 +130,28 @@ defmodule Sobelow.TemplateBehaviorTest do
     """)
 
     report = scan("basic", threshold: :medium)
-    assert findings(report) != []
+
+    assert [%{"line" => 5, "confidence" => "high"}] =
+             in_file(report, "Traversal.SendFile", "page_controller.ex")
+
+    assert [%{"confidence" => "medium"}] =
+             in_file(report, "Config.HSTS", "config/prod.secret.exs")
+
     refute Enum.any?(findings(report), &(&1["confidence"] == "low"))
   end
 
   test "ignoring the XSS category skips direct and template findings" do
+    path =
+      temp_fixture_file("basic", "lib/direct.ex", """
+      defmodule Direct do
+        def render(input), do: Phoenix.HTML.raw(input)
+      end
+      """)
+
+    before = scan("basic")
+    assert [%{"line" => 2}] = in_file(before, "XSS.Raw", path)
+    assert [%{"line" => 2}] = in_file(before, "XSS.Raw", "page_html/index.html.heex")
+
     report = scan("basic", ignored: ["XSS"])
     refute Enum.any?(finding_modules(report), &String.starts_with?(&1, "XSS."))
     assert findings_for(report, "Traversal.SendFile") != []
@@ -139,7 +173,7 @@ defmodule Sobelow.TemplateBehaviorTest do
     timestamp = DateTime.utc_now() |> DateTime.to_unix()
     File.write!(Sobelow.version_check_file(), "sobelow-#{timestamp}")
     {stdout, stderr} = scan_io("basic", private: false)
-    assert Jason.decode!(stdout)["total_findings"] > 0
+    assert Jason.decode!(stdout)["total_findings"] === 10
     refute stderr =~ "Checking Sobelow version"
   end
 end

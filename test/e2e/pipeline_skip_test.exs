@@ -10,7 +10,16 @@ defmodule Sobelow.PipelineSkipTest do
 
   @router_path "lib/basic_web/router.ex"
 
-  defp router(skip_comment) do
+  @scope """
+
+    scope "/", BasicWeb do
+      pipe_through(:browser)
+
+      get("/", PageController, :index)
+    end
+  """
+
+  defp router(skip_comment, tail \\ @scope) do
     """
     defmodule BasicWeb.Router do
       use BasicWeb, :router
@@ -20,14 +29,38 @@ defmodule Sobelow.PipelineSkipTest do
         plug(:accepts, ["html"])
         plug(:fetch_session)
       end
+    #{tail}end
+    """
+  end
 
-      scope "/", BasicWeb do
-        pipe_through(:browser)
+  defp pipeline_checks(comment, skip \\ true) do
+    temp_fixture_file("basic", @router_path, router(comment))
+    finding_modules(scan("basic", skip: skip))
+  end
 
-        get("/", PageController, :index)
+  defp download_router(position) do
+    directive = ~s|# sobelow_skip ["Traversal.SendFile"]\n  |
+
+    {pipeline, function} =
+      case position do
+        :pipeline -> {directive, ""}
+        :function -> {"", directive}
+      end
+
+    temp_fixture_file("basic", @router_path, """
+    defmodule BasicWeb.Router do
+      use BasicWeb, :router
+
+      #{pipeline}pipeline :browser do
+        plug(:accepts, ["html"])
+        plug(:fetch_session)
+      end
+
+      #{function}def download(conn, %{"path" => path}) do
+        send_file(conn, 200, path)
       end
     end
-    """
+    """)
   end
 
   test "the unmodified router reports CSRF and Headers under --skip" do
@@ -38,86 +71,46 @@ defmodule Sobelow.PipelineSkipTest do
   end
 
   test "a pipeline skip comment suppresses only the listed checks" do
-    temp_fixture_file("basic", @router_path, router(~s(# sobelow_skip ["Config.CSRF"])))
-
-    mods = finding_modules(scan("basic", skip: true))
+    mods = pipeline_checks(~s(# sobelow_skip ["Config.CSRF"]))
 
     refute "Config.CSRF" in mods
     assert "Config.Headers" in mods
   end
 
   test "a pipeline skip comment can list several checks" do
-    temp_fixture_file(
-      "basic",
-      @router_path,
-      router(~s(# sobelow_skip ["Config.CSRF", "Config.Headers"]))
-    )
-
-    mods = finding_modules(scan("basic", skip: true))
+    mods = pipeline_checks(~s(# sobelow_skip ["Config.CSRF", "Config.Headers"]))
 
     refute "Config.CSRF" in mods
     refute "Config.Headers" in mods
   end
 
   test "the parent `Config` module suppresses every Config check on the pipeline" do
-    temp_fixture_file("basic", @router_path, router(~s(# sobelow_skip ["Config"])))
-
-    mods = finding_modules(scan("basic", skip: true))
+    mods = pipeline_checks(~s(# sobelow_skip ["Config"]))
 
     refute "Config.CSRF" in mods
     refute "Config.Headers" in mods
   end
 
   test "a pipeline skip comment is ignored without --skip" do
-    temp_fixture_file(
-      "basic",
-      @router_path,
-      router(~s(# sobelow_skip ["Config.CSRF", "Config.Headers"]))
-    )
-
-    mods = finding_modules(scan("basic", skip: false))
+    mods = pipeline_checks(~s(# sobelow_skip ["Config.CSRF", "Config.Headers"]), false)
 
     assert "Config.CSRF" in mods
     assert "Config.Headers" in mods
   end
 
   test "a function annotation between a skip and a pipeline breaks the association" do
-    temp_fixture_file(
-      "basic",
-      @router_path,
-      router("# sobelow_skip [\"Config.CSRF\"]\n  @doc false")
-    )
-
-    assert "Config.CSRF" in finding_modules(scan("basic", skip: true))
+    assert "Config.CSRF" in pipeline_checks(~s|# sobelow_skip ["Config.CSRF"]\n  @doc false|)
   end
 
   test "an unrelated check listed on a pipeline does not suppress the pipeline" do
-    temp_fixture_file("basic", @router_path, router(~s(# sobelow_skip ["XSS.Raw"])))
-
-    mods = finding_modules(scan("basic", skip: true))
+    mods = pipeline_checks(~s(# sobelow_skip ["XSS.Raw"]))
 
     assert "Config.CSRF" in mods
     assert "Config.Headers" in mods
   end
 
   test "a pipeline skip does not leak onto the next function in the router" do
-    router = """
-    defmodule BasicWeb.Router do
-      use BasicWeb, :router
-
-      # sobelow_skip ["Traversal.SendFile"]
-      pipeline :browser do
-        plug(:accepts, ["html"])
-        plug(:fetch_session)
-      end
-
-      def download(conn, %{"path" => path}) do
-        send_file(conn, 200, path)
-      end
-    end
-    """
-
-    temp_fixture_file("basic", @router_path, router)
+    download_router(:pipeline)
 
     assert router_finding?(scan("basic", skip: true), "Traversal.SendFile"),
            "the skip belonged to the pipeline, so `download/2` must still be scanned"
@@ -158,42 +151,13 @@ defmodule Sobelow.PipelineSkipTest do
   # `@sobelow_skip` attribute is still the statement immediately before the
   # pipeline. Worth pinning: routers are often written this way.
   test "a blank line between the comment and the pipeline does not break the association" do
-    router = """
-    defmodule BasicWeb.Router do
-      use BasicWeb, :router
-
-      # sobelow_skip ["Config.CSRF"]
-
-      pipeline :browser do
-        plug(:accepts, ["html"])
-        plug(:fetch_session)
-      end
-    end
-    """
-
-    temp_fixture_file("basic", @router_path, router)
+    temp_fixture_file("basic", @router_path, router(~s|# sobelow_skip ["Config.CSRF"]\n|, ""))
 
     refute "Config.CSRF" in finding_modules(scan("basic", skip: true))
   end
 
   test "a function-level skip in the router still works" do
-    router = """
-    defmodule BasicWeb.Router do
-      use BasicWeb, :router
-
-      pipeline :browser do
-        plug(:accepts, ["html"])
-        plug(:fetch_session)
-      end
-
-      # sobelow_skip ["Traversal.SendFile"]
-      def download(conn, %{"path" => path}) do
-        send_file(conn, 200, path)
-      end
-    end
-    """
-
-    temp_fixture_file("basic", @router_path, router)
+    download_router(:function)
 
     refute router_finding?(scan("basic", skip: true), "Traversal.SendFile")
   end
@@ -213,33 +177,20 @@ defmodule Sobelow.PipelineSkipTest do
           {"a trailing comma", ~S(# sobelow_skip ["Config.CSRF",])}
         ] do
       test "is tolerated: #{name}" do
-        temp_fixture_file("basic", @router_path, router(unquote(comment)))
-
-        refute "Config.CSRF" in finding_modules(scan("basic", skip: true))
+        refute "Config.CSRF" in pipeline_checks(unquote(comment))
       end
     end
   end
 
   describe "a skip comment that cannot be read" do
-    test "warns naming the file and line, rather than being ignored in silence" do
+    test "a single-quoted directive warns once at its location and leaves the finding visible" do
       temp_fixture_file("basic", @router_path, router(~S(# sobelow_skip ['Config.CSRF'])))
 
-      {_stdout, stderr} = scan_io("basic", skip: true)
+      {stdout, stderr} = scan_io("basic", skip: true)
 
       assert stderr =~ "#{@router_path}:4: could not read this `# sobelow_skip` comment"
       assert stderr =~ ~S(# sobelow_skip ["Config.CSRF"])
-    end
-
-    test "still reports the finding it failed to suppress" do
-      temp_fixture_file("basic", @router_path, router(~S(# sobelow_skip ['Config.CSRF'])))
-
-      assert "Config.CSRF" in finding_modules(scan("basic", skip: true))
-    end
-
-    test "warns once, not once per read of the file" do
-      temp_fixture_file("basic", @router_path, router(~S(# sobelow_skip ['Config.CSRF'])))
-
-      {_stdout, stderr} = scan_io("basic", skip: true)
+      assert "Config.CSRF" in finding_modules(Jason.decode!(stdout))
 
       warnings =
         stderr
@@ -250,21 +201,8 @@ defmodule Sobelow.PipelineSkipTest do
     end
 
     test "covers a list broken across several comment lines" do
-      router = """
-      defmodule BasicWeb.Router do
-        use BasicWeb, :router
-
-        # sobelow_skip [
-        #   "Config.CSRF"
-        # ]
-        pipeline :browser do
-          plug(:accepts, ["html"])
-          plug(:fetch_session)
-        end
-      end
-      """
-
-      temp_fixture_file("basic", @router_path, router)
+      comment = ~s|# sobelow_skip [\n  #   "Config.CSRF"\n  # ]|
+      temp_fixture_file("basic", @router_path, router(comment, ""))
 
       {_stdout, stderr} = scan_io("basic", skip: true)
 
@@ -281,8 +219,6 @@ defmodule Sobelow.PipelineSkipTest do
       refute stderr =~ "could not read"
     end
 
-    # Without `--skip` nothing is rewritten, so every valid comment would look
-    # unrecognised.
     test "without --skip, where skip comments are not read at all" do
       temp_fixture_file("basic", @router_path, router(~S(# sobelow_skip ['Config.CSRF'])))
 
@@ -291,25 +227,17 @@ defmodule Sobelow.PipelineSkipTest do
       refute stderr =~ "could not read"
     end
 
-    # Requiring the bracket is what keeps prose out of it.
-    test "for prose that merely mentions the marker" do
-      router = """
-      defmodule BasicWeb.Router do
-        use BasicWeb, :router
+    for comment <- [
+          "# Suppress a check on a pipeline with a # sobelow_skip comment.",
+          "# sobelow_skip is a marker."
+        ] do
+      test "for prose without a directive list: #{comment}" do
+        temp_fixture_file("basic", @router_path, router(unquote(comment), ""))
+        {stdout, stderr} = scan_io("basic", skip: true)
 
-        # Suppress a check on a pipeline with a # sobelow_skip comment.
-        pipeline :browser do
-          plug(:accepts, ["html"])
-          plug(:fetch_session)
-        end
+        refute stderr =~ "could not read"
+        assert "Config.CSRF" in finding_modules(Jason.decode!(stdout))
       end
-      """
-
-      temp_fixture_file("basic", @router_path, router)
-
-      {_stdout, stderr} = scan_io("basic", skip: true)
-
-      refute stderr =~ "could not read"
     end
   end
 

@@ -98,44 +98,16 @@ defmodule SobelowTest.E2E.RegressionTest do
     assert [_] = findings_for(report, "Config.Headers")
   end
 
-  describe "Config.Secrets with values that are not plain string literals" do
-    test "heredoc and escaped-quote secrets are reported instead of crashing the scan" do
-      report = scan("secrets")
+  test "Config.Secrets uses the literal line when available and the config line otherwise" do
+    locations =
+      scan("secrets")
+      |> findings_for("Config.Secrets")
+      |> Enum.map(&{&1["key"], &1["line"]})
+      |> Enum.sort()
 
-      keys =
-        report
-        |> findings_for("Config.Secrets")
-        |> Enum.map(& &1["key"])
-        |> Enum.sort()
-
-      assert keys == ["password", "secret_key_base", "signing_secret"]
-    end
-
-    test "falls back to the config line when the secret's own line cannot be located" do
-      report = scan("secrets")
-
-      by_key =
-        report
-        |> findings_for("Config.Secrets")
-        |> Map.new(&{&1["key"], &1["line"]})
-
-      # Heredoc: unmatchable by literal substitution, so we report the `config` line.
-      assert by_key["signing_secret"] == 5
-      # Escaped quote: likewise.
-      assert by_key["password"] == 11
-    end
-
-    test "reports the secret's own line when the config spans multiple lines" do
-      report = scan("secrets")
-
-      by_key =
-        report
-        |> findings_for("Config.Secrets")
-        |> Map.new(&{&1["key"], &1["line"]})
-
-      # The `config` call starts on line 15; the secret itself is on line 16.
-      assert by_key["secret_key_base"] == 16
-    end
+    # The escaped quote and heredoc cannot be located by literal substitution.
+    # The plain secret is on line 16, one line after its config call.
+    assert locations == [{"password", 11}, {"secret_key_base", 16}, {"signing_secret", 5}]
   end
 
   describe "unparseable sources" do
@@ -215,16 +187,10 @@ defmodule SobelowTest.E2E.RegressionTest do
   end
 
   describe "version check cache" do
-    setup do
-      dir =
-        Path.join(
-          System.tmp_dir!(),
-          "sobelow-version-check-#{System.unique_integer([:positive])}"
-        )
+    @describetag :tmp_dir
 
-      File.mkdir_p!(dir)
+    setup %{tmp_dir: dir} do
       on_exit(fn -> File.rm_rf!(dir) end)
-
       {:ok, dir: dir}
     end
 
@@ -259,16 +225,17 @@ defmodule SobelowTest.E2E.RegressionTest do
   end
 
   describe "SOBELOW_HOME" do
+    setup do
+      Sobelow.TestEnv.unset("SOBELOW_HOME")
+    end
+
     test "is treated as the directory holding the cache file" do
       System.put_env("SOBELOW_HOME", "/tmp/sobelow-home-test")
-      on_exit(fn -> System.delete_env("SOBELOW_HOME") end)
 
       assert Sobelow.version_check_file() == "/tmp/sobelow-home-test/sobelow-vsn-check"
     end
 
     test "defaults to ~/.sobelow when unset" do
-      System.delete_env("SOBELOW_HOME")
-
       assert Sobelow.version_check_file() ==
                Path.join(Path.expand("~/.sobelow"), "sobelow-vsn-check")
     end

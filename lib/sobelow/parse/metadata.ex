@@ -17,12 +17,14 @@ defmodule Sobelow.Parse.Metadata do
 
   @doc "Collect definitions, imports, uses and attributes from a path or quoted source."
   @spec get_meta_funs(Macro.t()) :: metadata()
-  def get_meta_funs(filepath) when is_binary(filepath) do
-    ast = Source.ast(filepath)
-    get_meta_funs(ast)
-  end
+  def get_meta_funs(filepath) when is_binary(filepath),
+    do: get_meta_funs_from_ast(Source.ast(filepath))
 
-  def get_meta_funs(ast) do
+  def get_meta_funs(ast), do: get_meta_funs_from_ast(ast)
+
+  @doc "Collect declarations from a parsed AST, including a standalone string literal."
+  @spec get_meta_funs_from_ast(Macro.t() | {}) :: metadata()
+  def get_meta_funs_from_ast(ast) do
     init_acc = %{def_funs: [], use_funs: [], import_funs: [], module_attrs: []}
     {_, acc} = Macro.traverse(ast, init_acc, &collect/2, &leave/2)
 
@@ -69,7 +71,7 @@ defmodule Sobelow.Parse.Metadata do
 
     case modules do
       [] ->
-        [get_meta_funs(ast)]
+        [get_meta_funs_from_ast(ast)]
 
       bodies ->
         bodies
@@ -79,7 +81,7 @@ defmodule Sobelow.Parse.Metadata do
           |> Macro.prewalk(fn node ->
             if match?({:ok, _}, module_body(node)), do: {}, else: node
           end)
-          |> get_meta_funs()
+          |> get_meta_funs_from_ast()
         end)
     end
   end
@@ -249,24 +251,9 @@ defmodule Sobelow.Parse.Metadata do
   @doc "Map definitions to the checks skipped by their own directives."
   @spec function_skips(Macro.t()) :: %{optional({:def | :defp, keyword()}) => [String.t()]}
   def function_skips(ast) do
-    if Sobelow.get_env(:skip) do
-      {_, skips} =
-        Macro.prewalk(ast, %{}, fn
-          {:__block__, _, statements} = node, skips ->
-            {node,
-             Enum.reduce(associate_skips(statements, @function_kinds), skips, fn
-               {definition, checks, _attrs}, acc ->
-                 Map.put(acc, definition_key(definition), checks)
-             end)}
-
-          node, skips ->
-            {node, skips}
-        end)
-
-      skips
-    else
-      %{}
-    end
+    Map.new(skip_associations(ast, @function_kinds), fn {definition, checks, _attrs} ->
+      {definition_key(definition), checks}
+    end)
   end
 
   defp skip_attr?({:@, _, [{:sobelow_skip, _, _}]}), do: true
@@ -295,20 +282,23 @@ defmodule Sobelow.Parse.Metadata do
 
   # `Source.ast/1` only rewrites skip comments into attributes under `--skip`, so
   # without it there is nothing to associate and the walk can be skipped entirely.
-  defp skip_associations(ast) do
+  @spec skip_associations(Macro.t(), [atom()]) :: [{Macro.t(), [String.t()], [Macro.t()]}]
+  defp skip_associations(ast, targets \\ [:pipeline]) do
     if Sobelow.get_env(:skip) do
-      {_, acc} = Macro.prewalk(ast, [], &collect_skip_associations/2)
-      acc
+      {_, batches} =
+        Macro.prewalk(ast, [], fn
+          {:__block__, _, statements} = node, acc when is_list(statements) ->
+            {node, [associate_skips(statements, targets) | acc]}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      batches |> Enum.reverse() |> Enum.concat()
     else
       []
     end
   end
-
-  defp collect_skip_associations({:__block__, _, stmts} = ast, acc) when is_list(stmts) do
-    {ast, acc ++ associate_skips(stmts, [:pipeline])}
-  end
-
-  defp collect_skip_associations(ast, acc), do: {ast, acc}
 
   # A pending skip stays within its block. Function annotations may intervene
   # before a definition, while pipeline skips require an adjacent directive.
@@ -375,15 +365,10 @@ defmodule Sobelow.Parse.Metadata do
     end
   end
 
-  def get_meta_funs({:def, _, nil} = ast, acc), do: {ast, acc}
-  def get_meta_funs({:defp, _, nil} = ast, acc), do: {ast, acc}
   def get_meta_funs({:@, _, [{_, _, nil}]} = ast, acc), do: {ast, acc}
 
-  def get_meta_funs({:def, _, _} = ast, acc) do
-    {ast, Map.update!(acc, :def_funs, &[ast | &1])}
-  end
-
-  def get_meta_funs({:defp, _, _} = ast, acc) do
+  def get_meta_funs({kind, _, args} = ast, acc)
+      when kind in @function_kinds and not is_nil(args) do
     {ast, Map.update!(acc, :def_funs, &[ast | &1])}
   end
 

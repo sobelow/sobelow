@@ -5,6 +5,7 @@ defmodule Qualify do
   alias Sobelow.Parse.UncheckedTerms.Limits
 
   @switches [root: :string, workspace: :boolean, timeout_ms: :integer, max_cache_bytes: :integer]
+  @summary_keys [:decision, :reasons, :diagnostics, :coverage, :analysis_limits]
   @stats ~w(cache_bytes files_reused checks_reused checks_run checks_only_files evictions unchanged_inputs etf_entries etf_candidates etf_fallbacks)a
 
   def run(args) do
@@ -15,35 +16,20 @@ defmodule Qualify do
       session = Agent.new(task, max_cache_bytes: budget)
       {first, _} = Agent.call(session, "sobelow_scan", %{"scan" => "start", "limit" => 1})
 
-      emit(%{
-        coverage: first.coverage,
-        files: first.files,
-        diagnostics: first.diagnostics,
-        ci_exit: first.ci_exit
-      })
+      emit(Map.new([:coverage, :files, :diagnostics, :ci_exit], &{&1, Map.fetch!(first, &1)}))
 
       {cold, session} = feedback(session, first, :cold, budget)
       {warm, _} = feedback(session, first, :warm, budget)
       result = measured(:finish, fn -> Verification.finish(task) end)
       final = measured(:confirm, fn -> Verification.confirm(task, result) end)
-      summary = Verification.summary(final)
-      emit(Map.take(summary, [:decision, :reasons, :diagnostics, :coverage, :analysis_limits]))
+      emit(Map.take(Verification.summary(final), @summary_keys))
 
       if cold and warm and final.decision == :pass and final.ci_exit == first.ci_exit,
         do: 0,
         else: 2
     else
       {:error, result} ->
-        emit(
-          Map.take(Verification.summary(result), [
-            :decision,
-            :reasons,
-            :diagnostics,
-            :coverage,
-            :analysis_limits
-          ])
-        )
-
+        emit(Map.take(Verification.summary(result), @summary_keys))
         2
 
       _ ->

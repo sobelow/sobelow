@@ -180,19 +180,24 @@ defmodule Sobelow.CutoverTest do
     alias_path = Path.join(root, "linked")
     File.ln_s!(skips, alias_path)
 
-    for args <- [
-          ~w(--clear-skip --mark-skip-all),
-          ~w(--clear-skip --workspace),
-          ~w(--mark-skip-all --baseline review.json),
-          ~w(--mark-skip-all --write-baseline review.json),
-          ~w(--save-config --diff previous),
-          ~w(--diff previous --out result.json),
-          ~w(--write-baseline .sobelow-skips --baseline-owner team --baseline-reason check),
-          ["--out", config],
-          ["--out", alias_path],
-          ["--out", skips]
+    single_action = ~r/Choose a single action/
+    single_project = ~r/Edit \.sobelow-skips one project at a time/
+    reserved = ~r/Reserve \.sobelow-conf and \.sobelow-skips/
+
+    for {args, message} <- [
+          {~w(--clear-skip --mark-skip-all), single_action},
+          {~w(--clear-skip --workspace), single_project},
+          {~w(--mark-skip-all --baseline review.json), single_project},
+          {~w(--mark-skip-all --write-baseline review.json), single_action},
+          {~w(--save-config --diff previous), single_action},
+          {~w(--diff previous --out result.json), ~r/Choose either --diff or --out/},
+          {~w(--write-baseline .sobelow-skips --baseline-owner team --baseline-reason check),
+           reserved},
+          {["--out", config], reserved},
+          {["--out", alias_path], reserved},
+          {["--out", skips], reserved}
         ] do
-      assert_raise Mix.Error, fn -> cli(root, "next", args) end
+      assert_raise Mix.Error, message, fn -> cli(root, "next", args) end
     end
 
     assert File.read!(config) == "[private: true]"

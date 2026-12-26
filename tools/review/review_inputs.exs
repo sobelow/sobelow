@@ -13,10 +13,14 @@ defmodule Sobelow.Tools.ReviewInputs do
 
   def states, do: @states
 
+  @doc "Hash the exact review bytes used by a scan."
+  @spec baseline_digest(binary()) :: String.t()
+  def baseline_digest(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+
   def compare(baseline, base, head) do
     %{"version" => 2, "entries" => entries} = Jason.decode!(baseline)
     trusted = index!(entries)
-    digest = :crypto.hash(:sha256, baseline) |> Base.encode16(case: :lower)
+    digest = baseline_digest(baseline)
 
     before = snapshot!(base, trusted, digest)
     current = snapshot!(head, trusted, digest)

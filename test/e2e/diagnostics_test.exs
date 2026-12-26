@@ -87,7 +87,8 @@ defmodule Sobelow.DiagnosticsTest do
   test "delimited EEx with incomplete Elixir is diagnosed without aborting" do
     temp_fixture_file("basic", "lib/broken.html.eex", "<%= (1 %>")
     {stdout, stderr} = scan_io("basic", summary: true)
-    assert Jason.decode!(stdout)["total_findings"] > 0
+    assert %{"total_findings" => count} = Jason.decode!(stdout)
+    assert is_integer(count) and count > 0
     assert stderr =~ "broken.html.eex"
     assert stderr =~ "unparseable: 1, pending: 0"
   end
@@ -97,7 +98,8 @@ defmodule Sobelow.DiagnosticsTest do
     File.chmod!(path, 0o000)
     on_exit(fn -> File.chmod(path, 0o600) end)
     {stdout, stderr} = scan_io("basic", summary: true)
-    assert Jason.decode!(stdout)["total_findings"] > 0
+    assert %{"total_findings" => count} = Jason.decode!(stdout)
+    assert is_integer(count) and count > 0
     assert stderr =~ "unreadable: 1"
     assert length(Regex.scan(~r/Could not read .*unreadable.ex/, stderr)) == 1
   end

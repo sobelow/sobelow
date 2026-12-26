@@ -56,31 +56,20 @@ defmodule Sobelow.Traversal.FileModule do
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low
 
-    first =
-      Enum.flat_map(@file_funcs ++ @double_file_funcs, fn file_func ->
-        "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
-        |> Finding.init(meta_file.filename, confidence)
-        |> Finding.multi_from_def(
-          fun,
-          parse_def(fun, file_func),
-          Flow.for_argument(meta_file, 0),
-          0
-        )
-      end)
+    passes = [
+      {0, @file_funcs ++ @double_file_funcs, &parse_def/2},
+      {1, @double_file_funcs, &parse_second_def/2}
+    ]
 
-    second =
-      Enum.flat_map(@double_file_funcs, fn file_func ->
-        "Traversal.FileModule: Directory Traversal in `File.#{file_func}`"
-        |> Finding.init(meta_file.filename, confidence)
-        |> Finding.multi_from_def(
-          fun,
-          parse_second_def(fun, file_func),
-          Flow.for_argument(meta_file, 1),
-          1
-        )
-      end)
+    Enum.flat_map(passes, fn {index, names, parse} ->
+      flows = Flow.for_argument(meta_file, index)
 
-    first ++ second
+      Enum.flat_map(names, fn name ->
+        "Traversal.FileModule: Directory Traversal in `File.#{name}`"
+        |> Finding.init(meta_file.filename, confidence)
+        |> Finding.multi_from_def(fun, parse.(fun, name), flows, index)
+      end)
+    end)
   end
 
   @doc "Find dynamic paths in the first argument of the selected file operation."

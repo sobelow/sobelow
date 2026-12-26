@@ -11,7 +11,8 @@ defmodule Sobelow.Report do
 
   `snapshot` and `incremental` are optional caller-owned caches. Renderers
   omit both. Only complete reports can carry a `Sobelow.Incremental` cache.
-  `stats` distinguishes checks that ran from checks reused after validation.
+  `stats` distinguishes successful checks (`:checks_run`), failed invocations
+  (`:checks_failed`) and checks reused after validation (`:checks_reused`).
   """
 
   alias Sobelow.{Baseline, Comparison, Identity, Scan}
@@ -226,10 +227,11 @@ defmodule Sobelow.Report do
       )
 
     checks = Map.get(stats, :checks_run, 0) + Map.get(stats, :checks_reused, 0)
-    rule_failed = Enum.any?(coverage.diagnostics, &Map.has_key?(&1, :rule_id))
+    failures = Map.get(stats, :checks_failed, 0)
 
     cond do
-      incomplete and (coverage.counts.scanned == 0 or (checks == 0 and rule_failed)) -> :failed
+      checks == 0 and failures > 0 -> :failed
+      incomplete and coverage.counts.scanned == 0 -> :failed
       incomplete -> :partial
       checks == 0 or coverage.counts.scanned == 0 -> :empty
       true -> :complete

@@ -264,20 +264,25 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp tracked_values?(values), do: Enum.any?(values, &tracked_value?/1)
 
-  defp tracked_value?(@request), do: true
-  defp tracked_value?(@conn), do: true
-  defp tracked_value?({:decoded, _, _, _}), do: true
-  defp tracked_value?({:field, value}), do: tracked_value?(value)
-  defp tracked_value?({:parts, values}), do: Enum.any?(values, &tracked_value?/1)
-  defp tracked_value?({:alternatives, values}), do: Enum.any?(values, &tracked_value?/1)
+  defp tracked_value?(value), do: contains_input?(value, :include_decoded)
+  defp request_value?(value), do: contains_input?(value, :request_only)
 
-  defp tracked_value?({:map, fields}),
-    do: Enum.any?(fields, fn {_, value} -> tracked_value?(value) end)
+  @spec contains_input?(term(), :request_only | :include_decoded) :: boolean()
+  defp contains_input?(@request, _), do: true
+  defp contains_input?(@conn, _), do: true
+  defp contains_input?({:decoded, _, _, _}, mode), do: mode == :include_decoded
+  defp contains_input?({:field, value}, mode), do: contains_input?(value, mode)
 
-  defp tracked_value?({:map_update, original, fields}),
-    do: tracked_value?(original) or tracked_value?({:map, fields})
+  defp contains_input?({kind, values}, mode) when kind in [:parts, :alternatives],
+    do: Enum.any?(values, &contains_input?(&1, mode))
 
-  defp tracked_value?(_), do: false
+  defp contains_input?({:map, fields}, mode),
+    do: Enum.any?(fields, fn {_, value} -> contains_input?(value, mode) end)
+
+  defp contains_input?({:map_update, original, fields}, mode),
+    do: contains_input?(original, mode) or contains_input?({:map, fields}, mode)
+
+  defp contains_input?(_, _), do: false
 
   defp branches_available?(count, values) do
     case Limits.branches(count) do
@@ -326,16 +331,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
           result != nil,
           do: result
 
-    case results do
-      [] ->
-        nil
-
-      [{result, uses}] ->
-        {result, uses}
-
-      results ->
-        {alternatives(Enum.map(results, &elem(&1, 0))), Enum.flat_map(results, &elem(&1, 1))}
-    end
+    join_results(results)
   end
 
   defp project_call(_, _, _, _), do: nil
@@ -420,11 +416,16 @@ defmodule Sobelow.Parse.UncheckedTerms do
         end
       end)
 
-    case results do
-      [] -> nil
-      [result] -> result
-      many -> {alternatives(Enum.map(many, &elem(&1, 0))), Enum.flat_map(many, &elem(&1, 1))}
-    end
+    join_results(results)
+  end
+
+  @spec join_results([{term(), list()}]) :: {term(), list()} | nil
+  defp join_results([]), do: nil
+  defp join_results([result]), do: result
+
+  defp join_results(results) do
+    {values, uses} = Enum.unzip(results)
+    {alternatives(values), Enum.concat(uses)}
   end
 
   # Use a finite dispatch state. Rewrapping the same request in larger
@@ -482,20 +483,6 @@ defmodule Sobelow.Parse.UncheckedTerms do
     do: parts in [[:Conn], [:Plug, :Conn]]
 
   defp plug_conn?(_), do: false
-
-  defp request_value?(@request), do: true
-  defp request_value?(@conn), do: true
-  defp request_value?({:field, value}), do: request_value?(value)
-  defp request_value?({:parts, values}), do: Enum.any?(values, &request_value?/1)
-
-  defp request_value?({:map, fields}),
-    do: Enum.any?(fields, fn {_, value} -> request_value?(value) end)
-
-  defp request_value?({:map_update, original, fields}),
-    do: request_value?(original) or request_value?({:map, fields})
-
-  defp request_value?({:alternatives, values}), do: Enum.any?(values, &request_value?/1)
-  defp request_value?(_), do: false
 
   defp decoders(fun) do
     for {node, _, [_input, options]} <- Parse.calls_with_args(fun, @decoder),
@@ -847,12 +834,7 @@ defmodule Sobelow.Parse.UncheckedTerms do
 
   defp select_field(result, _key) when result == @request, do: @request
 
-  defp select_field({:map, fields}, key) do
-    case List.keyfind(Enum.reverse(fields), key, 0) do
-      {_, result} -> result
-      nil -> nil
-    end
-  end
+  defp select_field({:map, fields}, key), do: select_field({:map_update, nil, fields}, key)
 
   defp select_field({:map_update, original, fields}, key) do
     case List.keyfind(Enum.reverse(fields), key, 0) do

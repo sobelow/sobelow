@@ -67,7 +67,8 @@ defmodule Sobelow.SourceMemoryTest do
     end
     """
 
-    File.write!(Path.join(root, "lib/store.ex"), source)
+    path = Path.join(root, "lib/store.ex")
+    File.write!(path, source)
 
     Scan.with_scan(fn ->
       request = Request.new!(root: root, snapshot: true, router: :none)
@@ -79,10 +80,14 @@ defmodule Sobelow.SourceMemoryTest do
 
       # Compare terms from the same scan, independent of GC and VM heap sizes.
       assert :erlang.external_size(file) < :erlang.external_size(expanded)
-      assert :erlang.external_size(Snapshot.finish()) < :erlang.external_size(expanded)
+      snapshot = Snapshot.finish()
+      key = {:ast, path}
+      assert {_, %{^key => {_, stored}}} = snapshot
+      assert :erlang.external_size(snapshot) < :erlang.external_size(expanded)
 
       ast = Parse.ast(file.file_path)
       assert ast == Code.string_to_quoted!(source, columns: true)
+      assert {^ast, _, _} = Scan.Packed.read(stored)
 
       assert Lexical.index(file.file_path, ast).scopes ==
                Lexical.function_scopes(ast, project_modules: true)

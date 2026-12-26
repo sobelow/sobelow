@@ -2,6 +2,11 @@ defmodule Sobelow.HEExTest do
   use ExUnit.Case, async: true
   alias Sobelow.{HEEx, Parse}
 
+  @spec raw_calls(String.t(), Path.t(), pos_integer()) :: [Macro.t()]
+  defp raw_calls(source, file, line \\ 1) do
+    Parse.get_meta_template_fun(HEEx.ast(source, file, line)).raw
+  end
+
   for {kind, attribute} <- [
         {"double quoted", ~S|title=" phx-no-curly-interpolation "|},
         {"single quoted", ~S|title=' phx-no-curly-interpolation '|},
@@ -12,8 +17,7 @@ defmodule Sobelow.HEExTest do
       ] do
     test "#{kind} attribute content cannot disable body interpolation" do
       source = "<div #{unquote(attribute)}>{raw(@name)}</div>"
-      ast = HEEx.ast(source, "attribute.heex")
-      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert [raw] = raw_calls(source, "attribute.heex")
       assert Parse.get_fun_line(raw) == 1
       assert Parse.get_fun_column(raw) == String.length("<div #{unquote(attribute)}>{") + 1
     end
@@ -25,12 +29,7 @@ defmodule Sobelow.HEExTest do
     </div>
     <div title={" phx-no-curly-interpolation "}>{raw(@enabled)}</div>|
 
-    assert [raw] =
-             source
-             |> HEEx.ast("attribute.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "attribute.heex")
     assert Parse.get_fun_line(raw) == 4
   end
 
@@ -42,12 +41,7 @@ defmodule Sobelow.HEExTest do
     </section>
     <span>{raw(@enabled)}</span>|
 
-    assert [raw] =
-             source
-             |> HEEx.ast("attribute.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "attribute.heex")
     assert Parse.get_fun_line(raw) == 6
   end
 
@@ -67,21 +61,77 @@ defmodule Sobelow.HEExTest do
              [{7, 22}, {7, 42}, {8, 11}]
   end
 
+  test "inline sigils without line metadata begin on line one" do
+    for {meta, columns} <- [
+          {[], [2, 2]},
+          {[column: 2], [2, 6]},
+          {[delimiter: "\"\"\""], [5, 5]}
+        ] do
+      source = "{raw(@first)}\n{raw(@second)}"
+      ast = {:sigil_H, meta, [{:<<>>, [indentation: 3], [source]}, []]}
+      raw = Parse.get_heex_raw_funs(ast)
+      assert Enum.map(raw, &Parse.get_fun_line/1) == [2, 1]
+      assert Enum.map(raw, &Parse.get_fun_column/1) == columns
+    end
+  end
+
+  test "grapheme columns agree in text, inside attributes, and after completed tags" do
+    for text <- ["cafe\u0301", "👩\u200D💻", "🇨🇦"],
+        prefix <- [
+          text,
+          "<p title=\"#{text}\" data=",
+          "<p title=\"#{text}\">",
+          "<%!-- #{text} {ignored} --%>",
+          "#{text}{1}#{text}<p title=\"#{text}\" data="
+        ] do
+      assert [raw] = raw_calls("first\r\n#{prefix}{raw(@name)}>", "text.heex", 5)
+      assert Parse.get_fun_line(raw) == 6
+      assert Parse.get_fun_column(raw) == String.length(prefix) + 2
+    end
+  end
+
+  test "multiline expressions preserve each parser's original columns for skip hashes" do
+    expressions = [
+      "raw(\n  @name\n)",
+      "Phoenix.HTML.\n  raw(@name)",
+      ~S/raw("""
+        #{@name}
+        """)/
+    ]
+
+    for expr <- expressions do
+      {:__block__, [], [_, actual]} = HEEx.ast("a\u0301{" <> expr <> "}", "sample.heex", 7)
+      opts = [file: "sample.heex", line: 7, columns: true]
+      original = Code.string_to_quoted!(expr, [column: 4] ++ opts)
+      display = Code.string_to_quoted!(expr, [column: 3] ++ opts)
+
+      assert HEEx.fingerprint_source(actual) == original
+
+      assert Macro.prewalk(actual, fn
+               {name, meta, args} when is_list(meta) ->
+                 {name, Keyword.delete(meta, :sobelow_heex_offset), args}
+
+               node ->
+                 node
+             end) == display
+    end
+  end
+
   test "HTML comments cannot disable interpolation after the comment" do
     source =
       "<!-- <div phx-no-curly-interpolation> {raw(@comment)} -->\n<span>{raw(@input)}</span>"
 
-    assert [raw] =
-             source
-             |> HEEx.ast("comment.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "comment.heex")
     assert Parse.get_fun_line(raw) == 2
     assert Parse.get_fun_column(raw) == 8
   end
 
   for tag <- ["script", "style"] do
+    test "an unterminated #{tag} leaves its remaining text uninterpreted" do
+      assert [raw] = raw_calls("{raw(@first)}<#{unquote(tag)}>{raw(@text)}", "text.heex")
+      assert Macro.to_string(raw) == "raw(@first)"
+    end
+
     test "#{tag} text cannot be interpreted as HTML attributes or closing ancestor tags" do
       source = """
       <div>
@@ -93,12 +143,7 @@ defmodule Sobelow.HEExTest do
       </div>
       """
 
-      assert [raw] =
-               source
-               |> HEEx.ast("text.heex")
-               |> Parse.get_meta_template_fun()
-               |> Map.fetch!(:raw)
-
+      assert [raw] = raw_calls(source, "text.heex")
       assert Parse.get_fun_line(raw) == 6
       assert Parse.get_fun_column(raw) == 10
     end
@@ -118,8 +163,13 @@ defmodule Sobelow.HEExTest do
         node, calls -> {node, calls}
       end)
 
-    assert length(calls) == 6000
-    assert Parse.get_fun_line(hd(calls)) == 3000
-    assert Parse.get_fun_line(List.last(calls)) == 1
+    expected = for line <- 1..3000, kind <- ["value", "body"], do: {line, "#{kind}#{line}"}
+
+    actual =
+      Enum.map(Enum.reverse(calls), fn {:raw, _, [{:@, _, [{name, _, nil}]}]} = call ->
+        {Parse.get_fun_line(call), Atom.to_string(name)}
+      end)
+
+    assert actual == expected
   end
 end

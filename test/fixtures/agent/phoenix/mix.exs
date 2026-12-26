@@ -5,7 +5,7 @@ defmodule Sample.MixProject do
     [
       app: :sample,
       version: "0.1.0",
-      elixir: "~> 1.15",
+      elixir: "~> 1.16",
       test_pattern: "*_cases.exs",
       test_load_filters: [~r/_cases[.]exs$/],
       deps: [{:phoenix, "~> 1.8.19"}]

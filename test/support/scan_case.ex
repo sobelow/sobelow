@@ -14,6 +14,7 @@ defmodule Sobelow.ScanCase do
   alias Sobelow.FindingLog
   alias Sobelow.Fingerprint
   alias Sobelow.MetaLog
+  alias Sobelow.TestEnv
 
   @state_processes [FindingLog, MetaLog, Fingerprint]
 
@@ -57,8 +58,8 @@ defmodule Sobelow.ScanCase do
     original_env = Application.get_all_env(:sobelow)
 
     on_exit(fn ->
-      stop_state_processes()
-      restore_env(original_env)
+      TestEnv.stop_collectors(@state_processes, 1_000)
+      TestEnv.reset_env(original_env)
     end)
 
     :ok
@@ -80,14 +81,21 @@ defmodule Sobelow.ScanCase do
   raw `{stdout, stderr}`, including its historical diagnostic wording.
   """
   def scan_io(fixture, opts \\ []) do
-    {report, settings, stdout, stderr} = scan_pair(fixture, opts)
-    assert_compatible(report, settings, stdout, stderr)
+    {_report, stdout, stderr} = scan_with_report(fixture, opts)
     {stdout, stderr}
   end
 
   @doc false
+  @spec scan_with_report(String.t(), keyword()) :: {Sobelow.Report.t(), String.t(), String.t()}
+  def scan_with_report(fixture, opts) do
+    {report, settings, stdout, stderr} = scan_pair(fixture, opts)
+    assert_compatible(report, settings, stdout, stderr)
+    {report, stdout, stderr}
+  end
+
+  @doc false
   def scan_pair(fixture, opts) do
-    stop_state_processes()
+    TestEnv.stop_collectors(@state_processes, 1_000)
     settings = @default_env |> Keyword.merge(opts) |> Keyword.put(:root, fixture_path(fixture))
 
     # Read the same inputs before the legacy invocation can write skips.
@@ -101,18 +109,47 @@ defmodule Sobelow.ScanCase do
         send(self(), {:stdout, stdout})
       end)
 
-    receive do
-      {:stdout, stdout} ->
-        {report, settings, stdout, stderr}
-    after
-      0 -> flunk("The fallback did not return its captured output")
-    end
+    assert_received {:stdout, stdout}, "The fallback did not return its captured output"
+    {report, settings, stdout, stderr}
   end
 
   @doc """
   Absolute-free path to a fixture app, relative to the project root.
   """
   def fixture_path(fixture), do: Path.join(@fixture_root, fixture)
+
+  @doc false
+  @spec fresh_basic_fixture() :: String.t()
+  def fresh_basic_fixture do
+    fixture = "basic-#{System.unique_integer([:positive])}"
+    root = fixture_path(fixture)
+    File.mkdir!(root)
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(root) end)
+
+    for entry <- ~w(mix.exs config lib) do
+      File.cp_r!(Path.join(fixture_path("basic"), entry), Path.join(root, entry))
+    end
+
+    fixture
+  end
+
+  @doc false
+  @spec basic_endpoint(String.t() | [String.t()]) :: Path.t()
+  def basic_endpoint(sockets \\ ~s|socket "/socket", BasicWeb.UserSocket, websocket: []|) do
+    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
+    defmodule BasicWeb.Endpoint do
+      use Phoenix.Endpoint, otp_app: :basic
+      #{Enum.join(List.wrap(sockets), "\n  ")}
+    end
+    """)
+  end
+
+  @doc false
+  @spec raw_show_template(String.t()) :: Path.t()
+  def raw_show_template(controller) do
+    path = "lib/basic_web/controllers/#{controller}_html/show.html.heex"
+    temp_fixture_file("basic", path, "{raw(@name)}")
+  end
 
   @doc """
   All findings in a report, flattened across confidence levels, each tagged with
@@ -125,6 +162,26 @@ defmodule Sobelow.ScanCase do
       |> List.wrap()
       |> Enum.map(&Map.put(&1, "confidence", to_string(confidence)))
     end)
+  end
+
+  @doc false
+  @spec finding_contracts([Sobelow.Finding.t()]) :: [map()]
+  def finding_contracts(findings) do
+    findings
+    |> Enum.map(
+      &Map.take(&1, [
+        :rule,
+        :type,
+        :filename,
+        :vuln_line_no,
+        :vuln_col_no,
+        :vuln_variable,
+        :fingerprint,
+        :legacy_fingerprint,
+        :attributes
+      ])
+    )
+    |> Enum.sort()
   end
 
   @doc """
@@ -147,6 +204,91 @@ defmodule Sobelow.ScanCase do
     |> Enum.filter(&String.starts_with?(Map.fetch!(&1, "type"), module <> ":"))
   end
 
+  @doc false
+  @spec in_file(map(), String.t(), Path.t()) :: [map()]
+  def in_file(report, rule, suffix) do
+    report |> findings_for(rule) |> Enum.filter(&String.ends_with?(&1["file"], suffix))
+  end
+
+  @doc false
+  @spec graded_sites(map(), String.t()) :: [{Path.t(), non_neg_integer(), String.t()}]
+  def graded_sites(report, rule) do
+    report
+    |> findings_for(rule)
+    |> Enum.map(fn finding ->
+      # TLS source filenames can include the checkout path before the fixture root.
+      [_, file] = String.split(finding["file"], fixture_path("basic") <> "/")
+      {file, finding["line"], finding["confidence"]}
+    end)
+    |> Enum.sort()
+  end
+
+  @doc false
+  @spec logged_at(Path.t()) :: [Sobelow.Finding.t()]
+  def logged_at(path) do
+    FindingLog.log()
+    |> Enum.flat_map(fn {_, entries} -> Enum.map(entries, fn {_, finding, _} -> finding end) end)
+    |> Enum.filter(&(&1.filename == path))
+  end
+
+  @doc false
+  @spec assert_skip_fingerprints(
+          Sobelow.Finding.t(),
+          String.t(),
+          Macro.t(),
+          Path.t(),
+          pos_integer()
+        ) :: true
+  def assert_skip_fingerprints(finding, type, node, relative_path, line) do
+    parts = [type, node, relative_path, line]
+    assert finding.type == type
+    assert finding.vuln_source == node
+    assert finding.vuln_line_no == line
+    assert finding.fingerprint == Integer.to_string(:erlang.phash2(parts), 16)
+    assert finding.legacy_fingerprint == Base.encode16(:erlang.md5(:erlang.term_to_binary(parts)))
+  end
+
+  @doc false
+  @spec assert_rule_formats(String.t(), String.t(), keyword()) :: true
+  def assert_rule_formats(rule, id, opts \\ []) do
+    for format <- ~w(txt compact flycheck github) do
+      {output, _} = scan_io("basic", [only: [rule], format: format] ++ opts)
+      assert output =~ rule
+    end
+
+    {sarif, _} = scan_io("basic", [only: [rule], format: "sarif"] ++ opts)
+    assert_sarif_rule(sarif, id)
+  end
+
+  @doc false
+  @spec assert_sarif_rule(String.t(), String.t()) :: true
+  def assert_sarif_rule(output, id) do
+    [run] = Jason.decode!(output)["runs"]
+    assert Enum.any?(run["tool"]["driver"]["rules"], &(&1["id"] == id))
+    assert Enum.any?(run["results"], &(&1["ruleId"] == id))
+  end
+
+  @doc false
+  @spec sarif_paths(map()) :: [[map()]]
+  def sarif_paths(%{"codeFlows" => flows}) do
+    [_ | _] = flows
+
+    Enum.map(flows, fn flow ->
+      %{"threadFlows" => [%{"locations" => [_ | _] = steps}]} = flow
+      Enum.map(steps, &Map.fetch!(&1, "location"))
+    end)
+  end
+
+  def sarif_paths(_result), do: []
+
+  @doc false
+  @spec assert_rule_ignored(String.t(), [String.t()]) :: :ok
+  def assert_rule_ignored(rule, choices) do
+    Enum.each(choices, fn ignored ->
+      assert [] = scan("basic", ignored: [ignored]) |> findings_for(rule)
+    end)
+  end
+
   @doc """
   Writes a file into a fixture app for the duration of the test.
 
@@ -157,19 +299,23 @@ defmodule Sobelow.ScanCase do
   restored afterwards rather than deleted, so a test can vary a checked-in
   fixture without destroying it.
   """
+  @spec temp_fixture_file(Path.t(), Path.t(), iodata()) :: Path.t()
   def temp_fixture_file(fixture, relative_path, contents) do
     path = Path.join(fixture_path(fixture), relative_path)
-    original = File.read(path)
 
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, contents)
+    case File.read(path) do
+      {:ok, original} ->
+        File.write!(path, contents)
+        on_exit(fn -> File.write!(path, original) end)
 
-    ExUnit.Callbacks.on_exit(fn ->
-      case original do
-        {:ok, original} -> File.write!(path, original)
-        {:error, _} -> File.rm_rf!(path)
-      end
-    end)
+      {:error, :enoent} ->
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, contents, [:exclusive])
+        on_exit(fn -> assert File.rm(path) in [:ok, {:error, :enoent}] end)
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "read", path: path
+    end
 
     path
   end
@@ -255,33 +401,5 @@ defmodule Sobelow.ScanCase do
 
   defp traces(findings) do
     for f <- findings, f.code_flows != [], do: {occurrence(f), f.code_flows}
-  end
-
-  # These are named, so a previous scan's process would silently be reused with
-  # its accumulated findings. Stopping normally avoids killing the linked test
-  # process.
-  defp stop_state_processes do
-    Enum.each(@state_processes, fn mod ->
-      case Process.whereis(mod) do
-        nil -> :ok
-        pid -> safe_stop(pid)
-      end
-    end)
-  end
-
-  defp safe_stop(pid) do
-    GenServer.stop(pid, :normal, 1_000)
-  catch
-    :exit, _ -> :ok
-  end
-
-  defp restore_env(original_env) do
-    Enum.each(Application.get_all_env(:sobelow), fn {key, _} ->
-      Application.delete_env(:sobelow, key)
-    end)
-
-    Enum.each(original_env, fn {key, value} ->
-      Application.put_env(:sobelow, key, value)
-    end)
   end
 end

@@ -30,6 +30,7 @@ defmodule Sobelow.Config do
       $ mix sobelow -i Config
   """
 
+  alias Sobelow.Finding
   alias Sobelow.Parse
   alias Sobelow.Registry
   alias Sobelow.Scan.Inputs
@@ -104,8 +105,7 @@ defmodule Sobelow.Config do
   end
 
   defp want_to_scan?(conf, ignored_files) do
-    Path.extname(conf) === ".exs" && !Enum.member?(@skip_files, Path.basename(conf)) &&
-      !Enum.member?(ignored_files, Path.expand(conf))
+    Path.basename(conf) not in @skip_files and not Sobelow.Scan.ignored_file?(conf, ignored_files)
   end
 
   defp relative_path(path, root) do
@@ -126,8 +126,6 @@ defmodule Sobelow.Config do
       []
     end
   end
-
-  # Config utils
 
   @doc "List the router pipelines, including those with skip annotations."
   @spec get_pipelines(Path.t()) :: [Macro.t()]
@@ -154,6 +152,26 @@ defmodule Sobelow.Config do
         result = evaluate.(pipeline) do
       if skipped?(skips, check), do: %{result | suppression: :inline}, else: result
     end
+  end
+
+  @doc "Report missing pipeline protections at the original pipeline declaration."
+  @spec pipeline_findings(Path.t(), module(), String.t(), :csrf | :headers) :: [Finding.t()]
+  def pipeline_findings(filepath, check, type, kind) do
+    finding = Finding.init(type, Sobelow.Utils.normalize_path(filepath), :high)
+
+    pipeline_findings(filepath, check, fn {:pipeline, _, [name, _]} = pipeline ->
+      if vuln_pipeline?(pipeline, kind) do
+        %{
+          finding
+          | vuln_source: name,
+            vuln_line_no: Parse.get_fun_line(pipeline),
+            vuln_col_no: Parse.get_fun_column(pipeline),
+            fun_source: pipeline,
+            fun_name: name,
+            attributes: %{pipeline: name}
+        }
+      end
+    end)
   end
 
   @doc false
@@ -237,17 +255,41 @@ defmodule Sobelow.Config do
   """
   @spec get_fuzzy_configs(String.t(), Path.t()) :: [{Macro.t(), keyword()}]
   def get_fuzzy_configs(key, filepath) do
-    ast = Parse.ast(filepath)
-    {_, acc} = Macro.prewalk(ast, [], &extract_fuzzy_configs(&1, &2, key))
-    acc
+    for {node, options} <- config_options(Parse.ast(filepath)) do
+      {node, Enum.filter(options, fn {name, _} -> fuzzy_key?(name, key) end)}
+    end
   end
+
+  @doc false
+  @spec fuzzy_key?(atom(), String.t() | [String.t()]) :: boolean()
+  def fuzzy_key?(:secret_key_base, _pattern), do: false
+
+  def fuzzy_key?(key, pattern),
+    do: key |> Atom.to_string() |> String.downcase() |> String.contains?(pattern)
 
   @doc "Pair each matching config expression with the requested key and its quoted value."
   @spec get_configs(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
   def get_configs(key, filepath) do
-    ast = Parse.ast(filepath)
-    {_, acc} = Macro.prewalk(ast, [], &extract_configs(&1, &2, key))
-    acc
+    for {node, options} <- config_options(Parse.ast(filepath)),
+        value <- [Keyword.get(options, key)],
+        not is_nil(value),
+        do: {node, key, value}
+  end
+
+  @doc false
+  @spec config_options(Macro.t() | {}) :: [{Macro.t(), keyword()}]
+  def config_options(ast) do
+    {_, entries} =
+      Macro.prewalk(ast, [], fn
+        {:config, _, args} = node, acc when is_list(args) ->
+          options = List.last(args)
+          if Keyword.keyword?(options), do: {node, [{node, options} | acc]}, else: {node, acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    entries
   end
 
   @doc false
@@ -265,12 +307,17 @@ defmodule Sobelow.Config do
     not (Keyword.has_key?(options, :https) or Keyword.has_key?(options, :force_ssl))
   end
 
-  defp unrelated_app_config?(_group), do: false
+  defp unrelated_app_config?({{_app, module}, _options}), do: not transport_module?(module)
+
+  defp transport_module?(nil), do: true
+  defp transport_module?(module), do: List.last(module) == :Endpoint
 
   @doc false
   @spec effective_endpoint_config(atom(), Path.t(), [atom()]) :: {:ok, Macro.t()} | :error
   def effective_endpoint_config(key, filepath, endpoint_module) do
     if Inputs.regular?(filepath) do
+      endpoint_module = module_parts(endpoint_module)
+
       filepath
       |> settings()
       |> Enum.find_value(:error, fn
@@ -327,11 +374,14 @@ defmodule Sobelow.Config do
   end
 
   defp app_config([app, {:__aliases__, _, module}, options])
-       when is_atom(app) and is_list(options) do
-    if List.last(module) == :Endpoint and Keyword.keyword?(options), do: {app, module, options}
+       when is_atom(app) and is_list(module) and is_list(options) do
+    if Keyword.keyword?(options), do: {app, module_parts(module), options}
   end
 
   defp app_config(_), do: nil
+
+  defp module_parts([:"Elixir" | parts]), do: parts
+  defp module_parts(parts), do: parts
 
   defp merge_options(previous, current) do
     Keyword.merge(previous, current, fn _key, old, new ->
@@ -373,66 +423,36 @@ defmodule Sobelow.Config do
   # for another OTP app or an unrelated named module must not satisfy them.
   # Keep the historical two-argument `config :app, key: value` form too.
   @spec get_app_configs(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
-  def get_app_configs(key, filepath) do
-    ast = Parse.ast(filepath)
-    {_, acc} = Macro.prewalk(ast, [], &extract_app_configs(&1, &2, key))
-    acc
-  end
+  def get_app_configs(key, filepath), do: scoped_configs(key, filepath, &transport_module?/1)
 
   @doc false
   @spec get_endpoint_configs(atom(), Path.t(), [atom()]) :: [{Macro.t(), atom(), Macro.t()}]
   def get_endpoint_configs(key, filepath, endpoint_module) do
-    if Inputs.regular?(filepath) do
-      ast = Parse.ast(filepath)
+    endpoint_module = module_parts(endpoint_module)
 
-      {_, configs} =
-        Macro.prewalk(ast, [], fn
-          {:config, _, [app, {:__aliases__, _, ^endpoint_module}, options]} = node, acc
-          when is_atom(app) and is_list(options) ->
-            if scanned_app?(app) and Keyword.keyword?(options) do
-              case Keyword.fetch(options, key) do
-                {:ok, value} -> {node, [{node, key, value} | acc]}
-                :error -> {node, acc}
-              end
-            else
-              {node, acc}
-            end
-
-          node, acc ->
-            {node, acc}
-        end)
-
-      configs
-    else
-      []
-    end
+    if Inputs.regular?(filepath),
+      do: scoped_configs(key, filepath, &(&1 == endpoint_module)),
+      else: []
   end
 
-  defp extract_app_configs({:config, _, opts} = ast, acc, key) when is_list(opts) do
-    value =
-      case opts do
-        [app, config] when is_atom(app) and is_list(config) ->
-          if scanned_app?(app) and Keyword.keyword?(config),
-            do: Keyword.fetch(config, key),
-            else: :error
+  defp scoped_configs(key, filepath, selected?) do
+    {_, matches} =
+      Macro.prewalk(Parse.ast(filepath), [], fn
+        {:config, _, args} = node, acc ->
+          with {app, module, options} <- app_config(args),
+               true <- selected?.(module) and scanned_app?(app),
+               {:ok, value} <- Keyword.fetch(options, key) do
+            {node, [{node, key, value} | acc]}
+          else
+            _ -> {node, acc}
+          end
 
-        [app, {:__aliases__, _, module}, config]
-        when is_atom(app) and is_list(module) and is_list(config) ->
-          if scanned_app?(app) and List.last(module) == :Endpoint and Keyword.keyword?(config),
-            do: Keyword.fetch(config, key),
-            else: :error
+        node, acc ->
+          {node, acc}
+      end)
 
-        _ ->
-          :error
-      end
-
-    case value do
-      {:ok, value} -> {ast, [{ast, key, value} | acc]}
-      :error -> {ast, acc}
-    end
+    matches
   end
-
-  defp extract_app_configs(ast, acc, _key), do: {ast, acc}
 
   defp scanned_app?(app) do
     case Sobelow.get_env(:app_name) do
@@ -453,48 +473,6 @@ defmodule Sobelow.Config do
          (Keyword.keyword?(value) and Keyword.get(value, :hsts, true) != false))
   end
 
-  defp extract_fuzzy_configs({:config, _, opts} = ast, acc, key) when is_list(opts) do
-    opt = List.last(opts)
-    vals = if Keyword.keyword?(opt), do: fuzzy_keyword_get(opt, key), else: nil
-
-    if is_nil(vals) do
-      {ast, acc}
-    else
-      {ast, [{ast, vals} | acc]}
-    end
-  end
-
-  defp extract_fuzzy_configs(ast, acc, _key) do
-    {ast, acc}
-  end
-
-  defp extract_configs({:config, _, opts} = ast, acc, key) when is_list(opts) do
-    opt = List.last(opts)
-    val = if Keyword.keyword?(opt), do: Keyword.get(opt, key), else: nil
-
-    if is_nil(val) do
-      {ast, acc}
-    else
-      {ast, [{ast, key, val} | acc]}
-    end
-  end
-
-  defp extract_configs(ast, acc, _key) do
-    {ast, acc}
-  end
-
-  defp fuzzy_keyword_get(opt, key) do
-    keys = Keyword.keys(opt)
-
-    Enum.map(keys, fn k ->
-      if is_atom(k) && k != :secret_key_base do
-        s = Atom.to_string(k) |> String.downcase()
-        if String.contains?(s, key), do: {k, Keyword.get(opt, k)}
-      end
-    end)
-    |> Enum.reject(&is_nil/1)
-  end
-
   @doc "Read the last literal version attribute without evaluating the Mix project."
   @spec get_version(Path.t()) :: String.t() | []
   def get_version(filepath) do
@@ -505,7 +483,6 @@ defmodule Sobelow.Config do
 
   @doc "Update the version accumulator when a module attribute contains a literal string."
   @spec get_version(Macro.t(), String.t() | []) :: {Macro.t(), String.t() | []}
-  def get_version({:@, _, nil} = ast, acc), do: {ast, acc}
   def get_version({:@, _, [{:version, _, [vsn]}]}, _acc) when is_binary(vsn), do: {vsn, vsn}
   def get_version(ast, acc), do: {ast, acc}
 

@@ -25,21 +25,13 @@ defmodule Sobelow.Vuln.Ecto do
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(root) do
-    with {file, version} <- Vuln.dependency_version(root, "ecto"),
-         {:ok, version} <- Version.parse(version),
-         true <- Enum.any?(@vuln_vsn, &Version.match?(version, &1)) do
-      [
-        Vuln.finding(
-          file,
-          version,
-          "Ecto",
-          "Missing `is_nil` requirement",
-          "CVE-2017-20166",
-          "Ecto"
-        )
-      ]
-    else
-      _ -> []
-    end
+    Vuln.advisory(
+      root,
+      {"ecto", "Ecto"},
+      {:requirements, @vuln_vsn},
+      "Missing `is_nil` requirement",
+      "CVE-2017-20166",
+      "Ecto"
+    )
   end
 end

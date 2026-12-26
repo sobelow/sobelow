@@ -7,8 +7,7 @@ defmodule Sobelow.FunctionAnalysis do
   @doc "Scope the shared parser cache to one function and restore the previous cache on return."
   @spec with_fun(Macro.t(), (-> result)) :: result when result: term()
   def with_fun(ast, fun) do
-    previous = Process.get(@key)
-    Process.put(@key, {ast, %{}})
+    previous = Process.put(@key, {ast, %{}})
 
     try do
       fun.()
@@ -50,8 +49,10 @@ defmodule Sobelow.FunctionAnalysis do
 
   def candidates(_ast, _kind, _type), do: :error
 
+  @typep aliases :: %{optional(atom()) => atom()}
+
   @doc "Resolve the variable aliases in effect at a node when the function is indexed."
-  @spec confidence_aliases(Macro.t(), Macro.t()) :: {:ok, %{optional(atom()) => atom()}} | :error
+  @spec confidence_aliases(Macro.t(), Macro.t()) :: {:ok, aliases()} | :error
   def confidence_aliases(ast, node) do
     case Process.get(@key) do
       {^ast, _} ->
@@ -64,13 +65,7 @@ defmodule Sobelow.FunctionAnalysis do
   end
 
   defp alias_index({_, _, [_head, [do: body]]}) do
-    statements =
-      case body do
-        {:__block__, _, list} -> list
-        single -> [single]
-      end
-
-    Enum.reduce(statements, {%{}, %{}}, fn statement, {nodes, aliases} ->
+    Enum.reduce(statements(body), {%{}, %{}}, fn statement, {nodes, aliases} ->
       {_, nodes} =
         Macro.prewalk(statement, nodes, fn
           {_, _, _} = node, nodes ->
@@ -84,14 +79,21 @@ defmodule Sobelow.FunctionAnalysis do
     end)
   end
 
-  defp track_alias({:=, _, [{left, _, nil}, {right, _, nil}]}, aliases)
-       when is_atom(left) and is_atom(right),
-       do: Map.put(aliases, left, Map.get(aliases, right, right))
+  @doc "List the top-level statements of a definition body in source order."
+  @spec statements(Macro.t()) :: [Macro.t()]
+  def statements({:__block__, _, list}), do: list
+  def statements(single), do: [single]
 
-  defp track_alias({:=, _, [{left, _, nil}, _]}, aliases) when is_atom(left),
+  @doc "Track a direct variable alias or clear it on reassignment."
+  @spec track_alias(Macro.t(), aliases()) :: aliases()
+  def track_alias({:=, _, [{left, _, nil}, {right, _, nil}]}, aliases)
+      when is_atom(left) and is_atom(right),
+      do: Map.put(aliases, left, Map.get(aliases, right, right))
+
+  def track_alias({:=, _, [{left, _, nil}, _]}, aliases) when is_atom(left),
     do: Map.delete(aliases, left)
 
-  defp track_alias(_, aliases), do: aliases
+  def track_alias(_, aliases), do: aliases
 
   defp index(ast, kind) do
     {_, calls} = Macro.prewalk(ast, %{}, &collect(&1, &2, kind))

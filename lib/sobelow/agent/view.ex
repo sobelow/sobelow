@@ -45,6 +45,15 @@ defmodule Sobelow.Agent.View do
       suppression: row.suppression,
       review: row.review
     }
+    |> rule_arguments(entry)
+  end
+
+  @spec rule_arguments(map(), map()) :: map()
+  defp rule_arguments(result, entry) do
+    case get_in(entry, [:rules, result.rule_id, :ref]) do
+      nil -> result
+      ref -> Map.put(result, :rule_arguments, %{"rule" => ref})
+    end
   end
 
   @doc "Map a local occurrence ID to the tool references for one scan."
@@ -60,11 +69,10 @@ defmodule Sobelow.Agent.View do
           do: {i, j, site}
 
     {items, page} = page(steps, args)
-    finding = finding(row, entry)
 
     %{
       scan: entry.ref,
-      finding: finding,
+      finding: finding(row, entry),
       verify_arguments: arguments(entry, row.id),
       paths: length(row.paths),
       steps: for({i, j, site} <- items, do: %{path: i, step: j, location: location(site)}),
@@ -103,7 +111,6 @@ defmodule Sobelow.Agent.View do
   @doc "Describe one changed occurrence, preferring the current scan for follow-up."
   @spec change(map(), map(), map()) :: map()
   def change(row, left, right) do
-    # Investigate the edited occurrence unless only the earlier one remains.
     focus = if row.after, do: right, else: left
 
     %{
@@ -115,6 +122,7 @@ defmodule Sobelow.Agent.View do
       before: side(row.before, left.refs[row.id]),
       after: side(row.after, right.refs[row.id])
     }
+    |> rule_arguments(focus)
     |> path_note(row)
   end
 

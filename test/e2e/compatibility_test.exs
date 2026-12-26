@@ -87,6 +87,8 @@ defmodule Sobelow.CompatibilityTest do
 
     for module <- modules do
       name = module |> Module.split() |> tl() |> Enum.join(".")
+      details = module.details()
+      assert is_binary(details) and String.trim(details) != "", "#{name} has no help text"
       assert Sobelow.get_mod(name) == module
       assert module.rule().name == name
       assert module.rule().id == module.id()

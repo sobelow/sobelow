@@ -90,12 +90,45 @@ defmodule Sobelow.Agent.CLITest do
     assert text =~ "tool_timeout_sec = 106\n"
   end
 
+  @spec generated_args(String.t(), String.t()) :: [String.t()]
+  defp generated_args("codex", text) do
+    [_, args] = Regex.run(~r/^args = (.+)$/m, text)
+    Jason.decode!(args)
+  end
+
+  defp generated_args(client, text) do
+    key = if client == "vscode", do: "servers", else: "mcpServers"
+    Jason.decode!(text)[key]["sobelow"]["args"]
+  end
+
+  test "all client argument lists preserve literal router paths", %{tmp_dir: root} do
+    File.cp_r!(fixture_path("quality"), root)
+
+    for path <- ["-router.ex", "--skip", "-router file.ex", "router.ex", "./-router.ex"] do
+      File.write!(Path.join(root, path), "defmodule Demo.Router do\n use DemoWeb, :router\nend\n")
+      router = "--router=" <> path
+      opts = ["--root", root, router]
+      assert {0, [%{"result" => _}]} = run([initialize()], opts, "--mcp")
+
+      for client <- ~w(claude codex lmx vscode) do
+        assert {:ok, text} = CLI.config("sobelow", [client | opts])
+        assert ["--mcp" | args] = generated_args(client, text)
+        assert {0, [%{"result" => _}]} = run([initialize()], args, "--mcp")
+
+        if String.starts_with?(path, "-"),
+          do: assert(router in args),
+          else: assert(["--router", path] in Enum.chunk_every(args, 2, 1))
+      end
+    end
+  end
+
   test "config generation fails closed on unsupported clients, settings and substitutions" do
     for argv <- [
           [],
           ["lmx"],
           ["unknown" | opts()],
           ["codex", "--invalid" | opts()],
+          ["codex", "--router=-${PRIVATE}" | opts()],
           ["vscode", "--only", "Missing" | opts()],
           ["claude", "--timeout-ms", "-1" | opts()],
           ["lmx", "--root", "/missing-sobelow-fixture"],
@@ -197,7 +230,7 @@ defmodule Sobelow.Agent.CLITest do
              )
 
     assert scan["scan"] == start["start"]
-    assert scan["total"] < 15 and length(scan["findings"]) == 2
+    assert scan["total"] == 12 and length(scan["findings"]) == 2
     assert scan["diagnostics"] == %{}
     assert changes["changes"] == []
     assert verify["decision"] == "pass" and verify["advisory"]
@@ -264,18 +297,25 @@ defmodule Sobelow.Agent.CLITest do
   end
 
   test "the runner rejects malformed, oversized and out-of-scope calls" do
+    # run/2 appends the final newline, which counts towards the 65,536-byte limit.
+    request = String.pad_trailing(Jason.encode!(%{name: "sobelow_scan"}), 65_535)
+
     messages = [
       "{",
-      String.duplicate("x", 65_536),
+      request,
+      request <> " ",
       %{name: "sobelow_scan", root: "PRIVATE"},
       %{name: "sobelow_scan", arguments: %{root: "PRIVATE"}},
       %{name: "PRIVATE"}
     ]
 
-    assert {0, [_, one, two, three, four, five, _]} = run(messages, opts() ++ ~w(--exit low))
-    for reply <- [one, two, three], do: assert(reply["error"] == "invalid_request")
-    assert four["error"] == "invalid_arguments"
-    assert five["error"] == "unknown_tool"
+    assert {0, [_, malformed, valid, oversized, extra, options, unknown, _]} =
+             run(messages, opts() ++ ~w(--exit low))
+
+    assert valid["ok"] and valid["total"] == 15
+    for reply <- [malformed, oversized, extra], do: assert(reply["error"] == "invalid_request")
+    assert options["error"] == "invalid_arguments"
+    assert unknown["error"] == "unknown_tool"
   end
 
   test "MCP negotiates a handshake, lists the same tools and returns structured and text results" do

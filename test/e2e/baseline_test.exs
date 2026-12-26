@@ -98,10 +98,10 @@ defmodule Sobelow.BaselineTest do
     File.write!(file, bytes)
     ids = Enum.map(original.findings, & &1.semantic_id)
 
-    for new <- [
-          "(File.cp(path, path); File.cp(path, path))",
-          "File.cp(path, destination())",
-          "File.copy(path, path)"
+    for {new, arguments} <- [
+          {"(File.cp(path, path); File.cp(path, path))", [0, 0, 1, 1]},
+          {"File.cp(path, destination())", [0, 1]},
+          {"File.copy(path, path)", [0, 1]}
         ] do
       File.write!(source, String.replace(@copy, "File.cp(path, path)", new))
       {:ok, next} = Sobelow.scan(root: root, baseline: @name)
@@ -109,7 +109,7 @@ defmodule Sobelow.BaselineTest do
       assert Enum.sort(next.baseline.stale) == Enum.sort(ids)
       new_ids = Enum.map(next.findings, & &1.semantic_id)
       assert new_ids == Enum.uniq(new_ids)
-      refute new_ids == []
+      assert Enum.sort(Enum.map(next.findings, & &1.argument)) == arguments
     end
 
     for opts <- [[only: ["SQL"]], [ignore_files: ["lib/example.ex"]]] do
@@ -205,13 +205,22 @@ defmodule Sobelow.BaselineTest do
   } do
     args = ["--engine", "next", "--root", root, "--format", "json-v2", "--no-router"]
 
-    create =
-      args ++ ~w(--write-baseline review.json --baseline-owner core --baseline-reason reviewed)
+    before = Enum.sort(File.ls!(root))
+    refute File.exists?(file)
+    output = capture_io(fn -> Mix.Tasks.Sobelow.run(args) end)
+    assert length(Jason.decode!(output)["findings"]) == 2
+    assert Enum.sort(File.ls!(root)) == before
 
-    output = capture_io(fn -> Mix.Tasks.Sobelow.run(create) end)
+    create = args ++ ~w(--write-baseline review.json --baseline-reason reviewed)
+    output = capture_io(fn -> Mix.Tasks.Sobelow.run(create ++ ~w(--baseline-owner core)) end)
     assert length(Jason.decode!(output)["findings"]) == 2
     bytes = File.read!(file)
-    assert_raise Mix.Error, ~r/Could not create/, fn -> Mix.Tasks.Sobelow.run(create) end
+
+    assert_raise Mix.Error, ~r/Could not create/, fn ->
+      Mix.Tasks.Sobelow.run(create ++ ~w(--baseline-owner other))
+    end
+
+    assert File.read!(file) == bytes
 
     output = capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ ["--baseline", @name]) end)
 
@@ -220,15 +229,18 @@ defmodule Sobelow.BaselineTest do
 
     assert File.read!(file) == bytes
 
-    for extra <- [
-          ~w(--baseline a --write-baseline b),
-          ["--write-baseline", ""],
-          ~w(--baseline-owner me),
-          ~w(--write-baseline other.json),
-          ["--baseline", @name, "--out", file]
+    for {extra, message} <- [
+          {~w(--baseline a --write-baseline b), ~r/Choose either --write-baseline or --baseline/},
+          {["--write-baseline", ""], ~r/Expected a path for --write-baseline/},
+          {~w(--baseline-owner me), ~r/Review options require --write-baseline/},
+          {~w(--write-baseline other.json), ~r/Expected a baseline owner, reason/},
+          {["--baseline", @name, "--out", file],
+           ~r/report and its baseline must have different paths/}
         ] do
-      assert_raise Mix.Error, fn -> Mix.Tasks.Sobelow.run(args ++ extra) end
+      assert_raise Mix.Error, message, fn -> Mix.Tasks.Sobelow.run(args ++ extra) end
     end
+
+    assert File.read!(file) == bytes
 
     for extra <- [~w(--format json-v2), ~w(--baseline example.json)] do
       assert_raise Mix.Error, ~r/--engine next/, fn ->
@@ -261,7 +273,7 @@ defmodule Sobelow.BaselineTest do
   end
 
   test "absolute and relative roots name the same v2 findings while retaining historical aliases" do
-    relative = fixture_path("all_rules") |> Path.relative_to_cwd()
+    relative = fixture_path("all_rules")
     assert {:ok, a} = Sobelow.scan(root: relative)
     assert {:ok, b} = Sobelow.scan(root: Path.expand(relative))
 
@@ -272,9 +284,8 @@ defmodule Sobelow.BaselineTest do
 
     scan_io("all_rules", format: "sarif")
     original = for {_, entries} <- Sobelow.FindingLog.log(), {_, row, _} <- entries, do: row
-    project = if Path.type(fixture_path("all_rules")) == :absolute, do: b, else: a
 
-    assert Enum.sort(Enum.map(project.findings, & &1.fingerprint)) ==
+    assert Enum.sort(Enum.map(a.findings, & &1.fingerprint)) ==
              Enum.sort(Enum.map(original, & &1.fingerprint))
   end
 

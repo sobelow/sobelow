@@ -47,10 +47,13 @@ defmodule Sobelow.CLIBehaviorTest do
         capture_io(fn -> Mix.Tasks.Sobelow.run(args ++ [name]) end) |> Jason.decode!()
       end
 
-      assert %{"ok" => true, "rule_id" => "SBLW019", "name" => "Traversal.FileModule"} =
-               lookup.("SBLW019")
+      rule = lookup.("SBLW019")
+      assert %{"ok" => true, "rule_id" => "SBLW019", "name" => "Traversal.FileModule"} = rule
+      assert rule == lookup.("Traversal.FileModule")
 
-      assert lookup.("SBLW019") == lookup.("Traversal.FileModule")
+      escript = capture_io(fn -> Mix.Tasks.Sobelow.main(args ++ ["SBLW019"]) end)
+      assert Jason.decode!(escript) == rule
+
       assert lookup.("Vuln.Plug") == lookup.("Vuln.CookieRCE")
       assert %{"ok" => true, "rule_id" => nil, "details" => doc} = lookup.("SQL")
       assert doc =~ "SQL Injection"

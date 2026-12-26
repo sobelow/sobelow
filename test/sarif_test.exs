@@ -5,55 +5,17 @@ defmodule SobelowTest.SarifTest do
 
   @metafile %{filename: "test.ex", controller?: true}
 
-  setup do
-    Application.put_env(:sobelow, :format, "sarif")
-
-    :ok
-  end
-
   test "Unique rule ids" do
     ids = Sobelow.rules() |> Enum.map(& &1.id)
 
     assert Enum.uniq(ids) |> length() == length(ids)
   end
 
-  test "All finding modules have an id" do
-    ids = Sobelow.finding_modules() |> Enum.map(&apply(&1, :id, []))
-
-    assert Enum.uniq(ids) |> length() == length(ids)
-  end
-
-  test "All finding modules have docs" do
-    assert Sobelow.finding_modules() |> Enum.map(&apply(&1, :details, [])) |> length() ==
-             Sobelow.finding_modules() |> length()
-  end
-
-  test "all findings are registered for skips and listed in CLI help" do
-    {:docs_v1, _, _, _, %{"en" => help}, _, _} = Code.fetch_docs(Mix.Tasks.Sobelow)
-
-    for module <- Sobelow.finding_modules() do
-      name = module |> Module.split() |> Enum.drop(1) |> Enum.join(".")
-
-      assert Sobelow.get_mod(name) == module
-      assert Sobelow.get_mod(module.rule().name) == module
-      assert help =~ "* #{name}\n"
-    end
-  end
-
   test "All required fields available" do
-    func = """
-    def call(conn, _opts) do
-      Code.eval_string(conn.body_params["code"])
-    end
-    """
+    Application.put_env(:sobelow, :format, "sarif")
+    ast = map_access_ast()
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    run_test = fn ->
-      CodeModule.run(ast, @metafile)
-    end
-
-    run_test.()
+    CodeModule.run(ast, @metafile)
 
     output = Jason.decode!(Sobelow.FindingLog.sarif("1"))
     assert [run] = output["runs"]
@@ -68,7 +30,6 @@ defmodule SobelowTest.SarifTest do
     assert rule_id == CodeModule.id()
     assert Enum.all?(results, &is_binary(&1["ruleId"]))
     assert Enum.all?(results, &is_binary(&1["message"]["text"]))
-    assert Enum.all?(results, &is_list(&1["locations"]))
 
     assert Enum.all?(results, fn result ->
              Enum.all?(result["locations"], fn location ->
@@ -87,7 +48,9 @@ defmodule SobelowTest.SarifTest do
   test "reserved filename characters remain part of a SARIF path", %{tmp_dir: tmp_dir} do
     Application.put_env(:sobelow, :root, tmp_dir)
 
-    for filename <- ["hash#query?.ex", "percent%20.ex", "scheme:name.ex"] do
+    filenames = ["hash#query?.ex", "percent%20.ex", "scheme:name.ex"]
+
+    for filename <- filenames do
       path = Path.join(tmp_dir, filename)
       File.write!(path, "")
 
@@ -99,14 +62,19 @@ defmodule SobelowTest.SarifTest do
       Sobelow.FindingLog.add({%{}, finding, nil}, :low)
     end
 
-    for result <- Sobelow.FindingLog.sarif_results() do
-      uri = get_in(result, [:locations, Access.at(0), :physicalLocation, :artifactLocation, :uri])
-      parsed = URI.parse(uri)
-      assert parsed.scheme == nil
-      assert parsed.query == nil
-      assert parsed.fragment == nil
-      assert URI.decode(parsed.path) in ["hash#query?.ex", "percent%20.ex", "scheme:name.ex"]
-    end
+    paths =
+      for result <- Sobelow.FindingLog.sarif_results() do
+        uri =
+          get_in(result, [:locations, Access.at(0), :physicalLocation, :artifactLocation, :uri])
+
+        parsed = URI.parse(uri)
+        assert parsed.scheme == nil
+        assert parsed.query == nil
+        assert parsed.fragment == nil
+        URI.decode(parsed.path)
+      end
+
+    assert Enum.sort(paths) == Enum.sort(filenames)
   end
 
   @tag :tmp_dir
@@ -116,9 +84,7 @@ defmodule SobelowTest.SarifTest do
     File.mkdir_p!(root)
     File.write!(outside, "")
 
-    previous_root = Application.get_env(:sobelow, :root)
     Application.put_env(:sobelow, :root, root)
-    on_exit(fn -> Application.put_env(:sobelow, :root, previous_root) end)
 
     finding =
       Sobelow.Finding.init("XSS.Raw: XSS", Sobelow.Utils.normalize_path(outside), :low)

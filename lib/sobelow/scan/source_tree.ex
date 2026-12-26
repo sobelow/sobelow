@@ -94,14 +94,11 @@ defmodule Sobelow.Scan.SourceTree do
       {:ok, %{type: :regular}} ->
         if selected?(name, plan), do: [path], else: []
 
-      {:error, :enoent} = error ->
-        if selected?(name, plan), do: failure(path, error), else: []
-
-      {:error, _} = error ->
+      {:error, reason} = error when reason != :enoent ->
         failure(path, error)
 
-      special ->
-        if selected?(name, plan), do: failure(path, special), else: []
+      other ->
+        if selected?(name, plan), do: failure(path, other), else: []
     end
   end
 

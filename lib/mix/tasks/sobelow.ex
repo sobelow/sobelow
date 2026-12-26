@@ -380,21 +380,18 @@ defmodule Mix.Tasks.Sobelow do
     end
   end
 
-  # This diff check is strictly used for testing/debugging and
-  # isn't meant for general use.
-  #
-  # Useful for comparing the output of two different runs of Sobelow
   # coveralls-ignore-start
   # Developer-only external comparison, outside the instrumented scan pipeline.
   @doc """
   Run the legacy comparison in a child Mix process and display differences against the target.
+  Call after the Mix task has initialized the legacy settings, including the output format.
   """
   @spec run_diff([String.t()]) :: :ok | nil
   def run_diff(argv) do
     {target, args} = diff_args(argv)
 
     case System.cmd("mix", ["sobelow" | args]) do
-      {output, 0} -> Sobelow.CLI.diff(target, output)
+      {output, 0} -> Sobelow.CLI.diff(target, output, Sobelow.output_format())
       {_, status} -> fail("Could not compare Sobelow output: scan exited #{status}.")
     end
   end
@@ -518,12 +515,7 @@ defmodule Mix.Tasks.Sobelow do
     end
 
     verbose = opts[:with_code] || Keyword.get(opts, :verbose, false)
-    details = Keyword.get(opts, :details, nil)
-    private = Keyword.get(opts, :private, false)
-    strict = Keyword.get(opts, :strict, false)
-    skip = Keyword.get(opts, :skip, false)
-    mark_skip_all = Keyword.get(opts, :mark_skip_all, false)
-    clear_skip = Keyword.get(opts, :clear_skip, false)
+
     # `--no-router` is the discoverable spelling of `--router :none`. Normalising
     # it here keeps `:router` the single source of truth, so `--save-config`
     # records it and a `.sobelow-conf` can express it too.
@@ -533,18 +525,6 @@ defmodule Mix.Tasks.Sobelow do
         else: Keyword.get(opts, :router)
 
     out = Keyword.get(opts, :out)
-    version = Keyword.get(opts, :version, false)
-
-    exit_on =
-      Keyword.get(opts, :exit, "None")
-      |> to_string()
-      |> String.downcase()
-      |> case do
-        "high" -> :high
-        "medium" -> :medium
-        "low" -> :low
-        _ -> false
-      end
 
     format =
       cond do
@@ -556,62 +536,50 @@ defmodule Mix.Tasks.Sobelow do
 
     format = out_format(out, format)
 
-    ignored =
-      case Keyword.get(opts, :ignore, []) do
-        ignore_str when is_binary(ignore_str) -> String.split(ignore_str, ",", trim: true)
-        ignore -> ignore
-      end
-
-    only =
-      case Keyword.get(opts, :only, []) do
-        only_str when is_binary(only_str) -> String.split(only_str, ",", trim: true)
-        only -> only
-      end
-
+    only = list_option(opts, :only)
     validate_only!(only)
-
-    ignored_files =
-      case Keyword.get(opts, :ignore_files, []) do
-        ignore_files when is_list(ignore_files) ->
-          Enum.map(ignore_files, &Path.expand(&1, root))
-
-        ignore_files_str when is_binary(ignore_files_str) ->
-          for i <- String.split(ignore_files_str, ",", trim: true), do: Path.expand(i, root)
-      end
-
-    threshold =
-      Keyword.get(opts, :threshold, "low")
-      |> to_string()
-      |> String.downcase()
-      |> case do
-        "high" -> :high
-        "medium" -> :medium
-        _ -> :low
-      end
 
     %{
       root: root,
       verbose: verbose,
-      details: details,
-      private: private,
-      strict: strict,
+      details: Keyword.get(opts, :details),
+      private: Keyword.get(opts, :private, false),
+      strict: Keyword.get(opts, :strict, false),
       summary: Keyword.get(opts, :summary, false),
-      skip: skip,
-      mark_skip_all: mark_skip_all,
-      clear_skip: clear_skip,
+      skip: Keyword.get(opts, :skip, false),
+      mark_skip_all: Keyword.get(opts, :mark_skip_all, false),
+      clear_skip: Keyword.get(opts, :clear_skip, false),
       legacy_skips: Keyword.get(opts, :legacy_skips, false),
       router: router,
-      exit_on: exit_on,
+      exit_on: level(opts[:exit], false),
       format: format,
-      ignored: ignored,
+      ignored: list_option(opts, :ignore),
       only: only,
-      ignored_files: ignored_files,
+      ignored_files: Enum.map(list_option(opts, :ignore_files), &Path.expand(&1, root)),
       include_mix_tasks: Keyword.get(opts, :include_mix_tasks, false),
       include_scripts: Keyword.get(opts, :include_scripts, false),
       out: out,
-      threshold: threshold,
-      version: version
+      threshold: level(opts[:threshold], :low),
+      version: Keyword.get(opts, :version, false)
     }
+  end
+
+  @spec list_option(keyword(), atom()) :: [String.t()]
+  defp list_option(opts, key) do
+    case Keyword.get(opts, key, []) do
+      value when is_binary(value) -> String.split(value, ",", trim: true)
+      values -> values
+    end
+  end
+
+  @spec level(String.t() | atom(), false | :low) :: Sobelow.Finding.confidence() | false
+  defp level(value, default) do
+    case String.downcase(to_string(value)) do
+      "high" -> :high
+      "medium" -> :medium
+      "low" -> :low
+      _ -> default
+    end
   end
 
   # Both engines require an active allow-list. The default also validates
@@ -623,8 +591,6 @@ defmodule Mix.Tasks.Sobelow do
     end
   end
 
-  # Future updates will include format hinting based on the outfile name. Additional output
-  # formats will also be added.
   defp out_format(nil, format), do: format
   defp out_format("", format), do: format
 

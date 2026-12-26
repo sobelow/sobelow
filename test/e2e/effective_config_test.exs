@@ -39,8 +39,8 @@ defmodule Sobelow.EffectiveConfigTest do
   test "keyword overrides merge before HSTS is checked" do
     temp_fixture_file("basic", "config/prod.exs", """
     config :basic, BasicWeb.Endpoint, https: [port: 443], force_ssl: [hsts: true]
-    config :basic, BasicWeb.Endpoint, force_ssl: [rewrite_on: [:x_forwarded_proto]]
     config :basic, BasicWeb.Endpoint, force_ssl: [hsts: false]
+    config :basic, BasicWeb.Endpoint, force_ssl: [rewrite_on: [:x_forwarded_proto]]
     """)
 
     assert [_] = scan("basic") |> production_hsts()
@@ -58,12 +58,7 @@ defmodule Sobelow.EffectiveConfigTest do
   end
 
   test "conditional WebSocket origin defaults are low confidence" do
-    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-    defmodule BasicWeb.Endpoint do
-      use Phoenix.Endpoint, otp_app: :basic
-      socket "/live", Phoenix.LiveView.Socket, websocket: []
-    end
-    """)
+    basic_endpoint(~s|socket "/live", Phoenix.LiveView.Socket, websocket: []|)
 
     temp_fixture_file("basic", "config/runtime.exs", """
     if custom_environment?() do
@@ -81,14 +76,7 @@ defmodule Sobelow.EffectiveConfigTest do
         {"other transport options", ~s|socket "/socket", BasicWeb.UserSocket, longpoll: true|}
       ] do
     test "#{form} inherits the endpoint origin check" do
-      socket = unquote(socket)
-
-      temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-      defmodule BasicWeb.Endpoint do
-        use Phoenix.Endpoint, otp_app: :basic
-        #{socket}
-      end
-      """)
+      basic_endpoint(unquote(socket))
 
       temp_fixture_file("basic", "config/prod.exs", """
       config :basic, BasicWeb.Endpoint, check_origin: false
@@ -106,12 +94,7 @@ defmodule Sobelow.EffectiveConfigTest do
   end
 
   test "ignored endpoint config cannot replace an earlier origin default" do
-    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-    defmodule BasicWeb.Endpoint do
-      use Phoenix.Endpoint, otp_app: :basic
-      socket "/live", Phoenix.LiveView.Socket
-    end
-    """)
+    basic_endpoint(~s|socket "/live", Phoenix.LiveView.Socket|)
 
     temp_fixture_file(
       "basic",
@@ -133,15 +116,12 @@ defmodule Sobelow.EffectiveConfigTest do
   end
 
   test "disabled WebSockets and explicit origin checks override an unsafe endpoint default" do
-    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-    defmodule BasicWeb.Endpoint do
-      use Phoenix.Endpoint, otp_app: :basic
-      socket "/disabled", BasicWeb.UserSocket, websocket: false, longpoll: true
-      socket "/checked", BasicWeb.UserSocket, websocket: [check_origin: true]
-      socket "/allowlist", BasicWeb.UserSocket, websocket: [check_origin: ["https://example.com"]]
-      socket "/conn", BasicWeb.UserSocket, websocket: [check_origin: :conn]
-    end
-    """)
+    basic_endpoint([
+      ~s|socket "/disabled", BasicWeb.UserSocket, websocket: false, longpoll: true|,
+      ~s|socket "/checked", BasicWeb.UserSocket, websocket: [check_origin: true]|,
+      ~s|socket "/allowlist", BasicWeb.UserSocket, websocket: [check_origin: ["https://example.com"]]|,
+      ~s|socket "/conn", BasicWeb.UserSocket, websocket: [check_origin: :conn]|
+    ])
 
     temp_fixture_file("basic", "config/prod.exs", """
     config :basic, BasicWeb.Endpoint, check_origin: false
@@ -151,14 +131,11 @@ defmodule Sobelow.EffectiveConfigTest do
   end
 
   test "default-enabled sockets retain low confidence for dynamic endpoint origin checks" do
-    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-    defmodule BasicWeb.Endpoint do
-      use Phoenix.Endpoint, otp_app: :basic
-      socket "/implicit", BasicWeb.UserSocket
-      socket "/explicit", BasicWeb.UserSocket, websocket: true
-      socket "/other", BasicWeb.UserSocket, longpoll: true
-    end
-    """)
+    basic_endpoint([
+      ~s|socket "/implicit", BasicWeb.UserSocket|,
+      ~s|socket "/explicit", BasicWeb.UserSocket, websocket: true|,
+      ~s|socket "/other", BasicWeb.UserSocket, longpoll: true|
+    ])
 
     temp_fixture_file("basic", "config/runtime.exs", """
     config :basic, BasicWeb.Endpoint, check_origin: origin_setting()
@@ -169,14 +146,11 @@ defmodule Sobelow.EffectiveConfigTest do
   end
 
   test "dynamic socket options cannot abort a scan" do
-    temp_fixture_file("basic", "lib/basic_web/endpoint.ex", """
-    defmodule BasicWeb.Endpoint do
-      use Phoenix.Endpoint, otp_app: :basic
-      socket "/attribute", BasicWeb.UserSocket, @socket_options
-      socket "/call", BasicWeb.UserSocket, socket_options()
-      socket "/merge", BasicWeb.UserSocket, [websocket: true] ++ @socket_options
-    end
-    """)
+    basic_endpoint([
+      ~s|socket "/attribute", BasicWeb.UserSocket, @socket_options|,
+      ~s|socket "/call", BasicWeb.UserSocket, socket_options()|,
+      ~s|socket "/merge", BasicWeb.UserSocket, [websocket: true] ++ @socket_options|
+    ])
 
     report = scan("basic")
 

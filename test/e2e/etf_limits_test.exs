@@ -105,13 +105,13 @@ defmodule Sobelow.ETFLimitsTest do
     )
 
     during = compare(opts, before.incremental)
-    assert during.stats.checks_reused > 0
+    assert %{files_reused: 2, checks_reused: 2, files_checked: 1} = during.stats
     assert during.stats.etf_candidates == 1
     assert [_] = during.findings
 
     write(root, "lib/bridge.ex", bridge)
     restored = compare(opts, during.incremental)
-    assert restored.stats.checks_reused > 0
+    assert %{files_reused: 2, checks_reused: 2, files_checked: 1} = restored.stats
     assert decoded(restored) == decoded(before)
   end
 

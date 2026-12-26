@@ -15,7 +15,8 @@ the code. Generating them from a scan would hide the mistakes they test for.
 
 The base project contains the server-selected variant. The two URL variants
 replace only `lib/file_live.ex`. All three use the same route and reader.
-Compile an isolated copy with Elixir 1.15 or later and the locked dependencies.
+Compile an isolated copy with Elixir 1.16 or later to satisfy the locked
+`phoenix_template` dependency.
 Sobelow itself reads the source on its full supported matrix without building
 the fixture or depending on Phoenix.
 

@@ -2,15 +2,14 @@
 
 import argparse
 import csv
-import json
 import math
 import os
 import sys
 from pathlib import Path
 from statistics import median
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 
-from bench.scanner.source_memory import FILES, generate
+from bench.scanner.source_memory import FILES, generate, measure_child
 
 MODES = ("fresh", "snapshot", "incremental")
 
@@ -21,18 +20,9 @@ def trial(root, mode, edits, clients, sources, apps):
         "-pa", "_build/prod/lib/sobelow/ebin", "bench/incremental/measure.exs",
         str(root), mode, str(edits), str(clients),
     ]
-    with TemporaryFile() as output:
-        actions = [(os.POSIX_SPAWN_DUP2, output.fileno(), 1)]
-        pid = os.posix_spawnp(args[0], args, os.environ, file_actions=actions)
-        _, status, usage = os.wait4(pid, 0)
-        if status:
-            raise RuntimeError(f"{mode} failed with {os.waitstatus_to_exitcode(status)}")
-        output.seek(0)
-        data = json.load(output)
-
+    data, peak, _ = measure_child(os.posix_spawnp, args, f"{mode} failed with")
     samples = data["samples"]
     latencies = sorted(s["ms"] for s in samples)
-    peak = usage.ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
     stats = [
         data["initial"]["ms"], median(latencies),
         latencies[math.ceil(0.95 * len(samples)) - 1],

@@ -21,9 +21,8 @@ defmodule Sobelow.ProjectFlowTest do
 
     for r <- run["results"], [loc] = r["locations"], {^file, line} <- [site(loc)] do
       steps =
-        for flow <- Map.get(r, "codeFlows", []),
-            thread <- flow["threadFlows"],
-            %{"location" => loc} <- thread["locations"],
+        for path <- sarif_paths(r),
+            loc <- path,
             do: {site(loc), loc["message"]["text"]}
 
       {line, steps}
@@ -34,6 +33,7 @@ defmodule Sobelow.ProjectFlowTest do
     do: {l["artifactLocation"]["uri"], l["region"]["startLine"]}
 
   defp lines(results), do: Enum.sort(for({n, [_ | _]} <- results, do: n))
+  defp untraced_lines(results), do: Enum.sort(for({n, []} <- results, do: n))
 
   test "an assignment followed by a return through an aliased context reaches only SQL text" do
     temp_fixture_file("basic", @context, """
@@ -101,6 +101,7 @@ defmodule Sobelow.ProjectFlowTest do
 
     results = scan_flows("Traversal.FileModule", @controller)
     assert lines(results) == [7, 12]
+    assert untraced_lines(results) == [6, 14]
     assert {12, steps} = List.keyfind(results, 12, 0)
     assert Enum.any?(steps, fn {site, msg} -> site == {@controller, 9} and msg =~ "case" end)
   end
@@ -150,6 +151,7 @@ defmodule Sobelow.ProjectFlowTest do
 
     results = scan_flows("XSS.Raw", @live)
     assert lines(results) == [10]
+    assert untraced_lines(results) == [11, 12]
     assert {10, path} = List.keyfind(results, 10, 0)
     assert Enum.any?(path, fn {site, msg} -> site == {@live, 5} and msg =~ "@body" end)
   end
@@ -200,6 +202,7 @@ defmodule Sobelow.ProjectFlowTest do
 
     results = scan_flows("Traversal.FileModule", @controller)
     assert lines(results) == [7, 12]
+    assert untraced_lines(results) == [8, 9, 10, 11]
     assert {7, path} = List.keyfind(results, 7, 0)
     assert Enum.any?(path, fn {site, msg} -> site == {@context, 2} and msg =~ "binds" end)
   end
@@ -249,6 +252,7 @@ defmodule Sobelow.ProjectFlowTest do
 
     results = scan_flows("XSS.Raw", @template)
     assert lines(results) == [1, 2]
+    assert untraced_lines(results) == [3, 4, 5]
     assert {2, [{{@live, 3}, msg} | _]} = List.keyfind(results, 2, 0)
     assert msg =~ "event payload"
   end

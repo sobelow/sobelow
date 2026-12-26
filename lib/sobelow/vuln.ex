@@ -41,6 +41,37 @@ defmodule Sobelow.Vuln do
     end)
   end
 
+  @doc "Report a dependency that matches an exact release string or a version requirement."
+  @spec advisory(
+          Path.t(),
+          {String.t(), String.t()},
+          {:exact | :requirements, [String.t()]},
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: [Finding.t()]
+  def advisory(root, {package, label}, criteria, detail, cve, mod) do
+    with {file, raw} <- dependency_version(root, package),
+         {:ok, version} <- affected_version(raw, criteria) do
+      [finding(file, version, label, detail, cve, mod)]
+    else
+      _ -> []
+    end
+  end
+
+  defp affected_version(raw, {:exact, versions}) do
+    if raw in versions, do: {:ok, raw}, else: :error
+  end
+
+  defp affected_version(raw, {:requirements, requirements}) do
+    with {:ok, version} <- Version.parse(raw),
+         true <- Enum.any?(requirements, &Version.match?(version, &1)) do
+      {:ok, version}
+    else
+      _ -> :error
+    end
+  end
+
   @doc false
   # Read only literal version metadata. Projects often have a committed lockfile
   # but no `deps/` tree (for example in source archives or CI before deps.get).

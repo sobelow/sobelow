@@ -39,6 +39,13 @@ defmodule Sobelow.VerificationTest do
 
   defp changes(result), do: Enum.reject(result.changes, &(&1.kind == :unchanged))
 
+  @spec confirmed_pass(Verification.t()) :: Verification.Result.t()
+  defp confirmed_pass(task) do
+    assert %{decision: :pass} = result = Verification.finish(task)
+    assert Verification.confirm(task, result) == result
+    result
+  end
+
   defp baseline(dir, opts, extra) do
     path = Path.join(dir, "trusted.json")
     review = [owner: "PRIVATE_OWNER", reason: "PRIVATE_REASON"]
@@ -188,6 +195,7 @@ defmodule Sobelow.VerificationTest do
     expired = report(Keyword.put(settings, :as_of, ~D[2030-01-02]))
     delta = compare(first, expired)
     assert length(delta.reviews.after.expired) == 15
+    assert Enum.sort(Enum.map(delta.changes, & &1.id)) == Enum.sort(delta.reviews.after.expired)
     assert Enum.all?(delta.changes, &(:review_expired in &1.reasons))
 
     assert {:error, :unexamined_reviews} =
@@ -225,9 +233,7 @@ defmodule Sobelow.VerificationTest do
     root: root
   } do
     {:ok, task} = Verification.start(opts)
-    result = Verification.finish(task)
-    assert result.decision == :pass
-    assert Verification.confirm(task, result) == result
+    result = confirmed_pass(task)
     {:ok, other} = Verification.start(opts)
     assert Verification.confirm(other, result).reasons == [:wrong_task]
 
@@ -244,18 +250,21 @@ defmodule Sobelow.VerificationTest do
     for relative <- ["lib/added.ex", "mix.lock", "config/prod.exs", "deps/plug/mix.exs"] do
       path = Path.join(root, relative)
       File.mkdir_p!(Path.dirname(path))
-      before = Verification.finish(task)
+      before = confirmed_pass(task)
       File.write!(path, "")
       assert Verification.confirm(task, before).reasons == [:stale_scan]
       File.rm!(path)
     end
 
+    before_edit = confirmed_pass(task)
     stamp = File.stat!(file).mtime
     edit(file, [{"guide.txt", "other.txt"}])
     File.touch!(file, stamp)
-    assert Verification.confirm(task, result).reasons == [:stale_scan]
+    assert Verification.confirm(task, before_edit).reasons == [:stale_scan]
+
+    before_delete = confirmed_pass(task)
     File.rm!(file)
-    assert Verification.confirm(task, result).reasons == [:stale_scan]
+    assert Verification.confirm(task, before_delete).reasons == [:stale_scan]
   end
 
   test "a callback can fix a finding without proving why an ID went away", %{
@@ -308,19 +317,18 @@ defmodule Sobelow.VerificationTest do
     File.cp_r!(root, other)
     left = report(opts)
     right = report(Keyword.put(opts, :root, other))
-    assert compare(left, right).counts.unchanged == 15
-
-    assert compare(left, right) ==
-             compare(left, %{right | findings: Enum.reverse(right.findings)})
+    assert %{counts: %{unchanged: 15}} = expected = compare(left, right)
+    assert expected == compare(left, %{right | findings: Enum.reverse(right.findings)})
 
     path = Path.join(root, "lib/new.ex")
     File.write!(path, "defmodule Example do\n def read(p), do: File.read(p)\nend")
     first = report(opts)
     edit(path, [{"File.read(p)", "(File.read(p); File.read(p))"}])
-    delta = compare(first, report(opts))
+    doubled = report(opts)
+    delta = compare(first, doubled)
     assert delta.counts.new == 2 and delta.counts.no_longer_reported == 1
     File.rename!(path, Path.join(root, "lib/renamed.ex"))
-    assert compare(first, report(opts)).counts.no_longer_reported == 1
+    assert %{new: 2, no_longer_reported: 2, unchanged: 15} = compare(doubled, report(opts)).counts
 
     a = report([ignore_files: ["lib/store.ex"]] ++ opts)
     b = report([ignore_files: ["lib/page_controller.ex"]] ++ opts)
@@ -517,9 +525,17 @@ defmodule Sobelow.VerificationTest do
     File.mkdir_p!(Path.join(root, "apps"))
     app = Path.join(root, "apps/a")
     File.cp_r!(fixture_path("quality"), app)
+    skips = Path.join(app, ".sobelow-skips")
+    File.write!(skips, "first")
     {:ok, task} = Verification.start(root: root, workspace: true, only: ["Traversal"])
-    result = Verification.finish(task)
-    assert result.decision == :pass
+    result = confirmed_pass(task)
+
+    File.write!(skips, "other")
+    assert Verification.confirm(task, result).reasons == [:stale_scan]
+    assert Verification.finish(task).reasons == [:skip_file_changed]
+    File.write!(skips, "first")
+    assert Verification.confirm(task, result) == result
+
     File.cp_r!(app, Path.join(root, "apps/b"))
     assert Verification.confirm(task, result).reasons == [:stale_scan]
     assert Verification.finish(task).decision == :inconclusive

@@ -60,6 +60,8 @@ including duplicates, locations, variables, source expressions, both
 historical skip hashes and existing traces. The gate also checks the
 distribution of confidence changes, coverage counts, decoded JSON
 stdout, editor output lines, quiet output and GitHub annotations.
+The recorder checks `sobelow_version` against each build's Mix version
+before using the two pins' version (`0.19.0`) for the JSON digest.
 The `--main` replay also compares the fallback's sorted rows, confidence,
 traces and captured output digests to that independent build. For the
 default engine, the recorder derives one expected confidence-group change
@@ -200,6 +202,19 @@ if the reference marked the invocation successful. Silent omissions in
 older builds still require review.
 A reference that halts before rendering has no comparable findings.
 The candidate still runs and its policy and coverage remain in the report.
+
+A candidate's SARIF invocation must agree with its v2 coverage status.
+A failed invocation or a blocking notification alongside a complete v2
+report makes the comparison `inconsistent`. A missing-router warning alone
+is allowed. The comparator also checks the v2 suppression count, the
+unsuppressed counts by confidence, the visible grades in both JSON formats
+and the exit decision. The display and exit thresholds apply independently.
+
+Missing or malformed comparison inputs make the report `unavailable`.
+The error identifies the scanner, format and process exit. These checks
+cover the fields used for comparison, including candidate SARIF locations
+and trace steps. They do not validate the full JSON or SARIF schemas.
+Older references can omit invocations, locations and partial fingerprints.
 
 Read [the engine design](../../guides/ENGINE.md) and the [measured comparison](../../guides/COMPARISON.md)
 before deciding what to run on a broader corpus.

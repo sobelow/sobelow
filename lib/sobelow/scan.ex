@@ -111,7 +111,6 @@ defmodule Sobelow.Scan do
       include_scripts: request.include_scripts,
       include_mix_tasks: request.include_mix_tasks,
       router: request.router,
-      # Strictness is evaluated after all diagnostics have been collected.
       strict: false
     }
 
@@ -182,6 +181,18 @@ defmodule Sobelow.Scan do
   @doc "Count one rule evaluation when a scan is active."
   @spec checked() :: integer() | nil
   def checked, do: increment(:checks_run)
+
+  @doc "Count the outcome of a rule invocation and return only fully prepared findings."
+  @spec finish_check([Sobelow.Finding.t()] | :failed) :: [Sobelow.Finding.t()]
+  def finish_check(:failed) do
+    increment(:checks_failed)
+    []
+  end
+
+  def finish_check(findings) do
+    checked()
+    findings
+  end
 
   @doc "Update this worker's counter and return its new value, or nil outside a scan."
   @spec increment(atom(), integer()) :: integer() | nil
@@ -354,7 +365,6 @@ defmodule Sobelow.Scan do
     if table = current() do
       key = {:file, Path.expand(path)}
       details = if status in [:unparseable, :unreadable], do: details(message, position)
-      # A secondary consumer cannot undo an ignore or a parse diagnostic.
       from = if status == :unparseable, do: [:pending, :scanned], else: [:pending]
 
       Enum.each(from, fn previous ->

@@ -2,16 +2,7 @@ defmodule Sobelow.GithubAnnotationsTest do
   use Sobelow.CoverageCase, async: false
 
   setup do
-    workspace = System.get_env("GITHUB_WORKSPACE")
-    System.delete_env("GITHUB_WORKSPACE")
-
-    on_exit(fn ->
-      if workspace,
-        do: System.put_env("GITHUB_WORKSPACE", workspace),
-        else: System.delete_env("GITHUB_WORKSPACE")
-    end)
-
-    :ok
+    Sobelow.TestEnv.unset("GITHUB_WORKSPACE")
   end
 
   defp add(overrides) do
@@ -95,14 +86,41 @@ defmodule Sobelow.GithubAnnotationsTest do
   test "files outside the workspace retain an absolute location" do
     workspace = Path.join(File.cwd!(), "nested")
     System.put_env("GITHUB_WORKSPACE", workspace)
-    filename = Path.expand("lib/controller.ex")
+    filename = Path.expand("lib/page,%3A:controller.ex")
     add(filename: filename)
-    assert FindingLog.github() =~ "file=#{filename},"
+
+    assert annotation_file(FindingLog.github()) == filename
+  end
+
+  @tag :tmp_dir
+  test "a project link cannot make unrelated absolute paths workspace-relative", %{tmp_dir: dir} do
+    base = Path.join(dir, "workspace")
+    target = Path.join(base, "app")
+    project = Path.join(dir, "linked")
+    File.mkdir_p!(target)
+    File.ln_s!(target, project)
+
+    for {file, expected} <- [
+          {dir <> "/other/../outside.ex", Path.join(dir, "outside.ex")},
+          {base <> "/other/../tool.ex", "tool.ex"},
+          {project <> "/lib/page.ex", "app/lib/page.ex"}
+        ] do
+      finding = %Finding{filename: file, type: "Test", confidence: :high}
+      report = %Sobelow.Report{findings: [finding], threshold: :low, root: project}
+      output = Sobelow.Report.render(report, "github", github_workspace: base)
+      assert annotation_file(output) == expected
+    end
   end
 
   test "a scan root is matched on complete path segments" do
     Application.put_env(:sobelow, :root, "app")
     add(filename: "application/lib/controller.ex")
     assert FindingLog.github() =~ "file=application/lib/controller.ex,"
+  end
+
+  @spec annotation_file(String.t()) :: String.t()
+  defp annotation_file(output) do
+    assert [encoded] = Regex.run(~r/^::warning file=([^,]+),/m, output, capture: :all_but_first)
+    URI.decode(encoded)
   end
 end

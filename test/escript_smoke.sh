@@ -33,6 +33,7 @@ expect_status() {
 }
 
 expect_status 0 --no-config --details SBLW019
+grep -Fqx '# Directory Traversal in `File` function' "$scan_tmp/stdout"
 cp "$scan_tmp/stdout" "$scan_tmp/details"
 expect_status 0 --no-config --details Traversal.FileModule
 cmp "$scan_tmp/details" "$scan_tmp/stdout"
@@ -87,12 +88,12 @@ expect_status 1 --private --root "$scan_tmp/missing"
 grep -q 'Scan root is not a directory' "$scan_tmp/stderr"
 expect_status 1 --private --format jsson
 grep -q 'Invalid --format' "$scan_tmp/stderr"
-expect_status 1 --private --exit high --root test/fixtures/apps/basic --format json
-expect_status 1 --private --exit medium --root test/fixtures/apps/basic --format json
-expect_status 1 --private --exit low --root test/fixtures/apps/basic --format json
 for threshold in high medium low; do
+  expect_status 1 --private --exit "$threshold" --root test/fixtures/apps/basic --format json
+  grep -Eq '"total_findings": 10(,|$)' "$scan_tmp/stdout"
   expect_status 0 --private --exit "$threshold" --root test/fixtures/apps/basic --format quiet \
     --ignore Config,XSS,SQL,CI,RCE,DOS,Traversal,Misc,Vuln
+  test ! -s "$scan_tmp/stdout"
 done
 
 cp -R test/fixtures/apps/basic "$scan_tmp/app"
@@ -152,7 +153,11 @@ grep -q '"total_findings": 10' "$scan_tmp/stdout"
 expect_status 1 --engine next --root test/fixtures/apps/basic --exit high --format sarif
 grep -q '"codeFlows"' "$scan_tmp/stdout"
 expect_status 1 --engine next --root test/fixtures/apps/basic --only XSS.Raw --exit --format quiet
+grep -Fq 'Sobelow: 1 finding found.' "$scan_tmp/stdout"
+test ! -s "$scan_tmp/stderr"
 expect_status 1 --engine next --root test/fixtures/apps/basic --only Misc.FilePath
+test ! -s "$scan_tmp/stdout"
+grep -Fq 'Invalid --only module: Misc.FilePath' "$scan_tmp/stderr"
 expect_status 2 --engine next --root test/fixtures/apps/no_router --only Config.CSRF --no-router
 grep -q 'empty' "$scan_tmp/stderr"
 
@@ -245,25 +250,22 @@ cmp "$scan_tmp/original" "$scan_tmp/workspace/reviewed.json"
 # The comparison driver runs real executables and must report missing
 # reference output separately from a measured difference.
 compare=(elixir -pa _build/prod/lib/jason/ebin -pa _build/prod/lib/sobelow/ebin tools/compatibility/compare.exs)
+expect_compare() {
+  local expected=$1 actual=0
+  shift
+  "${compare[@]}" "$@" > "$scan_tmp/comparison" 2> "$scan_tmp/diagnostics" || actual=$?
+  test "$actual" -eq "$expected"
+}
 "${compare[@]}" --fail-on-change test/fixtures/apps/basic > "$scan_tmp/comparison"
 grep -q '"changed": false' "$scan_tmp/comparison"
-comparison_status=0
-"${compare[@]}" --fail-on-change --threshold high --exit low "$scan_tmp/threshold" \
-  > "$scan_tmp/comparison" 2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 1
+expect_compare 1 --fail-on-change --threshold high --exit low "$scan_tmp/threshold"
 grep -q '"changed": true' "$scan_tmp/comparison"
 printf 'def missing(' > "$scan_tmp/threshold/lib/broken.ex"
-comparison_status=0
-"${compare[@]}" "$scan_tmp/threshold" > "$scan_tmp/comparison" \
-  2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 2
+expect_compare 2 "$scan_tmp/threshold"
 grep -q '"reference_coverage"' "$scan_tmp/comparison"
 grep -q '"status": "partial"' "$scan_tmp/comparison"
 grep -q '"unparseable": 1' "$scan_tmp/comparison"
-comparison_status=0
-"${compare[@]}" --strict "$scan_tmp/threshold" > "$scan_tmp/comparison" \
-  2> "$scan_tmp/diagnostics" || comparison_status=$?
-test "$comparison_status" -eq 2
+expect_compare 2 --strict "$scan_tmp/threshold"
 grep -q '"status": "unavailable"' "$scan_tmp/comparison"
 grep -q '"candidate_status": "partial"' "$scan_tmp/comparison"
 

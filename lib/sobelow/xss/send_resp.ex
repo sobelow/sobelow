@@ -254,10 +254,7 @@ defmodule Sobelow.XSS.SendResp do
 
   defp setter?({{:., _, [{:__aliases__, _, aliases}, name]}, _, args} = setter, _extra)
        when name in @setters and is_list(args) do
-    case Sobelow.Lexical.matches?(setter, :Conn) do
-      nil -> List.last(aliases) == :Conn
-      matched? -> matched?
-    end
+    Parse.Calls.alias_matches?(setter, aliases, :Conn)
   end
 
   defp setter?(_, _extra), do: false

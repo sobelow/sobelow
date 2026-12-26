@@ -56,8 +56,9 @@ MIX_ENV=prod mix escript.build
 ./sobelow --engine legacy --private --no-config --root test/fixtures/apps/basic --format json
 ```
 
-The fallback runs one project at a time. Omit `--workspace` and v2 review
-options when using it. Both engines include the current checks and parser
+The fallback runs one project at a time with fixed ETF budgets. Omit
+`--workspace`, `--format json-v2`, v2 review options and all `--etf-*`
+overrides. Both engines include the current checks and parser
 fixes. To compare against the version you last shipped, retain that binary.
 Review changed confidence, findings and exits before enforcing a new CI
 policy.
@@ -143,7 +144,8 @@ that can be absent.
 | `flow_files_evaluated`, `flow_files_reused` | Files with entry points evaluated again or replayed after validating their lookups. |
 | `files_checked`, `files_reused` | Files scheduled or reused in the built-in function pass. |
 | `dependencies_changed` | Files rechecked because linked evidence or a template changed while the source and rule selection stayed the same. |
-| `checks_run`, `checks_reused` | Executed and reused checks. Both count toward coverage. |
+| `checks_run`, `checks_reused` | Successful and reused checks. A router with no pipelines counts once per selected custom pipeline rule. |
+| `checks_failed` | Failed rule invocations. With no successful or reused checks, rule failures cause exit 2. |
 | `fallbacks` | Projects where unreliable inputs prevented reuse in the function pass. |
 | `cache_bytes`, `evictions` | Size of the returned incremental cache and entries dropped to fit the budget. |
 
@@ -182,16 +184,17 @@ Incomplete coverage and filtered inputs can leave reviews unexamined.
 Review files may contain team-specific notes, and ordinary verbose text
 can contain source. Handle both accordingly.
 
-## Confidence levels are triage guidance, not severity
+## Using confidence to triage findings
 
-Every finding carries High, Medium, or Low confidence. This is Sobelow's confidence
-that the code is *reachable with attacker-controlled input* — not how bad the bug
-would be.
+Read the confidence grade alongside the rule and the evidence basis in
+`--format json-v2`. Assess impact separately.
 
-- **High** — the tainted value traces back to a function parameter or `conn.params`.
-- **Medium** — the dangerous call is present but the input source is less certain.
-- **Low** — the pattern looks dangerous but Sobelow cannot tell whether it takes
-  user input. Often, but not always, a false positive.
+- **High** can reflect a path from a request parameter or a rule-specific
+  decision. For example, `Config.Secrets` grades a hard-coded value high
+  without needing a request path.
+- **Medium** often means a check found a relevant call with an uncertain input.
+- **Low** can reflect limited context or a rule's confidence ceiling. A
+  finding can have a request path and still be low confidence.
 
 Sobelow intentionally over-reports. **A green (low) finding may still be critical.**
 Never tell a user their code is safe because findings are low confidence, and never
@@ -289,8 +292,9 @@ If a legacy file contains `out:`, move the destination to `--out` or
 pass `--no-config` to bypass all file settings. Unknown module names in
 `--ignore` or `--only` are errors on the default engine.
 
-Commit `.sobelow-conf`. Paths in it are stored relative to the project root, so it
-works on other machines and in CI.
+Review paths before committing `.sobelow-conf`. Sobelow saves in-project
+file exclusions relative to the root and preserves the supplied `--router`
+path. Use a relative router path for a portable configuration.
 
 ## CI
 
@@ -315,7 +319,9 @@ mix sobelow --format sarif --out results.sarif
 mix sobelow --format github       # GitHub Actions workflow annotations
 ```
 
-`--out` implies a machine-readable format. Text output becomes `json`.
+With `--out`, the `txt`, `compact` and `flycheck` formats become `json`.
+Quiet mode still writes a human-readable count or an empty file. For CI
+consumers, choose an explicit format and omit `--quiet`.
 
 The `github` format emits warning annotations with confidence levels in the
 messages. It uses `GITHUB_WORKSPACE` for repository-relative file locations,
@@ -372,17 +378,23 @@ findings.
   sigil directly and conventionally named, colocated `.html.heex` templates.
 
 The analysis starts at public two-argument controller functions and LiveView
-event handlers. It follows assignments and rebindings, literal map keys, tuple
-positions, and branches in `case`, `with`, `if`, and `unless`. Calls and pipes
-can cross files through a statically resolved public function. Local private
-helpers are supported too. Return values carry evidence back to the caller.
+`handle_event/3` and `handle_params/3` callbacks. It follows assignments
+and rebindings, literal map keys, tuple positions and branches in `case`,
+`with`, `if` and `unless`. Calls and pipes can cross files through a statically
+resolved public function. Local private helpers are supported too. Return
+values carry evidence back to the caller.
 
-Each checked argument shows the first supported path in source order. Dynamic
-dispatch, ambiguous helper clauses, and paths beyond the analysis limits can
-leave a finding without a trace. Guards and unknown branch conditions can
-leave several alternatives open. A trace describes a possible flow. When
-reviewing a controller path, check that the entry point is routed and that the
-branches shown can run together. The finding keeps its confidence and fingerprint.
+A checked argument usually shows the first supported path in source order.
+The default engine can retain both a URL path and another request path.
+A URL path alone cannot raise confidence. A new controller path can raise
+it and change the CI decision while keeping the same skip fingerprint.
+The ETF decoder check can also show multiple callers. Rendering the same
+report in another format preserves the decision.
+
+Dynamic dispatch, ambiguous helper clauses and analysis limits can leave
+a finding without a trace. Guards and unknown conditions can leave several
+branches open. A trace describes a possible flow. For a controller path,
+check that the entry point is routed and the branches shown can run together.
 
 It also does not check dependencies for known CVEs in general — the `Vuln.*` checks
 cover a small fixed set of historical advisories by reading installed dependency

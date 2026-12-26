@@ -80,7 +80,6 @@ defmodule Sobelow.Utils do
     filepath |> SourceTree.list(optional: true) |> elem(1)
   end
 
-  # Setup Utils
   @doc """
   Read the project app name from quoted Mix configuration. Unresolved expressions can remain
   as syntax.

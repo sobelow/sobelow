@@ -23,6 +23,8 @@ defmodule Sobelow.RulePack.Registry do
   def register!([]), do: []
 
   def register!(packs) do
+    unless nonempty_list?(packs), do: raise(ScanError, "Invalid rule pack list")
+
     manifests = Enum.map(packs, &manifest!/1)
     unique!(Enum.map(manifests, & &1.namespace), "rule pack namespace")
 
@@ -65,17 +67,15 @@ defmodule Sobelow.RulePack.Registry do
   end
 
   defp manifest!(module) do
-    case read!(module, :manifest) do
-      %{namespace: namespace, sobelow: constraint, rules: [_ | _] = rules}
-      when is_binary(namespace) and is_binary(constraint) and is_list(rules) ->
-        if not Regex.match?(@namespace, namespace) or not is_nil(Registry.lookup(namespace)),
-          do: raise(ScanError, "Invalid or reserved rule pack namespace #{inspect(namespace)}")
+    with %{namespace: namespace, sobelow: constraint, rules: rules} <- read!(module, :manifest),
+         true <- is_binary(namespace) and is_binary(constraint) and nonempty_list?(rules) do
+      if not Regex.match?(@namespace, namespace) or not is_nil(Registry.lookup(namespace)),
+        do: raise(ScanError, "Invalid or reserved rule pack namespace #{inspect(namespace)}")
 
-        compatible!(module, constraint)
-        %{namespace: namespace, rules: rules}
-
-      _ ->
-        raise ScanError, "Invalid rule pack manifest from #{inspect(module)}"
+      compatible!(module, constraint)
+      %{namespace: namespace, rules: rules}
+    else
+      _ -> raise ScanError, "Invalid rule pack manifest from #{inspect(module)}"
     end
   end
 
@@ -90,13 +90,12 @@ defmodule Sobelow.RulePack.Registry do
 
   defp rule!(module, namespace) do
     case read!(module, :definition) do
-      %{id: id, name: name, description: description, inputs: [_ | _] = inputs} = definition
-      when is_list(inputs) ->
+      %{id: id, name: name, description: description, inputs: inputs} = definition ->
         help = Map.get(definition, :help, description)
 
         unless namespaced?(name, namespace, ".", @namespace) and is_nil(Registry.lookup(name)) and
                  namespaced?(id, namespace, "/", @slug) and text?(description) and text?(help) and
-                 inputs == Enum.uniq(inputs) and inputs -- @kinds == [] and
+                 nonempty_list?(inputs) and inputs == Enum.uniq(inputs) and inputs -- @kinds == [] and
                  function_exported?(module, :check, 1) do
           raise ScanError, "Invalid rule definition from #{inspect(module)}"
         end
@@ -115,6 +114,9 @@ defmodule Sobelow.RulePack.Registry do
         raise ScanError, "Invalid rule definition from #{inspect(module)}"
     end
   end
+
+  defp nonempty_list?([_ | _] = values), do: not List.improper?(values)
+  defp nonempty_list?(_), do: false
 
   defp namespaced?(name, namespace, separator, pattern) when is_binary(name) do
     case String.split(name, separator, parts: 2) do
@@ -142,8 +144,6 @@ defmodule Sobelow.RulePack.Registry do
 
   defp invoke!(module, callback) do
     apply(module, callback, [])
-  rescue
-    _ -> raise ScanError, "Could not read #{callback}/0 from #{inspect(module)}"
   catch
     _, _ -> raise ScanError, "Could not read #{callback}/0 from #{inspect(module)}"
   end

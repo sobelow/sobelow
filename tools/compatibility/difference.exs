@@ -1,17 +1,12 @@
 defmodule Sobelow.Compatibility.Difference do
   @moduledoc false
+  @incomplete ~w(unparseable unreadable analysis_error analysis_limit)
 
   # The frozen scanner always set executionSuccessful even if individual
   # inputs failed. It has no v2 coverage counters. Report what it disclosed.
   def reference_coverage(%{json: json, sarif: %{"runs" => [run]}, exits: exits}) do
     invocations = Map.get(run, "invocations", [])
-
-    diagnostics =
-      for invocation <- invocations,
-          item <- Map.get(invocation, "toolExecutionNotifications", []),
-          do: get_in(item, ["descriptor", "id"]) || "unknown"
-
-    incomplete = ~w(unparseable unreadable analysis_error analysis_limit)
+    diagnostics = notifications(invocations)
 
     status =
       cond do
@@ -19,7 +14,7 @@ defmodule Sobelow.Compatibility.Difference do
           "inconsistent"
 
         exits.json == 2 or Enum.any?(invocations, &(&1["executionSuccessful"] == false)) or
-            Enum.any?(diagnostics, &(&1 in incomplete)) ->
+            Enum.any?(diagnostics, &(&1 in @incomplete)) ->
           "partial"
 
         true ->
@@ -27,6 +22,27 @@ defmodule Sobelow.Compatibility.Difference do
       end
 
     %{status: status, diagnostics: Enum.frequencies(diagnostics)}
+  end
+
+  @doc "Check the candidate's SARIF execution status against the v2 coverage decision."
+  @spec consistent_coverage?(map(), map()) :: boolean()
+  def consistent_coverage?(run, v2) do
+    invocations = run["invocations"]
+
+    if v2["status"] == "complete" do
+      v2["policy"]["exit_status"] != 2 and
+        Enum.all?(invocations, & &1["executionSuccessful"]) and
+        Enum.all?(notifications(invocations), &(&1 not in @incomplete)) and
+        Enum.all?(v2["diagnostics"], &(&1["status"] not in @incomplete))
+    else
+      Enum.all?(invocations, &(&1["executionSuccessful"] == false))
+    end
+  end
+
+  defp notifications(invocations) do
+    for invocation <- invocations,
+        item <- Map.get(invocation, "toolExecutionNotifications", []),
+        do: get_in(item, ["descriptor", "id"]) || "unknown"
   end
 
   # Compare multisets, including duplicate calls with identical legacy
@@ -87,14 +103,7 @@ defmodule Sobelow.Compatibility.Difference do
   end
 
   defp unmatched(first, second) do
-    counts = Enum.frequencies(second)
-
-    first
-    |> Enum.frequencies()
-    |> Enum.flat_map(fn {item, n} ->
-      List.duplicate(item, max(n - Map.get(counts, item, 0), 0))
-    end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    Enum.group_by(first -- second, &elem(&1, 0), &elem(&1, 1))
   end
 
   # Pair changed confidence at the same line first. Surface a possible move

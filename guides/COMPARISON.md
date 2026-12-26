@@ -56,8 +56,10 @@ partial and two empty reports. Both engines retain all 3,623 original
 occurrences and add this one finding. The default engine preserves all
 116 traces and adds a trace for the new site. The replay checks two
 changed JSON reports for the default engine and one for the fallback.
-It derives the expected reports from the frozen inputs and checks every
-other compared field as before.
+Both historical replays validate each JSON report's `sobelow_version`
+against the build that produced it. They use the pinned version (`0.19.0`)
+for that field in the comparison digest. Expected differences in findings
+and grades are derived from the frozen reports.
 
 The [project check tests](../test/e2e/project_check_test.exs) also change
 the caller of an unchanged decoder. They cover added and skipped callers,
@@ -250,13 +252,19 @@ on Reuse. The snapshot is held in memory during the reuse measurements.
 
 ### Replay the saved contracts
 
-On the same Elixir version and OTP major, the
+Use a disposable checkout of `60bde2b` (Sobelow 0.19.0) with Elixir 1.20.5
+and OTP 29 to reproduce these files. The scanner version appears in the
+rendered reports and versioned evidence, so another build can change
+their digests even when every finding agrees. The
 [merged base reference](../bench/results/base-elixir-1.20.5-otp-29.json) checks both
 historical hashes, normalized findings and rendered output. The
 [Next reference](../bench/results/next-elixir-1.20.5-otp-29.json) also checks
 versioned evidence. The fixture paths and original AST nodes are covered
-by the tests. See [the reproduction guide](../tools/compatibility/README.md) to collect new
-references for another runtime.
+by the tests. For a current comparison, use the
+[scanner benchmark](../bench/scanner/README.md#measure-generated-workloads)
+to capture fresh results with `--engine next --save-reference FILE`. Pass
+`--engine reuse --reference FILE` on the same build and workload. Keep the
+historical captures unchanged.
 
 PR #85 changed the help text for `SBLW014`. The full SARIF rule inventory
 contains that help in all seven workloads. In a temporary replay, restoring
@@ -265,13 +273,20 @@ Base and Next. Only those SARIF digests changed in the saved references.
 The finding and v2 evidence digests stayed unchanged.
 
 ```sh
-export MIX_ENV=test
-mix run --no-start bench/scanner/scan.exs --profile all --format all --runs 1 \
-  --engine legacy --reference bench/results/base-elixir-1.20.5-otp-29.json
-for engine in next reuse; do
-  mix run --no-start bench/scanner/scan.exs --profile all --format all --runs 1 \
-    --engine "$engine" --reference bench/results/next-elixir-1.20.5-otp-29.json
-done
+# Keep the old harness's temporary files inside the disposable 60bde2b checkout.
+(
+  set -e
+  export MIX_ENV=test
+  mix deps.get --check-locked
+  scratch=$(mktemp -d "$PWD/replay.XXXXXXXX")
+  export TMPDIR="$scratch"
+  mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
+    --engine legacy --reference bench/results/base-elixir-1.20.5-otp-29.json
+  for engine in next reuse; do
+    mix run --no-start bench/scan.exs --profile all --format all --runs 1 \
+      --engine "$engine" --reference bench/results/next-elixir-1.20.5-otp-29.json
+  done
+)
 ```
 
 ### Further comparisons

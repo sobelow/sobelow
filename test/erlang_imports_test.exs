@@ -9,7 +9,7 @@ defmodule Sobelow.ErlangImportsTest do
 
     ast
     |> Lexical.functions()
-    |> Enum.map(fn {{_, _, [head | _]} = fun, context} ->
+    |> Map.new(fn {{_, _, [head | _]} = fun, context} ->
       {vars, _params, _meta} =
         Lexical.with_context(context, fn ->
           Parse.get_erlang_fun_vars_and_meta(fun, 0, type, module)
@@ -18,10 +18,8 @@ defmodule Sobelow.ErlangImportsTest do
       lines = vars |> Enum.map(fn {node, _vars} -> Keyword.get(elem(node, 1), :line) end)
       {fun_name(head), Enum.sort(lines)}
     end)
-    |> Map.new()
   end
 
-  defp fun_name({:when, _, [head | _]}), do: fun_name(head)
   defp fun_name({name, _, _}), do: name
 
   test "imported calls, pipes and captures are detected with their effective arities" do

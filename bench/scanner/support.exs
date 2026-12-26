@@ -8,6 +8,8 @@ defmodule Sobelow.Benchmark do
   # json-v2 and by the differential harness, not silently added to a v1 digest.
   @contract ~w(type confidence filename vuln_line_no vuln_col_no vuln_variable vuln_source fun_name fun_line_no fun_source fingerprint legacy_fingerprint code_flows)a
 
+  @doc "Run and optionally compare the selected benchmark cases."
+  @spec run([String.t()]) :: :ok
   def run(args) do
     {:ok, _} = Application.ensure_all_started(:ex_unit)
 
@@ -34,9 +36,8 @@ defmodule Sobelow.Benchmark do
     formats = select(Keyword.get(opts, :format, "quiet"), @formats)
     runs = Keyword.get(opts, :runs, 5)
     if runs < 1, do: raise("runs must be positive")
-    reference = if opts[:reference], do: opts[:reference] |> File.read!() |> Jason.decode!()
     runtime = %{"elixir" => System.version(), "otp" => System.otp_release()}
-    if reference && reference["runtime"] != runtime, do: raise("reference runtime differs")
+    {contracts, expected_evidence} = read_reference(opts[:reference], runtime)
 
     results =
       for profile <- profiles, format <- formats do
@@ -46,8 +47,7 @@ defmodule Sobelow.Benchmark do
             "sobelow-bench-#{System.pid()}-#{System.unique_integer([:positive])}"
           )
 
-        try do
-          dimensions = fixture(root, profile, opts)
+        with_fixture(root, profile, opts, fn dimensions ->
           # Warm module loading outside the timed region. Reuse starts each
           # iteration with the very same immutable input snapshot.
           run = runner(root, format, engine)
@@ -61,34 +61,33 @@ defmodule Sobelow.Benchmark do
             do: raise("nondeterministic findings/output: #{profile}/#{format}")
 
           signature = hd(signatures)
+          evidence_sha256 = hd(evidence)
           key = profile <> "/" <> format
 
-          if reference && reference["contracts"][key] != signature,
+          if contracts && contracts[key] != signature,
             do: raise("findings/output changed: #{key}")
 
-          if reference && reference["evidence"] && reference["evidence"][key] != hd(evidence),
-            do: raise("versioned evidence changed: #{key}")
+          if expected_evidence &&
+               (is_nil(evidence_sha256) or expected_evidence[key] != evidence_sha256) do
+            raise "versioned evidence changed: #{key}"
+          end
 
-          times = Enum.map(measurements, & &1.ms) |> Enum.sort()
+          times = Enum.map(measurements, & &1.ms)
           memory = if opts[:memory], do: measure_memory(run), else: nil
 
           %{
             key: key,
             dimensions: dimensions,
             signature: signature,
-            evidence_sha256: hd(evidence),
+            evidence_sha256: evidence_sha256,
             analysis: hd(measurements).analysis,
-            median_ms: Enum.at(times, div(runs, 2)),
-            min_ms: hd(times),
-            max_ms: List.last(times),
-            median_reductions:
-              measurements |> Enum.map(& &1.reductions) |> Enum.sort() |> Enum.at(div(runs, 2)),
+            median_ms: median(times),
+            min_ms: Enum.min(times),
+            max_ms: Enum.max(times),
+            median_reductions: median(Enum.map(measurements, & &1.reductions)),
             sampled_memory: memory
           }
-        after
-          stop_state()
-          File.rm_rf!(root)
-        end
+        end)
       end
 
     report = %{
@@ -119,6 +118,44 @@ defmodule Sobelow.Benchmark do
 
     encoded = Jason.encode!(report, pretty: true)
     if opts[:out], do: File.write!(opts[:out], encoded), else: IO.puts(encoded)
+  end
+
+  defp read_reference(nil, _runtime), do: {nil, nil}
+
+  defp read_reference(path, runtime) do
+    reference = path |> File.read!() |> Jason.decode!()
+
+    unless is_map(reference) and is_map(reference["contracts"]) and
+             is_map(Map.get(reference, "evidence", %{})) do
+      raise "invalid benchmark reference"
+    end
+
+    if reference["runtime"] != runtime, do: raise("reference runtime differs")
+    {reference["contracts"], reference["evidence"]}
+  end
+
+  @doc "Generate a fixture in a new directory and remove it after the run."
+  @spec with_fixture(Path.t(), String.t(), keyword(), (map() -> result)) :: result
+        when result: var
+  def with_fixture(root, profile, opts, fun) do
+    File.mkdir!(root)
+
+    try do
+      fun.(fixture(root, profile, opts))
+    after
+      stop_state()
+      File.rm_rf!(root)
+    end
+  end
+
+  @doc "Return the middle sample or the mean of the two middle samples."
+  @spec median(nonempty_list(number())) :: number()
+  def median(samples) do
+    sorted = Enum.sort(samples)
+    count = length(sorted)
+    index = div(count, 2)
+    middle = Enum.at(sorted, index)
+    if rem(count, 2) == 0, do: (Enum.at(sorted, index - 1) + middle) / 2, else: middle
   end
 
   defp select("all", choices), do: choices
@@ -185,8 +222,6 @@ defmodule Sobelow.Benchmark do
   end
 
   defp scan(root, format) do
-    stop_state()
-
     ExUnit.CaptureIO.capture_io(:stderr, fn ->
       output =
         ExUnit.CaptureIO.capture_io(fn ->
@@ -350,8 +385,10 @@ defmodule Sobelow.Benchmark do
 
     if files < 1 or endpoints < 1, do: raise("fixture dimensions must be positive")
 
+    controller? = profile in ["phoenix", "heex"]
+
     for index <- 1..files do
-      if profile in ["phoenix", "heex"] do
+      if controller? do
         controller(root, index, functions, if(profile == "heex", do: 4000, else: 40))
       else
         functions = Enum.map_join(1..functions, "\n", &function(profile, &1))
@@ -373,7 +410,7 @@ defmodule Sobelow.Benchmark do
 
     %{
       source_files: files,
-      functions_per_file: functions,
+      functions_per_file: if(controller?, do: functions + 2, else: functions),
       endpoint_settings: endpoints,
       template_interpolations:
         if(profile == "heex", do: 4000, else: if(profile == "phoenix", do: files * 40, else: 0))

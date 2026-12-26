@@ -36,28 +36,11 @@ defmodule Sobelow.Config.CSWH do
   end
 
   defp endpoint_contexts(ast) do
-    modules =
-      ast
-      |> Parse.get_funs_of_type(:defmodule)
-      |> Enum.flat_map(fn
-        {:defmodule, _, [name, [do: body]]} ->
-          module = if match?({:__aliases__, _, _}, name), do: elem(name, 2)
-
-          body =
-            Macro.prewalk(body, fn
-              {:defmodule, _, _} -> {}
-              node -> node
-            end)
-
-          [{module, body}]
-
-        _ ->
-          []
-      end)
+    {_, modules} = module_bodies(ast, [], [])
 
     endpoints =
       Enum.filter(modules, fn {_module, body} ->
-        body |> Parse.get_meta_funs() |> Map.fetch!(:use_funs) |> Utils.endpoint?()
+        body |> Parse.get_meta_funs_from_ast() |> Map.fetch!(:use_funs) |> Utils.endpoint?()
       end)
 
     # Direct callers historically scan even bodies with no literal endpoint
@@ -68,6 +51,31 @@ defmodule Sobelow.Config.CSWH do
       true -> [{nil, ast}]
     end
   end
+
+  # Remove each nested module from its parent's body as we collect it so
+  # that no socket can inherit settings from two different endpoints.
+  defp module_bodies(ast, parent, modules) do
+    Macro.prewalk(ast, modules, fn
+      {:defmodule, _, [name, [do: body]]}, acc ->
+        module = module_name(name, parent)
+        {body, acc} = module_bodies(body, module, acc)
+        {{}, [{module, body} | acc]}
+
+      node, acc ->
+        {node, acc}
+    end)
+  end
+
+  defp module_name({:__aliases__, _, [:"Elixir" | parts]}, _), do: parts
+
+  defp module_name({:__aliases__, _, [{:__MODULE__, _, _} | parts]}, parent)
+       when is_list(parent),
+       do: parent ++ parts
+
+  defp module_name({:__aliases__, _, parts}, parent) when is_list(parent),
+    do: parent ++ parts
+
+  defp module_name(_, _), do: nil
 
   defp endpoint_origin(module) do
     if module do
@@ -141,13 +149,7 @@ defmodule Sobelow.Config.CSWH do
       false ->
         if options[:check_csrf] == true, do: {true, :low}, else: {true, :high}
 
-      true ->
-        {false, :high}
-
-      :conn ->
-        {false, :high}
-
-      nil ->
+      value when value in [true, :conn, nil] ->
         {false, :high}
 
       origins when is_list(origins) ->

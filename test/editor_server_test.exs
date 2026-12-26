@@ -101,7 +101,7 @@ defmodule Sobelow.EditorServerTest do
     assert List.last(packets) == %{"id" => 2, "result" => nil, "jsonrpc" => "2.0"}
   end
 
-  test "changes to selected review files can trigger a refresh" do
+  test "registers review file watches and tolerates a malformed change notification" do
     params = %{
       capabilities: %{workspace: %{didChangeWatchedFiles: %{dynamicRegistration: true}}},
       initializationOptions: %{skip: true, baseline: "reviews/accepted.json"}

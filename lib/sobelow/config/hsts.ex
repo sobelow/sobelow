@@ -52,14 +52,11 @@ defmodule Sobelow.Config.HSTS do
   defp finding(file, confidence) do
     reason = "HSTS configuration details could not be found in `#{Path.basename(file)}`."
 
-    %Finding{
-      type: @finding_type,
-      filename: Utils.normalize_path(file),
-      fun_source: nil,
-      vuln_source: reason,
-      vuln_line_no: 0,
-      vuln_col_no: 0,
-      confidence: confidence
+    %{
+      Finding.init(@finding_type, Utils.normalize_path(file), confidence)
+      | vuln_source: reason,
+        vuln_line_no: 0,
+        vuln_col_no: 0
     }
   end
 end

@@ -36,6 +36,8 @@ defmodule Sobelow.OutputBehaviorTest do
     [{data, finding, nil}] = FindingLog.log().high
     assert data[:details] == "Demo"
     assert finding.attributes.cve == "TBA"
+    assert capture_io(fn -> Print.do_print_finding_metadata(finding) end) =~ "File: mix.lock"
+    refute capture_io(fn -> Print.do_print_custom_finding_metadata(finding, []) end) =~ "File:"
 
     assert Sobelow.Render.Fields.headers(%{finding | attributes: %{pipeline: quoted("named()")}}) ==
              ["File: mix.lock", "Pipeline: named()", "Line: 0"]

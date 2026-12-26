@@ -33,13 +33,7 @@ defmodule Sobelow.OnlyTest do
 
   describe "ignored_modules/0" do
     setup do
-      original = Application.get_all_env(:sobelow)
       Application.put_env(:sobelow, :ignored, [])
-
-      on_exit(fn ->
-        Application.delete_env(:sobelow, :only)
-        Application.put_all_env(sobelow: original)
-      end)
     end
 
     test "keeps the parent category of a selected check" do

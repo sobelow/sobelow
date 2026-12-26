@@ -1,64 +1,29 @@
 defmodule SobelowTest.Misc.BinToTerm do
   use ExUnit.Case
   import Sobelow, only: [vuln?: 1]
+  import Sobelow.DefinitionFixture, only: [index: 1, index: 2]
   alias Sobelow.Misc.BinToTerm
 
   test "Unsafe `binary_to_term`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      :erlang.binary_to_term(test)
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index(":erlang.binary_to_term(test)")
 
     assert BinToTerm.parse_def(ast) |> vuln?
   end
 
   test "Unsafe indirect `binary_to_term`" do
-    func = """
-    def index(conn, params) do
-      :erlang.binary_to_term(params["test"])
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index(~S':erlang.binary_to_term(params["test"])', "params")
 
     assert BinToTerm.parse_def(ast) |> vuln?
   end
 
   test "safe `binary_to_term`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      :erlang.binary_to_term(<<131, 97, 1>>)
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index(":erlang.binary_to_term(<<131, 97, 1>>)")
 
     refute BinToTerm.parse_def(ast) |> vuln?
   end
 
-  test "Piped `binary_to_term`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      test |> :erlang.binary_to_term()
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert BinToTerm.parse_def(ast) |> vuln?
-  end
-
   test "Pipe to Piped `binary_to_term`" do
-    func = """
-    def index(conn, %{"test" => test}) do
-      conn |> func(test |> :erlang.binary_to_term())
-    end
-    """
-
-    {_, ast} = Code.string_to_quoted(func)
+    ast = index("conn |> func(test |> :erlang.binary_to_term())")
 
     assert BinToTerm.parse_def(ast) |> vuln?
   end

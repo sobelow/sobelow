@@ -4,16 +4,7 @@ defmodule SobelowTest.E2E.GithubTest do
   import ExUnit.CaptureIO
 
   setup do
-    workspace = System.get_env("GITHUB_WORKSPACE")
-    System.delete_env("GITHUB_WORKSPACE")
-
-    on_exit(fn ->
-      if workspace,
-        do: System.put_env("GITHUB_WORKSPACE", workspace),
-        else: System.delete_env("GITHUB_WORKSPACE")
-    end)
-
-    :ok
+    Sobelow.TestEnv.unset("GITHUB_WORKSPACE")
   end
 
   defp cli_scan(root, opts \\ []) do
@@ -52,8 +43,7 @@ defmodule SobelowTest.E2E.GithubTest do
   end
 
   test "emits nothing when there are no findings" do
-    all_categories = ~w(XSS SQL Traversal RCE Misc Config CI DOS Vuln)
-    {stdout, _stderr} = scan_io("basic", format: "github", ignored: all_categories)
+    {stdout, _stderr} = scan_io("basic", format: "github", only: ["Crypto"])
     assert stdout == ""
   end
 
@@ -109,6 +99,37 @@ defmodule SobelowTest.E2E.GithubTest do
         assert old.fingerprint == new.fingerprint
         assert old.legacy_fingerprint == new.legacy_fingerprint
       end
+    end
+  end
+
+  @tag :tmp_dir
+  test "an alias of the workspace matches either spelling of a nested project", %{tmp_dir: dir} do
+    workspace = Path.expand(fixture_path("."))
+    link = Path.join(dir, "workspace")
+    File.ln_s!(workspace, link)
+    project = Path.join(dir, "linked,project")
+    File.ln_s!(Path.join(workspace, "basic"), project)
+
+    for engine <- [[], ~w(--engine legacy)] do
+      args = engine ++ ~w(--no-config --only SQL)
+      root = Path.join(workspace, "basic")
+      System.put_env("GITHUB_WORKSPACE", workspace)
+      expected = cli_scan(root, args)
+      assert expected =~ "file=basic/lib/basic_web/controllers/page_controller.ex,"
+      assert cli_scan(Path.join(link, "basic"), args) == expected
+      assert cli_scan(project, args) == expected
+      System.put_env("GITHUB_WORKSPACE", link)
+      assert cli_scan(root, args) == expected
+      assert cli_scan(project, args) == expected
+      System.put_env("GITHUB_WORKSPACE", dir)
+
+      assert [encoded] =
+               Regex.run(~r/^::warning file=([^,]+),/m, cli_scan(root, args),
+                 capture: :all_but_first
+               )
+
+      assert URI.decode(encoded) ==
+               Path.join(root, "lib/basic_web/controllers/page_controller.ex")
     end
   end
 

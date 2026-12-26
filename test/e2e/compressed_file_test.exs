@@ -50,14 +50,9 @@ defmodule SobelowTest.E2E.CompressedFileTest do
     assert Enum.sort(Enum.map(found, &{&1["line"], &1["confidence"], &1["variable"]})) ==
              [{7, "medium", "path"}, {8, "medium", "path"}, {17, "low", "path"}]
 
-    for ignored <- ["DOS.CompressedFile", "DOS"] do
-      assert [] = scan("basic", ignored: [ignored]) |> findings_for("DOS.CompressedFile")
-    end
+    assert_rule_ignored("DOS.CompressedFile", ["DOS.CompressedFile", "DOS"])
 
-    for format <- ["txt", "compact", "flycheck", "github", "sarif"] do
-      {output, _} = scan_io("basic", only: ["DOS.CompressedFile"], format: format, skip: true)
-      assert output =~ if(format == "sarif", do: "SBLW050", else: "DOS.CompressedFile")
-    end
+    assert_rule_formats("DOS.CompressedFile", "SBLW050", skip: true)
 
     assert Sobelow.get_mod("DOS.CompressedFile") == Sobelow.DOS.CompressedFile
   end

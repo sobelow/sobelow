@@ -55,7 +55,12 @@ defmodule Sobelow.IncrementalTest do
   end
 
   test "the shared fixture applications preserve complete findings and coverage" do
-    for root <- Path.wildcard(Path.expand("../fixtures/apps/*", __DIR__)), File.dir?(root) do
+    apps = Path.expand("../fixtures/apps", __DIR__)
+    roots = Path.join(apps, "*") |> Path.wildcard() |> Enum.filter(&File.dir?/1)
+    assert Path.join(apps, "basic") in roots
+    assert Path.join(apps, "malformed") in roots
+
+    for root <- roots do
       opts = [root: root, strict: true, skip: true, exit: :medium]
       {cold, state} = compare(opts)
       {warm, _} = compare(opts, state)
@@ -407,23 +412,29 @@ defmodule Sobelow.IncrementalTest do
     assert [%{vuln_line_no: 4}] = changed.findings
   end
 
-  test "a helper return value changes the event evidence in an unedited inline render", %{
-    tmp_dir: root,
-    opts: opts
-  } do
-    write(root, "lib/page_live.ex", """
+  @spec cold_live_view(keyword(), String.t()) ::
+          {keyword(), {Sobelow.Snapshot.t(), Incremental.t()}}
+  defp cold_live_view(opts, render \\ "") do
+    source = """
     defmodule PageLive do
       use Phoenix.LiveView
       def handle_event("preview", payload, socket) do
         {:noreply, assign(socket, :title, Other.echo(payload["name"]))}
       end
-      def render(assigns), do: ~H"{raw(@title)}"
-    end
-    """)
+    """
 
+    write(opts[:root], "lib/page_live.ex", [source, render, "end\n"])
     opts = Keyword.put(opts, :only, ["XSS.Raw"])
     {first, state} = compare(opts)
     assert [%{evidence: :event_path, code_flows: [_]}] = first.findings
+    {opts, state}
+  end
+
+  test "a helper return value changes the event evidence in an unedited inline render", %{
+    tmp_dir: root,
+    opts: opts
+  } do
+    {opts, state} = cold_live_view(opts, ~s|  def render(assigns), do: ~H"{raw(@title)}"\n|)
     write(root, "lib/other.ex", "defmodule Other do\n def echo(_), do: 0\nend")
     {edited, _} = compare(opts, state)
     assert edited.stats.dependencies_changed == 1
@@ -434,19 +445,8 @@ defmodule Sobelow.IncrementalTest do
     tmp_dir: root,
     opts: opts
   } do
-    write(root, "lib/page_live.ex", """
-    defmodule PageLive do
-      use Phoenix.LiveView
-      def handle_event("preview", payload, socket) do
-        {:noreply, assign(socket, :title, Other.echo(payload["name"]))}
-      end
-    end
-    """)
-
     write(root, "lib/page_live.html.heex", "{raw(@title)}")
-    opts = Keyword.put(opts, :only, ["XSS.Raw"])
-    {first, state} = compare(opts)
-    assert [%{evidence: :event_path, code_flows: [_]}] = first.findings
+    {opts, state} = cold_live_view(opts)
     {warm, state} = compare(opts, state)
     assert warm.stats.files_checked == 0
     assert warm.stats.checks_run == 1
