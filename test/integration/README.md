@@ -23,6 +23,18 @@ disposable builds. Mix skips these scripts during normal test discovery.
 For a comparison with historical builds, see the
 [compatibility tools](../../tools/compatibility/README.md).
 
+## Report and benchmark checks
+
+After the escript build, CI runs two more checks on Elixir 1.20 and OTP 29.
+The [report replay](compatibility.py) alters one real report at a time to
+check comparison status and baseline pairing. The [benchmark tests](benchmarks.py)
+use small fixtures to check evidence paths, cache modes and child process errors.
+
+```sh
+python3 -B -m test.integration.compatibility
+python3 -B -m test.integration.benchmarks
+```
+
 ## Editor diagnostics
 
 - [Mix compiler tests](../../test/e2e/editor_compiler_test.exs) compare
