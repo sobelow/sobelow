@@ -209,8 +209,14 @@ rm "$report"
 Jason. It shows both evidence types and confidence levels, puts newly
 traced paths first and excludes source text and review notes. It refuses
 partial scans, filtered reports, unexamined reviews or missing changed
-rows. It expects the actual baseline used for that scan.
-It cannot authenticate a review file or evaluate the underlying code.
+rows. Supply the exact baseline file used for the scan. If the report
+includes `inputs`, the queue checks its `baseline_sha256` against the
+file bytes. Even reformatting the JSON changes that digest.
+
+The queue also accepts early v2 reports without `inputs`. In that case
+it checks IDs and review states, but cannot distinguish two baselines
+with the same IDs and different evidence. Regenerate the report to check
+the digest. Neither check authenticates the file or evaluates the code.
 
 To distinguish changes introduced by a pull request from reviews that
 had already reopened, [compare base and head reports](REVIEW.md) with
