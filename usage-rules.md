@@ -143,7 +143,8 @@ that can be absent.
 | `flow_files_evaluated`, `flow_files_reused` | Files with entry points evaluated again or replayed after validating their lookups. |
 | `files_checked`, `files_reused` | Files scheduled or reused in the built-in function pass. |
 | `dependencies_changed` | Files rechecked because linked evidence or a template changed while the source and rule selection stayed the same. |
-| `checks_run`, `checks_reused` | Executed and reused checks. Both count toward coverage. |
+| `checks_run`, `checks_reused` | Successful and reused checks. A router with no pipelines counts once per selected custom pipeline rule. |
+| `checks_failed` | Failed rule invocations. With no successful or reused checks, rule failures cause exit 2. |
 | `fallbacks` | Projects where unreliable inputs prevented reuse in the function pass. |
 | `cache_bytes`, `evictions` | Size of the returned incremental cache and entries dropped to fit the budget. |
 

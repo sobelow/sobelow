@@ -175,13 +175,14 @@ defmodule Sobelow.Request do
   defp valid?(:router, value), do: value in [nil, :none] or path?(value)
   defp valid?(:threshold, value), do: value in @levels
   defp valid?(:exit, value), do: value in [false | @levels]
-  defp valid?(:ignore_files, value), do: is_list(value) and Enum.all?(value, &path?/1)
-
-  defp valid?(key, value) when key in [:only, :ignore],
-    do: is_list(value) and Enum.all?(value, &is_binary/1)
-
-  defp valid?(:rule_packs, value), do: is_list(value) and Enum.all?(value, &is_atom/1)
+  defp valid?(:ignore_files, value), do: valid_list?(value, &path?/1)
+  defp valid?(key, value) when key in [:only, :ignore], do: valid_list?(value, &is_binary/1)
+  defp valid?(:rule_packs, value), do: valid_list?(value, &is_atom/1)
   defp valid?(_, value), do: is_boolean(value)
+
+  defp valid_list?(value, check) do
+    is_list(value) and not List.improper?(value) and Enum.all?(value, check)
+  end
 
   defp validate_names!(request, external) do
     for {key, names, known?} <- [
