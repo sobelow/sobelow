@@ -7,6 +7,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   @max_depth 5
   @max_clauses 12
   @max_work 256
+  @dynamic_key {__MODULE__, :dynamic_key}
 
   # The caller supplies a source label; nothing in this layer knows what kind
   # of data it represents or which consumer is dangerous. Results are always
@@ -228,7 +229,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
         {key, rhs}, state ->
           {key_value, _inner, state} = eval(key, env, entry, project, stack, state)
           {value, _inner, state} = eval(rhs, env, entry, project, stack, state)
-          {{:unknown_key, {:unknown, [key_value, value]}}, state}
+          {{@dynamic_key, {:unknown, [key_value, value]}}, state}
       end)
 
     {{:map, fields}, env, state}
@@ -285,7 +286,7 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp update_map({:map, original}, {:map, changes}) do
     # Two dynamic keys need not denote the same field. Only a known key
     # can replace the old value for that exact key.
-    {unknown, known} = Enum.split_with(original ++ changes, &match?({:unknown_key, _}, &1))
+    {unknown, known} = Enum.split_with(original ++ changes, &match?({@dynamic_key, _}, &1))
     {:map, Map.to_list(Map.new(known)) ++ unknown}
   end
 
@@ -478,9 +479,9 @@ defmodule Sobelow.Parse.Propagation.Eval do
   defp field({:choices, values}, key), do: union(Enum.map(values, &field(&1, key)))
 
   defp field({:map, fields}, key) do
-    known = for {field_key, value} <- fields, field_key != :unknown_key, do: {field_key, value}
+    known = for {field_key, value} <- fields, field_key != @dynamic_key, do: {field_key, value}
     value = Map.get(Map.new(known), key)
-    unknown = for {:unknown_key, source} <- fields, do: source
+    unknown = for {@dynamic_key, source} <- fields, do: source
     union([value | unknown])
   end
 
