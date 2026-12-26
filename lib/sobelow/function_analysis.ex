@@ -7,8 +7,7 @@ defmodule Sobelow.FunctionAnalysis do
   @doc "Scope the shared parser cache to one function and restore the previous cache on return."
   @spec with_fun(Macro.t(), (-> result)) :: result when result: term()
   def with_fun(ast, fun) do
-    previous = Process.get(@key)
-    Process.put(@key, {ast, %{}})
+    previous = Process.put(@key, {ast, %{}})
 
     try do
       fun.()

@@ -96,28 +96,19 @@ defmodule Sobelow.Parse.CompressedFiles do
   end
 
   defp callback(node, devices, found, context) do
-    {kind, args} = Map.fetch!(context.opens, node)
+    {_, args} = Map.fetch!(context.opens, node)
 
     # An open's arguments or callback may capture, close or transfer an outer
     # handle, even when its modes/callback are outside the supported analysis.
     devices = Map.drop(devices, variables(args))
 
-    case {kind, args} do
-      {_, [path, modes, {:fn, _, [{:->, _, [[parameter], body]}]}]} ->
-        case {variable(parameter), input_variables(path, modes)} do
-          {nil, _} ->
-            {devices, found}
-
-          {_, []} ->
-            {devices, found}
-
-          {name, vars} ->
-            {_, found} = walk(body, %{name => vars}, found, context)
-            {devices, found}
-        end
-
-      _ ->
-        {devices, found}
+    with [path, modes, {:fn, _, [{:->, _, [[parameter], body]}]}] <- args,
+         {name, [_ | _] = vars} when not is_nil(name) <-
+           {variable(parameter), input_variables(path, modes)} do
+      {_, found} = walk(body, %{name => vars}, found, context)
+      {devices, found}
+    else
+      _ -> {devices, found}
     end
   end
 

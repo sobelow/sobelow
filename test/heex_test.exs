@@ -67,6 +67,20 @@ defmodule Sobelow.HEExTest do
              [{7, 22}, {7, 42}, {8, 11}]
   end
 
+  test "inline sigils without line metadata begin on line one" do
+    for {meta, columns} <- [
+          {[], [2, 2]},
+          {[column: 2], [2, 6]},
+          {[delimiter: "\"\"\""], [5, 5]}
+        ] do
+      source = "{raw(@first)}\n{raw(@second)}"
+      ast = {:sigil_H, meta, [{:<<>>, [indentation: 3], [source]}, []]}
+      raw = Parse.get_heex_raw_funs(ast)
+      assert Enum.map(raw, &Parse.get_fun_line/1) == [2, 1]
+      assert Enum.map(raw, &Parse.get_fun_column/1) == columns
+    end
+  end
+
   test "grapheme columns agree in text, inside attributes, and after completed tags" do
     for text <- ["cafe\u0301", "👩\u200D💻", "🇨🇦"],
         prefix <- [

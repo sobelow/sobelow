@@ -62,8 +62,7 @@ defmodule Sobelow.Lexical do
   @doc "Resolve calls against a temporary scope and restore the previous scope on exit."
   @spec with_context(map() | nil, (-> result)) :: result when result: term()
   def with_context(context, fun) do
-    previous = Process.get(@context_key)
-    Process.put(@context_key, context)
+    previous = Process.put(@context_key, context)
 
     try do
       fun.()
@@ -152,7 +151,6 @@ defmodule Sobelow.Lexical do
       %{module: module} when is_list(module) ->
         cond do
           is_list(target) -> module == target
-          target == :Repo -> List.last(module) == :Repo
           Map.has_key?(@modules, target) -> module == Map.fetch!(@modules, target)
           true -> List.last(module) == target
         end
@@ -400,14 +398,7 @@ defmodule Sobelow.Lexical do
   # Index it as a call in this scope without rewriting the reported node.
   defp walk({:|>, _, [value, {name, _, nil} = call]}, env, acc) when is_atom(name) do
     {_inner, acc} = walk(value, env, acc)
-
-    resolution = %{
-      imports: env.imports,
-      repo?: env.repo?,
-      local_functions: Map.get(env, :local_functions, [])
-    }
-
-    {env, put_call(acc, call, resolution)}
+    {env, put_call(acc, call, bare_resolution(env))}
   end
 
   defp walk({{:., _, [module, _]}, _, args} = node, env, acc) do
@@ -417,13 +408,7 @@ defmodule Sobelow.Lexical do
   end
 
   defp walk({name, _, args} = node, env, acc) when is_atom(name) and is_list(args) do
-    acc =
-      put_call(acc, node, %{
-        imports: env.imports,
-        repo?: env.repo?,
-        local_functions: Map.get(env, :local_functions, [])
-      })
-
+    acc = put_call(acc, node, bare_resolution(env))
     {_inner, acc} = walk(args, env, acc)
     {env, acc}
   end
@@ -446,6 +431,15 @@ defmodule Sobelow.Lexical do
     inner = Map.merge(inner, %{repo?: false, local_functions: local_functions(body)})
     {_inner, acc} = walk(body, inner, acc)
     {outer, acc}
+  end
+
+  @spec bare_resolution(map()) :: map()
+  defp bare_resolution(env) do
+    %{
+      imports: env.imports,
+      repo?: env.repo?,
+      local_functions: Map.get(env, :local_functions, [])
+    }
   end
 
   # A nested defmodule A.B installs an alias for A in its enclosing module
@@ -555,11 +549,8 @@ defmodule Sobelow.Lexical do
   defp exclude({:only, selected}, excluded) when is_list(excluded),
     do: {:only, selected -- excluded}
 
-  defp exclude({:except, previous}, excluded) when is_list(excluded),
-    do: {:except, previous ++ excluded}
-
-  defp exclude({:unknown, previous}, excluded) when is_list(excluded),
-    do: {:unknown, previous ++ excluded}
+  defp exclude({kind, previous}, excluded) when kind in [:except, :unknown] and is_list(excluded),
+    do: {kind, previous ++ excluded}
 
   defp exclude(_, _), do: {:unknown, []}
 end

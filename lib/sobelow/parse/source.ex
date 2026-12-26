@@ -76,26 +76,19 @@ defmodule Sobelow.Parse.Source do
           end
 
         {:error, reason} ->
-          {unreadable_source(filepath, reason), [], {%{}, %{}}}
+          record_unreadable(filepath, reason)
+          {{}, [], {%{}, %{}}}
       end
     end)
   end
 
-  defp unreadable_source(filepath, reason) do
-    Sobelow.Scan.record(
-      filepath,
-      :unreadable,
-      "Could not read #{filepath}: #{:file.format_error(reason)}"
-    )
-
-    unless Sobelow.Scan.next?(),
-      do:
-        IO.puts(
-          :stderr,
-          "Could not read #{filepath}: #{:file.format_error(reason)}; skipping it."
-        )
-
-    {}
+  @doc "Record a failed source or template read and warn on the legacy CLI."
+  @spec record_unreadable(Path.t(), File.posix()) :: :ok
+  def record_unreadable(filepath, reason) do
+    message = "Could not read #{filepath}: #{:file.format_error(reason)}"
+    Sobelow.Scan.record(filepath, :unreadable, message)
+    unless Sobelow.Scan.next?(), do: IO.puts(:stderr, message <> "; skipping it.")
+    :ok
   end
 
   defp parse(content, filepath, skip?) do
@@ -130,13 +123,11 @@ defmodule Sobelow.Parse.Source do
 
       {:error, {location, err, token}} ->
         syntax_error(filepath, location, err, token)
-        :error
     end
   rescue
     # Code.string_to_quoted raises before returning a parser error on non-UTF-8 input.
     UnicodeConversionError ->
       syntax_error(filepath, [], "Invalid UTF-8 source", "")
-      :error
   end
 
   defp syntax_error(filepath, location, err, token) do
@@ -147,9 +138,9 @@ defmodule Sobelow.Parse.Source do
     if Sobelow.get_env(:strict) do
       IO.puts(:stderr, message)
       System.halt(2)
-    else
-      {}
     end
+
+    :error
   end
 
   @doc false
