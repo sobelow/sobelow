@@ -5,18 +5,15 @@ defmodule SobelowTest.UtilsTest do
     assert Sobelow.Utils.get_app_name("./test/fixtures/utils/mix.exs") == "foo_bar"
   end
 
-  test "Utils.get_app_name/1 handles releases config correctly for app named :app" do
-    assert Sobelow.Utils.get_app_name("./test/fixtures/utils/mix_with_releases.exs") == "app"
-  end
-
-  test "Utils.get_app_name/1 handles releases config correctly for app named :my_app" do
-    assert Sobelow.Utils.get_app_name("./test/fixtures/utils/mix_with_releases_my_app.exs") ==
-             "my_app"
-  end
-
-  test "Utils.get_app_name/1 handles releases config correctly for app named :test" do
-    assert Sobelow.Utils.get_app_name("./test/fixtures/utils/mix_with_releases_test_app.exs") ==
-             "test"
+  for {filename, app} <- [
+        {"mix_with_releases.exs", "app"},
+        {"mix_with_releases_my_app.exs", "my_app"},
+        {"mix_with_releases_test_app.exs", "test"}
+      ] do
+    test "Utils.get_app_name/1 reads :#{app} from a project with releases" do
+      path = Path.join("./test/fixtures/utils", unquote(filename))
+      assert Sobelow.Utils.get_app_name(path) == unquote(app)
+    end
   end
 
   describe "Utils.imports?/2 and Utils.uses?/2" do

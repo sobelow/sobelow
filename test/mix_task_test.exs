@@ -37,12 +37,30 @@ defmodule SobelowTest.MixTaskTest do
   ]
 
   defp parse(argv) do
-    # Inspect the legacy environment after the common CLI parser has run.
     capture_io(fn ->
       Mix.Tasks.Sobelow.run(argv ++ ["--engine", "legacy", "--version", "--private"])
     end)
 
     Map.new(@env_keys, &{&1, Application.get_env(:sobelow, &1)})
+  end
+
+  @spec conf(Path.t(), String.t()) :: Path.t()
+  defp conf(tmp_dir, contents) do
+    path = Path.join(tmp_dir, ".sobelow-conf")
+    File.write!(path, contents)
+    path
+  end
+
+  @spec saved_config(Path.t(), [String.t()]) :: keyword()
+  defp saved_config(tmp_dir, args) do
+    capture_io(fn ->
+      Mix.Tasks.Sobelow.run(
+        ["--root", tmp_dir, "--private", "--version"] ++ args ++ ["--save-config"]
+      )
+    end)
+
+    {:ok, conf} = Mix.Tasks.Sobelow.read_config_file(Path.join(tmp_dir, ".sobelow-conf"))
+    conf
   end
 
   describe "--no-router" do
@@ -122,19 +140,7 @@ defmodule SobelowTest.MixTaskTest do
 
     @tag :tmp_dir
     test "round-trips through --save-config", %{tmp_dir: tmp_dir} do
-      capture_io(fn ->
-        Mix.Tasks.Sobelow.run([
-          "--root",
-          tmp_dir,
-          "--private",
-          "--version",
-          "--only",
-          "XSS.Raw",
-          "--save-config"
-        ])
-      end)
-
-      {:ok, conf} = Mix.Tasks.Sobelow.read_config_file(Path.join(tmp_dir, ".sobelow-conf"))
+      conf = saved_config(tmp_dir, ["--only", "XSS.Raw"])
 
       assert conf[:only] == ["XSS.Raw"]
     end
@@ -358,12 +364,6 @@ defmodule SobelowTest.MixTaskTest do
   describe "command-line actions in .sobelow-conf" do
     @describetag :tmp_dir
 
-    defp conf(tmp_dir, contents) do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, contents)
-      path
-    end
-
     for key <- [:version, :all_details, :save_config] do
       test "#{key} is dropped", %{tmp_dir: tmp_dir} do
         path = conf(tmp_dir, "[#{unquote(key)}: true, verbose: true]")
@@ -451,11 +451,7 @@ defmodule SobelowTest.MixTaskTest do
     @describetag :tmp_dir
 
     test "does not persist a command-line action into the file", %{tmp_dir: tmp_dir} do
-      capture_io(fn ->
-        Mix.Tasks.Sobelow.run(["--root", tmp_dir, "--private", "--version", "--save-config"])
-      end)
-
-      {:ok, conf} = Mix.Tasks.Sobelow.read_config_file(Path.join(tmp_dir, ".sobelow-conf"))
+      conf = saved_config(tmp_dir, [])
 
       refute Keyword.has_key?(conf, :version)
       assert Keyword.has_key?(conf, :verbose)
@@ -551,13 +547,6 @@ defmodule SobelowTest.MixTaskTest do
       refute message =~ "PRIVATE_SETTING"
     end
 
-    test "rejects a parseable term that is not a keyword list", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, ~s(%{format: "json"}))
-
-      assert {:error, _message} = Mix.Tasks.Sobelow.read_config_file(path)
-    end
-
     test "reports an error for a missing file", %{tmp_dir: tmp_dir} do
       assert {:error, _message} =
                Mix.Tasks.Sobelow.read_config_file(Path.join(tmp_dir, "nope"))
@@ -566,41 +555,28 @@ defmodule SobelowTest.MixTaskTest do
     # A file that asks for nothing is not a misconfiguration. `.sobelow-conf` is
     # read automatically, so treating these as fatal broke scans over a file that
     # a `touch` or a truncated write was enough to produce.
-    test "treats an empty file as no options", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, "")
-
-      assert Mix.Tasks.Sobelow.read_config_file(path) == {:ok, []}
-    end
-
-    test "treats a whitespace-only file as no options", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, "\n\n   \n")
-
-      assert Mix.Tasks.Sobelow.read_config_file(path) == {:ok, []}
-    end
-
-    test "treats a comment-only file as no options", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, "# no options yet\n")
-
-      assert Mix.Tasks.Sobelow.read_config_file(path) == {:ok, []}
+    for {kind, contents} <- [
+          {"an empty", ""},
+          {"a whitespace-only", "\n\n   \n"},
+          {"a comment-only", "# no options yet\n"}
+        ] do
+      test "treats #{kind} file as no options", %{tmp_dir: tmp_dir} do
+        path = conf(tmp_dir, unquote(contents))
+        assert Mix.Tasks.Sobelow.read_config_file(path) == {:ok, []}
+      end
     end
 
     # Empty is tolerated, but anything we cannot interpret must still fail loudly
     # rather than let a scan run with settings the user believed were applied.
-    test "still rejects a parseable term that is merely falsy", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, "nil")
-
-      assert {:error, _message} = Mix.Tasks.Sobelow.read_config_file(path)
-    end
-
-    test "still rejects a non-keyword list", %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, ".sobelow-conf")
-      File.write!(path, ~s(["XSS.Raw"]))
-
-      assert {:error, _message} = Mix.Tasks.Sobelow.read_config_file(path)
+    for {kind, contents} <- [
+          {"a map", ~s(%{format: "json"})},
+          {"nil", "nil"},
+          {"a non-keyword list", ~s(["XSS.Raw"])}
+        ] do
+      test "rejects #{kind}", %{tmp_dir: tmp_dir} do
+        path = conf(tmp_dir, unquote(contents))
+        assert {:error, _message} = Mix.Tasks.Sobelow.read_config_file(path)
+      end
     end
   end
 
