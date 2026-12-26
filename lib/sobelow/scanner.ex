@@ -121,33 +121,19 @@ defmodule Sobelow.Scanner do
   end
 
   defp print_output(version) do
-    details =
-      case Sobelow.output_format() do
-        "json" ->
-          FindingLog.json(version)
-
-        "quiet" ->
-          FindingLog.quiet()
-
-        "sarif" ->
-          FindingLog.sarif(version)
-
-        "github" ->
-          FindingLog.github()
-
-        _ ->
-          nil
-      end
-
-    if !is_nil(details) do
-      print_std_or_file(details)
+    case Sobelow.output_format() do
+      "json" -> print_std_or_file(FindingLog.json(version))
+      "quiet" -> print_std_or_file(FindingLog.quiet())
+      "sarif" -> print_std_or_file(FindingLog.sarif(version))
+      "github" -> print_std_or_file(FindingLog.github())
+      _ -> nil
     end
   end
 
   defp print_std_or_file(details) do
     case Sobelow.get_env(:out) do
-      out when out in [nil, ""] -> IO.puts(details)
-      out -> ReportOutput.write!(out, details, [Sobelow.get_env(:root)])
+      out when out in [nil, ""] -> if details, do: IO.puts(details)
+      out -> ReportOutput.write!(out, details || "", [Sobelow.get_env(:root)])
     end
   end
 
