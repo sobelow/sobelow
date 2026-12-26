@@ -4,9 +4,16 @@ defmodule Sobelow.MetadataTest do
   alias Sobelow.Parse.Metadata
 
   setup do
-    previous = Application.get_env(:sobelow, :skip)
-    on_exit(fn -> Application.put_env(:sobelow, :skip, previous) end)
-    :ok
+    previous = Application.fetch_env(:sobelow, :skip)
+
+    on_exit(fn ->
+      case previous do
+        :error -> Application.delete_env(:sobelow, :skip)
+        {:ok, value} -> Application.put_env(:sobelow, :skip, value)
+      end
+
+      assert Application.fetch_env(:sobelow, :skip) == previous
+    end)
   end
 
   test "only specs for the following name and arity carry earlier skips to the definition" do

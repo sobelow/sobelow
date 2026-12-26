@@ -36,13 +36,27 @@ defmodule Sobelow.FunctionAnalysisTest do
           import Ecto.Adapters.SQL, only: [query: 3]
           def read(path), do: path |> FS.read()
           def sql(repo, value), do: query(repo, value, [])
+          def wrong_arity(repo, value), do: query(repo, value)
         end
         """,
         columns: true
       )
 
-    for {fun, context} <- Lexical.functions(ast) do
+    functions =
+      Map.new(Lexical.functions(ast), fn {{:def, _, [{name, _, _} | _]} = fun, context} ->
+        {name, {fun, context}}
+      end)
+
+    for {name, type, module, inputs} <- [
+          {:read, :read, [:File], [[:path]]},
+          {:sql, :query, :SQL, [[:repo]]},
+          {:wrong_arity, :query, :SQL, []}
+        ] do
+      {fun, context} = Map.fetch!(functions, name)
+
       Lexical.with_context(context, fn ->
+        {calls, _, {^name, _}} = Parse.get_fun_vars_and_meta(fun, 0, type, module)
+        assert Enum.map(calls, &elem(&1, 1)) == inputs
         expected = results(fun)
         assert FunctionAnalysis.with_fun(fun, fn -> results(fun) end) == expected
       end)
@@ -53,16 +67,26 @@ defmodule Sobelow.FunctionAnalysisTest do
     first = Code.string_to_quoted!("def first(path), do: File.read(path)")
     second = Code.string_to_quoted!("def second(path), do: File.read!(path)")
 
-    FunctionAnalysis.with_fun(first, fn ->
-      before = results(first)
+    marker = fn -> FunctionAnalysis.fetch(first, :marker, &make_ref/0) end
 
-      assert_raise RuntimeError, fn ->
-        FunctionAnalysis.with_fun(second, fn -> raise "stop" end)
-      end
+    outer =
+      FunctionAnalysis.with_fun(first, fn ->
+        before = results(first)
+        saved = marker.()
 
-      assert results(first) == before
-    end)
+        assert_raise RuntimeError, "stop", fn ->
+          FunctionAnalysis.with_fun(second, fn ->
+            refute marker.() == saved
+            raise "stop"
+          end)
+        end
 
+        assert marker.() == saved
+        assert results(first) == before
+        saved
+      end)
+
+    refute marker.() == outer
     assert results(second) == FunctionAnalysis.with_fun(second, fn -> results(second) end)
   end
 
@@ -89,6 +113,8 @@ defmodule Sobelow.FunctionAnalysisTest do
     end
 
     expected = collect.()
+    grades = Enum.map(expected, &{&1.vuln_line_no, &1.confidence})
+    assert Enum.sort(grades) == [{3, :high}, {5, :medium}, {6, :high}, {7, :medium}]
     assert FunctionAnalysis.with_fun(fun, collect) == expected
   end
 
@@ -125,26 +151,40 @@ defmodule Sobelow.FunctionAnalysisTest do
       {:raw, 0, :HTML}
     ]
 
-    functions =
+    fixtures =
       Path.wildcard("test/fixtures/**/*.ex")
       |> Enum.flat_map(fn path ->
         ast = path |> File.read!() |> Code.string_to_quoted!(columns: true)
         Map.to_list(Lexical.functions(ast))
       end)
 
-    assert functions != []
+    assert fixtures != []
 
-    for {fun, context} <- functions, {type, index, module} <- targets do
-      Lexical.with_context(context, fn ->
-        collect = fn ->
-          parsed = Parse.get_fun_vars_and_meta(fun, index, type, module)
-          finding = Sobelow.Finding.init("Compatibility: sink", "fixture.ex")
-          {parsed, Sobelow.Finding.multi_from_def(finding, fun, parsed)}
+    extra = """
+    def copy(path), do: File.cp("in", path)
+    def select(query), do: Repo.query(query)
+    """
+
+    dynamic = extra |> Code.string_to_quoted!(columns: true) |> Lexical.functions()
+    functions = fixtures ++ Map.to_list(dynamic)
+
+    for {type, index, module} = target <- targets do
+      matches =
+        for {fun, context} <- functions do
+          Lexical.with_context(context, fn ->
+            collect = fn ->
+              parsed = Parse.get_fun_vars_and_meta(fun, index, type, module)
+              finding = Sobelow.Finding.init("Compatibility: sink", "fixture.ex")
+              {parsed, Sobelow.Finding.multi_from_def(finding, fun, parsed)}
+            end
+
+            {parsed, findings} = collect.()
+            assert FunctionAnalysis.with_fun(fun, collect) == {parsed, findings}
+            findings != []
+          end)
         end
 
-        expected = collect.()
-        assert FunctionAnalysis.with_fun(fun, collect) == expected
-      end)
+      assert Enum.any?(matches), "No findings for #{inspect(target)}"
     end
   end
 

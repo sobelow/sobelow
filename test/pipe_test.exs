@@ -4,6 +4,10 @@ defmodule SobelowTest.PipeTest do
   alias Sobelow.DOS.StringToAtom
   alias Sobelow.Misc.BinToTerm
 
+  @spec detected?(String.t(), module()) :: boolean()
+  defp detected?(source, rule),
+    do: source |> Code.string_to_quoted!() |> rule.parse_def() |> vuln?()
+
   test "Simple Pipe" do
     func = """
     def show(conn, %{"page" => page}) do
@@ -12,9 +16,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Nested Pipe" do
@@ -25,9 +27,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Piped String is not vulnerable" do
@@ -38,9 +38,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    refute StringToAtom.parse_def(ast) |> vuln?
+    refute detected?(func, StringToAtom)
   end
 
   test "Pipe in function" do
@@ -50,9 +48,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Pipe in piped function" do
@@ -63,9 +59,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Unpiped in piped function" do
@@ -76,9 +70,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Unpiped anonymous function in piped function" do
@@ -89,9 +81,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert StringToAtom.parse_def(ast) |> vuln?
+    assert detected?(func, StringToAtom)
   end
 
   test "Pipe to erlang module" do
@@ -101,9 +91,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert BinToTerm.parse_def(ast) |> vuln?
+    assert detected?(func, BinToTerm)
   end
 
   test "Unpiped erlang module in piped function" do
@@ -114,9 +102,7 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    assert BinToTerm.parse_def(ast) |> vuln?
+    assert detected?(func, BinToTerm)
   end
 
   test "Safe unpiped in piped function" do
@@ -127,8 +113,6 @@ defmodule SobelowTest.PipeTest do
     end
     """
 
-    {_, ast} = Code.string_to_quoted(func)
-
-    refute StringToAtom.parse_def(ast) |> vuln?
+    refute detected?(func, StringToAtom)
   end
 end

@@ -1,14 +1,5 @@
 defmodule SobelowTest.ParserTest do
   use Sobelow.CoverageCase, async: false
-  alias Sobelow.RCE.CodeModule
-
-  @metafile %{filename: "test.ex", controller?: true}
-
-  setup do
-    Application.put_env(:sobelow, :format, "txt")
-
-    :ok
-  end
 
   @tag :tmp_dir
   test "an unreadable source is skipped with a warning", %{tmp_dir: tmp_dir} do
@@ -28,22 +19,16 @@ defmodule SobelowTest.ParserTest do
 
     {_, ast} = Code.string_to_quoted(func)
 
-    run_test = fn ->
-      CodeModule.run(ast, @metafile)
-
-      # Findings are printed once the scan finishes rather than as they are
-      # logged, so that a parallel scan still reports in a stable order.
-      Sobelow.FindingLog.print_txt()
-    end
+    run_test = fn -> print_code_finding(ast) end
 
     assert capture_io(run_test) =~ "Code Execution in `Code.eval_string` - Medium Confidence"
   end
 
+  @spec enable_skip(map()) :: :ok
+  defp enable_skip(_context), do: Application.put_env(:sobelow, :skip, true)
+
   describe "get_pipelines_with_skips/1" do
-    setup do
-      Application.put_env(:sobelow, :skip, true)
-      on_exit(fn -> Application.put_env(:sobelow, :skip, false) end)
-    end
+    setup :enable_skip
 
     defp pipeline_names(source) do
       {:ok, ast} = Code.string_to_quoted(source)
@@ -159,16 +144,11 @@ defmodule SobelowTest.ParserTest do
     end
   end
 
-  # `get_meta_funs/1` drops the `@sobelow_skip` attributes that a pipeline has
-  # already consumed, so `Sobelow.combine_skips/2` cannot also bind them to the
-  # next function. A correctly placed function-level skip can never be consumed:
-  # the statement directly after the attribute is either a `pipeline` or a `def`,
-  # and only the former consumes it.
+  # `get_meta_funs/1` filters out skips consumed by an adjacent pipeline.
+  # Function skips bind separately within each block and may span `@doc`,
+  # `@impl`, `@deprecated` and matching `@spec` attributes.
   describe "get_meta_funs/1 and pipeline skips" do
-    setup do
-      Application.put_env(:sobelow, :skip, true)
-      on_exit(fn -> Application.put_env(:sobelow, :skip, false) end)
-    end
+    setup :enable_skip
 
     defp def_fun_summary(source) do
       {:ok, ast} = Code.string_to_quoted(source)

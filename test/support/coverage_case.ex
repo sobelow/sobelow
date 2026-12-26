@@ -42,7 +42,26 @@ defmodule Sobelow.CoverageCase do
     :ok
   end
 
+  @doc false
+  @spec map_access_ast() :: Macro.t()
+  def map_access_ast do
+    Code.string_to_quoted!("""
+    def call(conn, _opts) do
+      Code.eval_string(conn.body_params["code"])
+    end
+    """)
+  end
+
   def quoted(source), do: Code.string_to_quoted!(source, columns: true)
+
+  @doc false
+  @spec print_code_finding(Macro.t()) :: :ok
+  def print_code_finding(ast) do
+    Application.put_env(:sobelow, :format, "txt")
+    Sobelow.RCE.CodeModule.run(ast, %{filename: "test.ex", controller?: true})
+    # The collector sorts and prints findings after the scan finishes.
+    Sobelow.FindingLog.print_txt()
+  end
 
   def logged_findings do
     Sobelow.FindingLog.log()

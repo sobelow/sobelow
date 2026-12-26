@@ -2,6 +2,11 @@ defmodule Sobelow.HEExTest do
   use ExUnit.Case, async: true
   alias Sobelow.{HEEx, Parse}
 
+  @spec raw_calls(String.t(), Path.t(), pos_integer()) :: [Macro.t()]
+  defp raw_calls(source, file, line \\ 1) do
+    Parse.get_meta_template_fun(HEEx.ast(source, file, line)).raw
+  end
+
   for {kind, attribute} <- [
         {"double quoted", ~S|title=" phx-no-curly-interpolation "|},
         {"single quoted", ~S|title=' phx-no-curly-interpolation '|},
@@ -12,8 +17,7 @@ defmodule Sobelow.HEExTest do
       ] do
     test "#{kind} attribute content cannot disable body interpolation" do
       source = "<div #{unquote(attribute)}>{raw(@name)}</div>"
-      ast = HEEx.ast(source, "attribute.heex")
-      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert [raw] = raw_calls(source, "attribute.heex")
       assert Parse.get_fun_line(raw) == 1
       assert Parse.get_fun_column(raw) == String.length("<div #{unquote(attribute)}>{") + 1
     end
@@ -25,12 +29,7 @@ defmodule Sobelow.HEExTest do
     </div>
     <div title={" phx-no-curly-interpolation "}>{raw(@enabled)}</div>|
 
-    assert [raw] =
-             source
-             |> HEEx.ast("attribute.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "attribute.heex")
     assert Parse.get_fun_line(raw) == 4
   end
 
@@ -42,12 +41,7 @@ defmodule Sobelow.HEExTest do
     </section>
     <span>{raw(@enabled)}</span>|
 
-    assert [raw] =
-             source
-             |> HEEx.ast("attribute.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "attribute.heex")
     assert Parse.get_fun_line(raw) == 6
   end
 
@@ -90,8 +84,7 @@ defmodule Sobelow.HEExTest do
           "<%!-- #{text} {ignored} --%>",
           "#{text}{1}#{text}<p title=\"#{text}\" data="
         ] do
-      ast = HEEx.ast("first\r\n#{prefix}{raw(@name)}>", "text.heex", 5)
-      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert [raw] = raw_calls("first\r\n#{prefix}{raw(@name)}>", "text.heex", 5)
       assert Parse.get_fun_line(raw) == 6
       assert Parse.get_fun_column(raw) == String.length(prefix) + 2
     end
@@ -101,20 +94,14 @@ defmodule Sobelow.HEExTest do
     source =
       "<!-- <div phx-no-curly-interpolation> {raw(@comment)} -->\n<span>{raw(@input)}</span>"
 
-    assert [raw] =
-             source
-             |> HEEx.ast("comment.heex")
-             |> Parse.get_meta_template_fun()
-             |> Map.fetch!(:raw)
-
+    assert [raw] = raw_calls(source, "comment.heex")
     assert Parse.get_fun_line(raw) == 2
     assert Parse.get_fun_column(raw) == 8
   end
 
   for tag <- ["script", "style"] do
     test "an unterminated #{tag} leaves its remaining text uninterpreted" do
-      ast = HEEx.ast("{raw(@first)}<#{unquote(tag)}>{raw(@text)}", "text.heex")
-      assert [raw] = Parse.get_meta_template_fun(ast).raw
+      assert [raw] = raw_calls("{raw(@first)}<#{unquote(tag)}>{raw(@text)}", "text.heex")
       assert Macro.to_string(raw) == "raw(@first)"
     end
 
@@ -129,12 +116,7 @@ defmodule Sobelow.HEExTest do
       </div>
       """
 
-      assert [raw] =
-               source
-               |> HEEx.ast("text.heex")
-               |> Parse.get_meta_template_fun()
-               |> Map.fetch!(:raw)
-
+      assert [raw] = raw_calls(source, "text.heex")
       assert Parse.get_fun_line(raw) == 6
       assert Parse.get_fun_column(raw) == 10
     end
@@ -154,8 +136,13 @@ defmodule Sobelow.HEExTest do
         node, calls -> {node, calls}
       end)
 
-    assert length(calls) == 6000
-    assert Parse.get_fun_line(hd(calls)) == 3000
-    assert Parse.get_fun_line(List.last(calls)) == 1
+    expected = for line <- 1..3000, kind <- ["value", "body"], do: {line, "#{kind}#{line}"}
+
+    actual =
+      Enum.map(Enum.reverse(calls), fn {:raw, _, [{:@, _, [{name, _, nil}]}]} = call ->
+        {Parse.get_fun_line(call), Atom.to_string(name)}
+      end)
+
+    assert actual == expected
   end
 end
