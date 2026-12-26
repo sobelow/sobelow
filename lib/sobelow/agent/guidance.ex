@@ -29,9 +29,6 @@ defmodule Sobelow.Agent.Guidance do
         description: descriptor.shortDescription.text
       })
 
-    truncated =
-      Enum.any?(fields, fn {_, value} -> is_binary(value) and byte_size(value) > 1024 end)
-
     data =
       Map.new(fields, fn
         {key, value} when is_binary(value) and byte_size(value) > 1024 ->
@@ -41,7 +38,7 @@ defmodule Sobelow.Agent.Guidance do
           pair
       end)
 
-    Map.put(data, :truncated, truncated)
+    Map.put(data, :truncated, data != fields)
   end
 
   defp prefix(text) do

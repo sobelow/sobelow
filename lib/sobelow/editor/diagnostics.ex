@@ -22,7 +22,6 @@ defmodule Sobelow.Editor.Diagnostics do
   @keys Map.new(@options, &{Atom.to_string(&1), &1})
   @levels %{"high" => :high, "medium" => :medium, "low" => :low}
 
-  # Only accept the documented keys. Never intern strings from the wire.
   @doc """
   Translate known client settings into scan options without creating atoms from user input.
   """
@@ -66,7 +65,6 @@ defmodule Sobelow.Editor.Diagnostics do
   defp cache(false, %Snapshot{} = previous), do: {:snapshot, previous}
   defp cache(false, previous), do: {:snapshot, previous != false}
 
-  # Both adapters consume exactly the same occurrences and coverage failures.
   @doc "Combine visible findings and coverage warnings for both editor adapters."
   @spec entries(Report.t()) :: [entry()]
   def entries(report) do
