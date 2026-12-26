@@ -15,7 +15,7 @@ defmodule Sobelow.Snapshot do
   alias Sobelow.Scan.{Cache, Packed}
 
   # Bump the schema when the shape or meaning of a local artifact changes.
-  @version {5, System.version(), System.otp_release()}
+  @version {6, System.version(), System.otp_release()}
   @derive {Inspect, only: [:version]}
   defstruct version: @version, projects: %{}
   @opaque t :: %__MODULE__{}

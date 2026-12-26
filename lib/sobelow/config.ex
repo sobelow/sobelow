@@ -255,17 +255,41 @@ defmodule Sobelow.Config do
   """
   @spec get_fuzzy_configs(String.t(), Path.t()) :: [{Macro.t(), keyword()}]
   def get_fuzzy_configs(key, filepath) do
-    ast = Parse.ast(filepath)
-    {_, acc} = Macro.prewalk(ast, [], &extract_fuzzy_configs(&1, &2, key))
-    acc
+    for {node, options} <- config_options(Parse.ast(filepath)) do
+      {node, Enum.filter(options, fn {name, _} -> fuzzy_key?(name, key) end)}
+    end
   end
+
+  @doc false
+  @spec fuzzy_key?(atom(), String.t() | [String.t()]) :: boolean()
+  def fuzzy_key?(:secret_key_base, _pattern), do: false
+
+  def fuzzy_key?(key, pattern),
+    do: key |> Atom.to_string() |> String.downcase() |> String.contains?(pattern)
 
   @doc "Pair each matching config expression with the requested key and its quoted value."
   @spec get_configs(atom(), Path.t()) :: [{Macro.t(), atom(), Macro.t()}]
   def get_configs(key, filepath) do
-    ast = Parse.ast(filepath)
-    {_, acc} = Macro.prewalk(ast, [], &extract_configs(&1, &2, key))
-    acc
+    for {node, options} <- config_options(Parse.ast(filepath)),
+        value <- [Keyword.get(options, key)],
+        not is_nil(value),
+        do: {node, key, value}
+  end
+
+  @doc false
+  @spec config_options(Macro.t() | {}) :: [{Macro.t(), keyword()}]
+  def config_options(ast) do
+    {_, entries} =
+      Macro.prewalk(ast, [], fn
+        {:config, _, args} = node, acc when is_list(args) ->
+          options = List.last(args)
+          if Keyword.keyword?(options), do: {node, [{node, options} | acc]}, else: {node, acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    entries
   end
 
   @doc false
@@ -447,48 +471,6 @@ defmodule Sobelow.Config do
     enabled_config?({nil, nil, value}) and
       (not is_list(value) or
          (Keyword.keyword?(value) and Keyword.get(value, :hsts, true) != false))
-  end
-
-  defp extract_fuzzy_configs({:config, _, opts} = ast, acc, key) when is_list(opts) do
-    opt = List.last(opts)
-    vals = if Keyword.keyword?(opt), do: fuzzy_keyword_get(opt, key), else: nil
-
-    if is_nil(vals) do
-      {ast, acc}
-    else
-      {ast, [{ast, vals} | acc]}
-    end
-  end
-
-  defp extract_fuzzy_configs(ast, acc, _key) do
-    {ast, acc}
-  end
-
-  defp extract_configs({:config, _, opts} = ast, acc, key) when is_list(opts) do
-    opt = List.last(opts)
-    val = if Keyword.keyword?(opt), do: Keyword.get(opt, key), else: nil
-
-    if is_nil(val) do
-      {ast, acc}
-    else
-      {ast, [{ast, key, val} | acc]}
-    end
-  end
-
-  defp extract_configs(ast, acc, _key) do
-    {ast, acc}
-  end
-
-  defp fuzzy_keyword_get(opt, key) do
-    keys = Keyword.keys(opt)
-
-    Enum.map(keys, fn k ->
-      if is_atom(k) && k != :secret_key_base do
-        s = Atom.to_string(k) |> String.downcase()
-        if String.contains?(s, key), do: {k, Keyword.get(opt, k)}
-      end
-    end)
-    |> Enum.reject(&is_nil/1)
   end
 
   @doc "Read the last literal version attribute without evaluating the Mix project."
