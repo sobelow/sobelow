@@ -81,6 +81,21 @@ defmodule Sobelow.HEExTest do
     assert Parse.get_fun_column(raw) == 8
   end
 
+  for comment <- ["# Tabs #", "# Tabs", "# {nested} #", "@name # trailing"] do
+    test "a closing brace after the comment in {#{comment}} ends the interpolation" do
+      source = "<div>\n  {#{unquote(comment)}}\n  <p title={@title}>{raw(@input)}</p>\n</div>"
+
+      assert [raw] =
+               source
+               |> HEEx.ast("comment.heex")
+               |> Parse.get_meta_template_fun()
+               |> Map.fetch!(:raw)
+
+      assert Parse.get_fun_line(raw) == 3
+      assert Parse.get_fun_column(raw) == 22
+    end
+  end
+
   for tag <- ["script", "style"] do
     test "#{tag} text cannot be interpreted as HTML attributes or closing ancestor tags" do
       source = """
