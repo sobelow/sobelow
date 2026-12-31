@@ -132,12 +132,13 @@ defmodule Sobelow.HEEx do
                columns: true
              ) do
           {:ok, ast} ->
-            # A brace inside a trailing comment is ignored by Elixir. Appending
-            # it must be a syntax error for it to terminate this interpolation.
-            case Code.string_to_quoted(candidate <> "}") do
-              {:ok, _} -> expression(source, file, line, column, position + 1)
-              {:error, _} -> {position + 1, ast}
-            end
+            # Appending the brace is a syntax error unless a trailing comment
+            # hides it. Phoenix counts braces without reading comments, so a
+            # balanced one still ends the interpolation, as in `{# note #}`.
+            if balanced?(candidate) or
+                 match?({:error, _}, Code.string_to_quoted(candidate <> "}")),
+               do: {position + 1, ast},
+               else: expression(source, file, line, column, position + 1)
 
           {:error, _} ->
             expression(source, file, line, column, position + 1)
@@ -146,6 +147,11 @@ defmodule Sobelow.HEEx do
       :nomatch ->
         nil
     end
+  end
+
+  defp balanced?(source) do
+    source = String.replace(source, ["\\{", "\\}"], "")
+    length(:binary.matches(source, "{")) == length(:binary.matches(source, "}"))
   end
 
   defp syntax_error(file, line, column) do
