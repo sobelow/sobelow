@@ -132,13 +132,11 @@ defmodule Sobelow.HEEx do
                columns: true
              ) do
           {:ok, ast} ->
-            # Appending the brace is a syntax error unless a trailing comment
-            # hides it. Phoenix counts braces without reading comments, so a
-            # balanced one still ends the interpolation, as in `{# note #}`.
-            if balanced?(candidate) or
-                 match?({:error, _}, Code.string_to_quoted(candidate <> "}")),
-               do: {position + 1, ast},
-               else: expression(source, file, line, column, position + 1)
+            if closes_interpolation?(candidate) do
+              {position + 1, ast}
+            else
+              expression(source, file, line, column, position + 1)
+            end
 
           {:error, _} ->
             expression(source, file, line, column, position + 1)
@@ -147,6 +145,14 @@ defmodule Sobelow.HEEx do
       :nomatch ->
         nil
     end
+  end
+
+  # Phoenix counts unescaped braces even in comments like `{# note #}`.
+  # The closing brace itself is just outside the candidate. Keep the Elixir
+  # fallback for quoted braces and sigils that throw off the count.
+  defp closes_interpolation?(candidate) do
+    not String.ends_with?(candidate, "\\") and
+      (balanced?(candidate) or match?({:error, _}, Code.string_to_quoted(candidate <> "}")))
   end
 
   defp balanced?(source) do

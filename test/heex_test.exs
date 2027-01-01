@@ -96,6 +96,20 @@ defmodule Sobelow.HEExTest do
     end
   end
 
+  test "an escaped closing brace in a comment keeps the next line in the expression" do
+    source = "{# escaped \\} brace\n  raw(@input)}"
+
+    assert [raw] =
+             HEEx.ast(source, "comment.heex") |> Parse.get_meta_template_fun() |> Map.fetch!(:raw)
+
+    assert Parse.get_fun_line(raw) == 2
+    assert Parse.get_fun_column(raw) == 3
+  end
+
+  test "an escaped closing brace alone cannot end a comment interpolation" do
+    assert_raise EEx.SyntaxError, fn -> HEEx.ast("{# escaped \\}", "comment.heex") end
+  end
+
   for tag <- ["script", "style"] do
     test "#{tag} text cannot be interpreted as HTML attributes or closing ancestor tags" do
       source = """
