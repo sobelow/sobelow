@@ -9,7 +9,7 @@ defmodule Sobelow.DiagnosticsTest do
     assert stderr =~ "broken.ex"
     assert stderr =~ "unparseable: 1"
     assert [invocation] = run["invocations"]
-    assert invocation["executionSuccessful"] == true
+    assert invocation["executionSuccessful"] == false
     assert [notification] = invocation["toolExecutionNotifications"]
     assert notification["level"] == "warning"
     assert notification["message"]["text"] =~ "broken.ex"
@@ -17,7 +17,7 @@ defmodule Sobelow.DiagnosticsTest do
 
   test "summary is optional and does not add fields to JSON" do
     {stdout, stderr} = scan_io("basic", summary: true)
-    assert stderr =~ "Scan summary:"
+    assert stderr =~ "Scan summary (complete):"
 
     assert Map.keys(Jason.decode!(stdout)) |> Enum.sort() == [
              "findings",
@@ -26,7 +26,7 @@ defmodule Sobelow.DiagnosticsTest do
            ]
 
     {_stdout, stderr} = scan_io("basic")
-    refute stderr =~ "Scan summary:"
+    refute stderr =~ "Scan summary"
   end
 
   test "ignored invalid files are counted without being parsed" do

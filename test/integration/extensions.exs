@@ -100,40 +100,16 @@ defmodule Sobelow.ExtensionTest do
     Path.join(project, name)
   end
 
-  defp run_scan(ctx, engine, format, extra, code \\ 0) do
-    select = if engine, do: ["--engine", engine], else: []
-    args = select ++ ["--private", "--no-config", "--root", ctx.app, "--format", format]
+  defp run_scan(ctx, format, extra, code \\ 0) do
+    args = ["--private", "--no-config", "--root", ctx.app, "--format", format]
     {output, actual} = System.cmd(ctx.executable, args ++ extra)
     assert actual == code, output
     Jason.decode!(output)
   end
 
-  # Optional independent control. The archive and patch are built outside
-  # ExUnit so the normal CI run never needs git history or another build.
-  if System.argv() != [] do
-    test "the same probe on the frozen scanner needs a separate flow index entry", ctx do
-      ["--compare", registered, indexed] = System.argv()
-      flags = ["--only", "Misc.ChoiceProbe"]
-
-      [without_index, with_index, candidate] =
-        for {file, engine} <- [{registered, nil}, {indexed, nil}, {ctx.executable, "next"}] do
-          scanner = %{ctx | executable: Path.expand(file)}
-          report = run_scan(scanner, engine, "sarif", flags ++ ["--exit", "high"], 1)
-          [%{"results" => [item]}] = report["runs"]
-          assert item["ruleId"] == "SBLW991"
-          assert run_scan(scanner, engine, "json", flags ++ ["--skip"])["total_findings"] == 0
-          item
-        end
-
-      assert [_] = candidate["codeFlows"]
-      assert candidate == with_index
-      assert without_index == Map.delete(with_index, "codeFlows")
-    end
-  end
-
   test "a new function rule inherits effective arguments, helper evidence and CI policy", ctx do
     flags = ["--only", "Misc.ChoiceProbe"]
-    report = run_scan(ctx, "next", "json-v2", flags ++ ["--exit", "high"], 1)
+    report = run_scan(ctx, "json-v2", flags ++ ["--exit", "high"], 1)
     assert report["status"] == "complete"
     assert [item] = report["findings"]
     assert item["rule_id"] == "SBLW991"
@@ -144,11 +120,11 @@ defmodule Sobelow.ExtensionTest do
     assert [_] = item["evidence"]["paths"]
     assert item["confidence"] == "high"
 
-    skipped = run_scan(ctx, "next", "json-v2", flags ++ ["--skip", "--exit", "low"])
+    skipped = run_scan(ctx, "json-v2", flags ++ ["--skip", "--exit", "low"])
     assert skipped["findings"] == []
     assert [%{"id" => id, "reason" => "inline"}] = skipped["suppressed"]
     assert id == item["id"]
-    assert run_scan(ctx, "legacy", "json", flags ++ ["--skip"])["total_findings"] == 0
+    assert run_scan(ctx, "json", flags ++ ["--skip"])["total_findings"] == 0
   end
 
   test "a check can grade one mode and still report the shared evidence", ctx do
@@ -164,7 +140,7 @@ defmodule Sobelow.ExtensionTest do
     """)
 
     flags = ["--only", "Misc.ChoiceProbe", "--no-router", "--exit", "high"]
-    report = run_scan(%{ctx | app: preview}, "next", "json-v2", flags)
+    report = run_scan(%{ctx | app: preview}, "json-v2", flags)
     assert report["status"] == "complete"
     assert [item] = report["findings"]
     assert item["confidence"] == "medium"
@@ -172,35 +148,69 @@ defmodule Sobelow.ExtensionTest do
     assert [_] = item["evidence"]["paths"]
   end
 
-  for engine <- ["legacy", "next"] do
-    @engine engine
-    test "#{engine} gives a second render rule source and template inputs", ctx do
-      report = run_scan(ctx, @engine, "json", ["--only", "XSS.PreviewProbe"])
-      entries = report["findings"] |> Map.values() |> List.flatten()
-      files = Enum.map(entries, &Path.basename(&1["file"]))
-      assert Enum.sort(files) == ~w(a.html.heex b.html.eex page_controller.ex)
+  test "a second render rule receives source and template inputs", ctx do
+    report = run_scan(ctx, "json", ["--only", "XSS.PreviewProbe"])
+    entries = report["findings"] |> Map.values() |> List.flatten()
+    files = Enum.map(entries, &Path.basename(&1["file"]))
+    assert Enum.sort(files) == ~w(a.html.heex b.html.eex page_controller.ex)
+  end
+
+  test "the registry selects all three additions with complete SARIF metadata", ctx do
+    names = Enum.map(@probes, fn {group, check, _} -> group <> "." <> check end)
+    flags = ["--only", Enum.join(names, ",")]
+    [run] = run_scan(ctx, "sarif", flags)["runs"]
+    rules = run["tool"]["driver"]["rules"]
+
+    for name <- names do
+      assert [rule] = Enum.filter(rules, &(&1["name"] == name))
+      assert rule["help"]["text"] != ""
     end
 
-    test "#{engine} selects all three additions with complete SARIF metadata", ctx do
-      names = Enum.map(@probes, fn {group, check, _} -> group <> "." <> check end)
-      flags = ["--only", Enum.join(names, ",")]
-      [run] = run_scan(ctx, @engine, "sarif", flags)["runs"]
-      rules = run["tool"]["driver"]["rules"]
+    assert Enum.frequencies_by(run["results"], & &1["ruleId"]) ==
+             %{"SBLW991" => 1, "SBLW992" => 3, "SBLW993" => 1}
 
-      for name <- names do
-        assert [rule] = Enum.filter(rules, &(&1["name"] == name))
-        assert rule["help"]["text"] != ""
-      end
+    for item <- run["results"] do
+      assert is_binary(item["partialFingerprints"]["primaryLocationLineHash"])
+    end
 
-      assert Enum.frequencies_by(run["results"], & &1["ruleId"]) ==
-               %{"SBLW991" => 1, "SBLW992" => 3, "SBLW993" => 1}
+    ignored = run_scan(ctx, "json", flags ++ ["--ignore", "XSS,Config.PipelineProbe"])
+    assert ignored["total_findings"] == 1
+  end
 
-      for item <- run["results"] do
-        assert is_binary(item["partialFingerprints"]["primaryLocationLineHash"])
-      end
+  @tag timeout: 120_000
+  test "the comparison driver detects added probes and separates incomplete or missing reports",
+       ctx do
+    comparison = fn root, reference, extra ->
+      args = [
+        "-pa",
+        Path.join(@checkout, "_build/prod/lib/*/ebin"),
+        Path.join(@checkout, "tools/compatibility/compare.exs"),
+        "--reference",
+        reference,
+        "--candidate",
+        ctx.executable,
+        "--fail-on-change"
+      ]
 
-      ignored = run_scan(ctx, @engine, "json", flags ++ ["--ignore", "XSS,Config.PipelineProbe"])
-      assert ignored["total_findings"] == 1
+      {output, status} = System.cmd("elixir", args ++ extra ++ [root])
+      [project] = Jason.decode!(output)["projects"]
+      {status, project}
+    end
+
+    base = Path.join(@checkout, "sobelow")
+    assert {0, %{"changed" => false}} = comparison.(ctx.app, base, ["--only", "SQL.Query"])
+    assert {1, %{"status" => "complete", "changed" => true}} = comparison.(ctx.app, base, [])
+
+    broken = Path.join(Path.dirname(ctx.app), "broken")
+    File.cp_r!(ctx.app, broken)
+    File.write!(Path.join(broken, "lib/broken.ex"), "def invalid(")
+
+    assert {2, %{"status" => "partial", "reference_coverage" => %{"status" => "partial"}}} =
+             comparison.(broken, base, ["--strict"])
+
+    for unavailable <- [System.find_executable("false"), Path.join(ctx.app, "mix.exs")] do
+      assert {2, %{"status" => "unavailable", "candidate_status" => "complete"}} =
+               comparison.(ctx.app, unavailable, [])
     end
   end
 
@@ -220,7 +230,7 @@ defmodule Sobelow.ExtensionTest do
 
     names = Enum.map_join(@probes, ",", fn {group, check, _} -> group <> "." <> check end)
     flags = ["--only", names, "--exit", "high"]
-    registered = run_scan(ctx, "next", "json-v2", flags, 1)
+    registered = run_scan(ctx, "json-v2", flags, 1)
     {output, 1} = System.cmd(executable, [ctx.app])
     packaged = Jason.decode!(output)
     assert packaged["status"] == registered["status"]
@@ -249,7 +259,7 @@ defmodule Sobelow.ExtensionTest do
 
   test "a router rule is excluded when no router was discovered", ctx do
     root = Path.join(@checkout, "test/fixtures/apps/no_router")
-    report = run_scan(%{ctx | app: root}, "next", "json-v2", ["--no-router"])
+    report = run_scan(%{ctx | app: root}, "json-v2", ["--no-router"])
     refute "SBLW993" in report["rules"]
     assert report["status"] == "complete"
   end

@@ -22,10 +22,6 @@ defmodule Sobelow.Config.Secrets do
 
   use Sobelow.Finding.Definition
 
-  @doc "Report hardcoded settings with secret or password keys."
-  @spec run(Path.t(), [String.t()]) :: :ok
-  def run(dir_path, configs), do: findings(dir_path, configs) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t(), [String.t()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs) do

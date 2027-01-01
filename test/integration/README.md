@@ -15,7 +15,7 @@ disposable builds. Mix skips these scripts during normal test discovery.
 
 | Check | Program |
 | --- | --- |
-| Default and fallback outputs on a frozen fixture | [Cutover](cutover.exs) |
+| All registered rules, reviews and both skip formats on a frozen fixture | [Cutover](cutover.exs) |
 | Registered checks and an independently compiled rule pack | [Extensions](extensions.exs) |
 | Request fields, aliases and filters | [Field matrix](field_matrix.exs) |
 | Fresh and incremental results across edits and reversals | [Seeded edits](incremental_edits.exs) |

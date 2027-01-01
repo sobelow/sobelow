@@ -1,6 +1,5 @@
 defmodule Sobelow.EngineContractTest do
   use Sobelow.ScanCase, async: false
-  alias Sobelow.FindingLog
 
   # Keep multiplicity, including two findings that happen to have the same
   # fingerprint. A set comparison would silently discard one of them.
@@ -8,12 +7,10 @@ defmodule Sobelow.EngineContractTest do
     @fixture fixture
 
     test "#{fixture} has the same locations and suppression keys in every output" do
-      scan(@fixture)
-      expected = contracts()
+      expected = scan_report(@fixture).findings
 
-      for format <- ~w(sarif txt compact flycheck github quiet) do
-        scan_io(@fixture, format: format)
-        assert contracts() == expected, format
+      for format <- ~w(json-v2 sarif txt compact flycheck github quiet) do
+        assert scan_report(@fixture, format: format).findings == expected, format
       end
     end
 
@@ -55,8 +52,11 @@ defmodule Sobelow.EngineContractTest do
         dependency: [1]
       }
 
-      for arity <- Map.fetch!(arities, input), name <- [:findings, :run] do
-        assert function_exported?(module, name, arity), "#{inspect(module)}.#{name}/#{arity}"
+      for arity <- Map.fetch!(arities, input) do
+        assert function_exported?(module, :findings, arity),
+               "#{inspect(module)}.findings/#{arity}"
+
+        refute function_exported?(module, :run, arity)
       end
 
       case Registry.category(module) do
@@ -74,14 +74,5 @@ defmodule Sobelow.EngineContractTest do
     assert Registry.active?("Vuln.Plug")
     refute Registry.active?("Misc.FilePath")
     assert Registry.lookup("Misc.FilePath") == Sobelow.Misc.FilePath
-  end
-
-  defp contracts do
-    for {confidence, entries} <- FindingLog.log(),
-        {_, finding, _} <- entries do
-      {confidence, finding.filename, finding.vuln_line_no, finding.vuln_col_no,
-       finding.vuln_variable, finding.fingerprint, finding.legacy_fingerprint}
-    end
-    |> Enum.sort()
   end
 end

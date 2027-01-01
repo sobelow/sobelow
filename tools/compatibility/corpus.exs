@@ -5,18 +5,17 @@ ExUnit.start(autorun: false)
 
 defmodule Corpus do
   import ExUnit.CaptureIO
-  alias Sobelow.{FindingLog, Report}
+  alias Sobelow.Report
   @probes [Sobelow.XSS.LayoutProbe, Sobelow.Config.FileProbe]
   @only ["XSS.LayoutProbe", "Config.FileProbe"]
   @excluded ~w(config/dev.exs config/test.exs config/dev.secret.exs config/test.secret.exs)
 
-  def run([root, reference, size, revision | pins]) do
+  def run([root, size, revision | pins]) do
     @probes = Sobelow.finding_modules()
     counts = inventory(root, String.to_integer(size))
     pinned = Enum.map(pins, &String.to_integer/1)
     ^pinned = [counts.base, counts.definitions, counts.templates]
-    {legacy, old} = cli(root, counts, ["--engine", "legacy"])
-    {default, _} = cli(root, counts, [])
+    default = cli(root, counts)
 
     request = [
       root: root,
@@ -38,11 +37,6 @@ defmodule Corpus do
 
     {extra, common} = Enum.split_with(fresh.findings, &(&1.vuln_line_no == 0))
     if Enum.sort(Enum.map(extra, & &1.path)) != counts.top, do: raise("script inputs differ")
-    if rows(old) != rows(common), do: raise("probe inputs or fingerprints differ")
-
-    if legacy != json(Report.render(%{fresh | findings: common}, "json")),
-      do: raise("legacy JSON differs")
-
     if default != json(Report.render(fresh, "json")), do: raise("default JSON differs")
     if elem(default, 0) != length(fresh.findings), do: raise("renderer dropped observations")
 
@@ -67,100 +61,25 @@ defmodule Corpus do
           counts.configs,
           counts.ignored,
           counts.hidden,
-          counts.scanned
-        ] ++ historical(root, reference, common, counts),
+          counts.scanned,
+          digest(fresh)
+        ],
         "\t"
       )
     )
   end
 
-  # The two branch engines share parser changes. Check corresponding inputs
-  # against unmodified discovery on the base before accepting their agreement.
-  defp historical(root, reference, common, counts) do
-    rows = reference |> File.read!() |> Jason.decode!()
-    before = Map.new(rows, fn [file, line, col, hash] -> {{file, line, col}, hash} end)
-    current = Map.new(common, &{{&1.path, &1.vuln_line_no, &1.vuln_col_no}, &1.vuln_variable})
-
-    if map_size(before) != length(rows) or map_size(current) != length(common),
-      do: raise("duplicate discovery location")
-
-    for site <- Map.keys(before),
-        not Map.has_key?(current, site),
-        do: raise("missing frozen location #{inspect(site)}")
-
-    changes =
-      for {{file, line, col} = site, hash} <- current, before[site] != hash do
-        {file, {{line, col}, {before[site], hash}}}
+  # Export only a digest of the inert probes. The two builds see the same
+  # root, so the relative paths, original inputs and both skip hashes must match.
+  defp digest(report) do
+    observations =
+      for f <- report.findings do
+        {f.rule, f.path, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.fingerprint,
+         f.legacy_fingerprint, f.semantic_id}
       end
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.flat_map(fn {file, diffs} -> classify(parse(root, file), file, Map.new(diffs)) end)
-      |> Enum.frequencies()
 
-    [
-      map_size(before) - counts.templates - counts.configs
-      | Enum.map([:defimpl, :defprotocol, :split], &Map.get(changes, &1, 0))
-    ]
-  end
-
-  # Look up the parent in the independently parsed tree. Only definitions
-  # within protocol or implementation bodies may be new. A changed input must
-  # reproduce both digests by separating a nested implementation.
-  defp classify(ast, file, diffs) do
-    {_, {[], changes}} =
-      Macro.traverse(
-        ast,
-        {[], []},
-        fn
-          {kind, _, _} = node, {stack, changes}
-          when kind in [:defmodule, :defimpl, :defprotocol] ->
-            {node, {[kind | stack], changes}}
-
-          {kind, loc, [_ | _]} = node, {stack, changes} = acc when kind in [:def, :defp] ->
-            case diffs[{loc[:line], loc[:column]}] do
-              nil -> {node, acc}
-              pair -> {node, {stack, [change(List.first(stack), file, node, pair) | changes]}}
-            end
-
-          node, acc ->
-            {node, acc}
-        end,
-        fn
-          {kind, _, _} = node, {[_ | rest], changes}
-          when kind in [:defmodule, :defimpl, :defprotocol] ->
-            {node, {rest, changes}}
-
-          node, acc ->
-            {node, acc}
-        end
-      )
-
-    if length(changes) != map_size(diffs), do: raise("unexplained input change in #{file}")
-    changes
-  end
-
-  defp change(parent, file, {kind, loc, _} = fun, {old, new}) do
-    digest = fn node ->
-      :crypto.hash(:sha256, :erlang.term_to_binary({kind, node, nil, false}))
-      |> Base.encode16()
-    end
-
-    cond do
-      is_nil(old) and parent in [:defimpl, :defprotocol] and digest.(fun) == new ->
-        parent
-
-      parent == :defmodule and digest.(fun) == old and digest.(separate_impl(fun)) == new ->
-        :split
-
-      true ->
-        raise "unexplained change at #{file}:#{loc[:line]}:#{loc[:column]}"
-    end
-  end
-
-  defp separate_impl(fun) do
-    Macro.prewalk(fun, fn
-      {:defimpl, _, _} -> {}
-      node -> node
-    end)
+    :crypto.hash(:sha256, :erlang.term_to_binary(observations, [:deterministic]))
+    |> Base.encode16()
   end
 
   defp verify(report, counts) do
@@ -253,10 +172,9 @@ defmodule Corpus do
     sites
   end
 
-  defp cli(root, counts, engine) do
+  defp cli(root, counts) do
     args =
-      engine ++
-        ~w(--format json --no-config --private --summary --no-router
+      ~w(--format json --no-config --private --summary --no-router
               --include-mix-tasks --include-scripts --only) ++
         [Enum.join(@only, ","), "--root", root]
 
@@ -265,24 +183,14 @@ defmodule Corpus do
         capture_io(fn -> Mix.Tasks.Sobelow.run(args) end)
       end)
 
-    prefix = if engine == [], do: "Scan summary (complete)", else: "Scan summary"
+    prefix = "Scan summary (complete)"
 
     expected =
       "#{prefix}: discovered: #{counts.discovered}, scanned: #{counts.scanned}, ignored: #{counts.ignored},"
 
     unless String.contains?(stderr, expected), do: raise("CLI coverage mismatch for #{prefix}")
 
-    findings = for {_, items} <- FindingLog.log(), {_, finding, _} <- items, do: finding
-    {json(output), findings}
-  end
-
-  defp rows(findings) do
-    Enum.sort(
-      for f <- findings,
-          do:
-            {f.rule, f.filename, f.vuln_line_no, f.vuln_col_no, f.vuln_variable, f.fingerprint,
-             f.legacy_fingerprint}
-    )
+    json(output)
   end
 
   defp json(bytes) do

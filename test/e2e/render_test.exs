@@ -4,28 +4,25 @@ defmodule Sobelow.RenderTest do
   import ExUnit.CaptureIO
   alias Sobelow.Report
 
-  @args ~w(--engine next --no-config --root test/fixtures/apps/basic)
+  @args ~w(--no-config --root test/fixtures/apps/basic)
 
   test "a single report supports all existing formats and preserves paths and identities" do
     root = fixture_path("basic")
     {:ok, report} = Sobelow.scan(root: root)
 
-    for format <- ~w(json sarif compact flycheck github quiet txt) do
-      {old, _} = scan_io("basic", format: format, verbose: true)
+    options = [verbose: true, github_workspace: System.get_env("GITHUB_WORKSPACE") || File.cwd!()]
 
-      new =
-        Report.render(report, format,
-          verbose: true,
-          github_workspace: System.get_env("GITHUB_WORKSPACE") || File.cwd!()
-        )
+    for format <- ~w(json json-v2 sarif compact flycheck github quiet txt) do
+      {stdout, _} = scan_io("basic", format: format, verbose: true)
+      rendered = Report.render(report, format, options)
 
-      case format do
-        type when type in ["compact", "flycheck"] -> assert sorted(old) == sorted(new)
-        type when type in ["json", "sarif"] -> assert Jason.decode!(old) == Jason.decode!(new)
-        _ -> assert String.trim_trailing(old) == String.trim_trailing(new)
+      if format in ~w(json json-v2 sarif) do
+        assert Jason.decode!(stdout) == Jason.decode!(rendered)
+      else
+        assert stdout == rendered <> "\n"
       end
 
-      assert Report.render(report, format) == Report.render(report, format)
+      assert Report.render(report, format, options) == rendered
     end
 
     assert_raise ArgumentError, fn -> Report.render(report, "unknown") end
@@ -34,8 +31,6 @@ defmodule Sobelow.RenderTest do
     for format <- ~w(quiet flycheck compact txt github),
         do: assert(is_nil(Report.render(empty, format)))
   end
-
-  defp sorted(text), do: text |> String.split("\n", trim: true) |> Enum.sort()
 
   test "the isolated CLI preserves application state and writes only on explicit request", %{
     test: name
@@ -83,7 +78,7 @@ defmodule Sobelow.RenderTest do
     assert stderr =~ "partial"
   end
 
-  test "next rejects invalid requests" do
+  test "the CLI rejects invalid requests" do
     for {args, error} <- [
           {["--out", fixture_path("basic")], ~r/Could not write/},
           {["--ignore", "Unexpected"], ~r/^Invalid --ignore module: Unexpected$/}
@@ -96,7 +91,7 @@ defmodule Sobelow.RenderTest do
     end
   end
 
-  test "a project cannot change the engine or choose a next output destination" do
+  test "a project cannot select an engine or choose an output destination" do
     temp_fixture_file("basic", ".sobelow-conf", ~s([engine: "legacy", out: "unwanted.json"]))
 
     assert capture_io(:stderr, fn ->

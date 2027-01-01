@@ -3,8 +3,8 @@ defmodule Sobelow.PipelineSkipTest do
   End-to-end coverage for `# sobelow_skip` comments on Phoenix router pipelines.
 
   The unit tests in `test/config` exercise `Config.get_unskipped_pipelines/2`
-  directly. These drive the whole `Sobelow.run/0` pipeline, which is what
-  actually rewrites the comment into a `@sobelow_skip` attribute and honours it.
+  directly. These tests cover the full path from a source comment to the
+  suppression recorded for the corresponding pipeline.
   """
   use Sobelow.ScanCase
 

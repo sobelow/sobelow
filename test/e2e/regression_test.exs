@@ -6,14 +6,10 @@ defmodule SobelowTest.E2E.RegressionTest do
 
   use Sobelow.ScanCase, async: false
 
-  test "running a second scan in one VM starts with empty logs" do
+  test "repeated scans in one VM return the same independent findings" do
     first = scan("basic")
-
-    second =
-      ExUnit.CaptureIO.capture_io(fn -> Sobelow.run() end)
-      |> Jason.decode!()
-
-    assert second == first
+    assert first["total_findings"] > 0
+    assert scan("basic") == first
   end
 
   test "accessing a literal keyword list cannot abort sink analysis" do
@@ -211,66 +207,6 @@ defmodule SobelowTest.E2E.RegressionTest do
 
       assert message =~ ~r/^\d+:\d+: /
       refute message =~ "line:"
-    end
-  end
-
-  describe "version check cache" do
-    setup do
-      dir =
-        Path.join(
-          System.tmp_dir!(),
-          "sobelow-version-check-#{System.unique_integer([:positive])}"
-        )
-
-      File.mkdir_p!(dir)
-      on_exit(fn -> File.rm_rf!(dir) end)
-
-      {:ok, dir: dir}
-    end
-
-    test "reads a well-formed timestamp", %{dir: dir} do
-      file = Path.join(dir, "vsn")
-      File.write!(file, "sobelow-1700000000")
-
-      assert Sobelow.last_version_check(file) == {:ok, 1_700_000_000}
-    end
-
-    test "treats a corrupt cache file as unknown rather than aborting", %{dir: dir} do
-      file = Path.join(dir, "vsn")
-      File.write!(file, "garbage")
-
-      assert Sobelow.last_version_check(file) == :error
-    end
-
-    test "treats a non-numeric timestamp as unknown", %{dir: dir} do
-      file = Path.join(dir, "vsn")
-      File.write!(file, "sobelow-notanumber")
-
-      assert Sobelow.last_version_check(file) == :error
-    end
-
-    test "treats a missing cache file as unknown", %{dir: dir} do
-      assert Sobelow.last_version_check(Path.join(dir, "does-not-exist")) == :error
-    end
-
-    test "treats a directory as unknown rather than raising", %{dir: dir} do
-      assert Sobelow.last_version_check(dir) == :error
-    end
-  end
-
-  describe "SOBELOW_HOME" do
-    test "is treated as the directory holding the cache file" do
-      System.put_env("SOBELOW_HOME", "/tmp/sobelow-home-test")
-      on_exit(fn -> System.delete_env("SOBELOW_HOME") end)
-
-      assert Sobelow.version_check_file() == "/tmp/sobelow-home-test/sobelow-vsn-check"
-    end
-
-    test "defaults to ~/.sobelow when unset" do
-      System.delete_env("SOBELOW_HOME")
-
-      assert Sobelow.version_check_file() ==
-               Path.join(Path.expand("~/.sobelow"), "sobelow-vsn-check")
     end
   end
 

@@ -15,22 +15,10 @@ if paths == [], do: raise("supply SARIF files for test/fixtures/apps/quality")
   |> Enum.unzip()
 
 if options[:verify] do
-  [base, _draft, legacy, _next] = results
-  unless Enum.sort(base) == Enum.sort(legacy), do: raise("legacy results differ from the base")
-
-  occurrences =
-    for rows <- results do
-      Enum.sort(
-        for row <- rows do
-          {row["ruleId"], row["locations"],
-           Map.fetch!(row["partialFingerprints"], "primaryLocationLineHash")}
-        end
-      )
-    end
-
-  unless length(Enum.uniq(occurrences)) == 1, do: raise("location or fingerprint drift")
+  [reference, candidate] = results
+  unless reference == candidate, do: raise("quality results changed")
   missed = List.last(reports).missed
-  unless missed == [], do: raise("missed expectations on next: #{inspect(missed)}")
+  unless missed == [], do: raise("missed expectations: #{inspect(missed)}")
 end
 
 IO.puts(Jason.encode!(reports, pretty: true))

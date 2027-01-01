@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+  * **Breaking change.** The Mix task, escript and library share one offline
+    scanner. Remove `--engine legacy` from CI. It now fails before scanning
+    or editing files. `--engine next` and `--private` are accepted as no-ops.
+    The update check, version cache and `SOBELOW_HOME` setting are gone.
+  * Replace `Sobelow.run()`, application environment options and named logs
+    with `Sobelow.scan/1` and its returned report. Use `Sobelow.Report.visible/1`
+    and `Sobelow.Report.render/3` for output. Use `Sobelow.details("SQL.Query")`
+    and use `--save-config` to save CLI settings. Checks return data through
+    `findings/N`. Category dispatchers and per-check `run/N` wrappers are
+    removed. The 47 rule names and SARIF IDs, both skip hashes, `--legacy-skips`
+    and the `json-v2` engine identifier (`"next"`) are unchanged.
+  * Sobelow rebuilds snapshots and incremental caches from v0.20.0 on
+    first use. The new cache stores controller and import context per module.
+
 ## v0.20.0
 
 The Mix task and escript now use the offline `next` engine by default.
@@ -10,7 +26,7 @@ The minimum supported Elixir version remains 1.12.
 and 0.20.0. Keep the same skip file, rule selection and exit policy.
 Newly covered code and cross-file evidence can change findings, confidence
 and exit status. Move any `out:` setting from `.sobelow-conf` to `--out` on
-the command line. See the [migration guide](https://github.com/sobelow/sobelow/blob/main/guides/CUTOVER.md)
+the command line. See the [migration guide](https://github.com/sobelow/sobelow/blob/075df40d543126ccd01ff7cf50269f4fa9d19bca/guides/CUTOVER.md)
 for a step-by-step comparison.
 
 ### CLI, reports and reviews
@@ -136,7 +152,7 @@ for a step-by-step comparison.
 
 ### Library, performance and rule packs
 
-  * `Sobelow.scan/1` provides an isolated library API. `Sobelow.run/0` keeps
+  * `Sobelow.scan/1` provides an isolated library API. `Sobelow.run()` keeps
     its existing behavior. All 47 active checks keep their `run/N` entry
     points, names and SARIF IDs.
   * Support optional caller-owned snapshots for repeated library scans.

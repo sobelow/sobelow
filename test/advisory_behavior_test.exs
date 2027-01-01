@@ -24,14 +24,13 @@ defmodule Sobelow.AdvisoryBehaviorTest do
             inspect(%{package => entry}),
             ~s(%{\n  "#{package}": #{inspect(entry)},\n}\n)
           ] do
-        reset_logs()
         File.write!(lock, contents)
 
-        unquote(module).run(dir)
-        assert length(logged_findings()) == count
+        findings = unquote(module).findings(dir)
+        assert length(findings) == count
 
         if count == 1 do
-          [finding] = logged_findings()
+          [finding] = Enum.map(findings, &Finding.fetch_fingerprint/1)
           assert finding.confidence == :high
           assert finding.vuln_line_no == 0
           assert finding.filename == Sobelow.Utils.normalize_path(lock)
@@ -59,29 +58,18 @@ defmodule Sobelow.AdvisoryBehaviorTest do
 
   test "dependency findings retain custom metadata in every output format" do
     for format <- ["json", "txt", "compact", "flycheck", "quiet"] do
-      reset_logs()
-      Application.put_env(:sobelow, :format, format)
+      finding =
+        Sobelow.Vuln.finding("mix.lock", "1.3.0", "Plug", "details", "CVE-test", "CookieRCE")
 
-      output =
-        capture_io(fn ->
-          Sobelow.Vuln.print_finding(
-            "mix.lock",
-            "1.3.0",
-            "Plug",
-            "details",
-            "CVE-test",
-            "CookieRCE"
-          )
-        end)
-
-      assert [%Finding{confidence: :high}] = logged_findings()
+      assert %Finding{confidence: :high} = finding
+      output = render_findings([finding], format)
 
       case format do
-        "json" -> assert FindingLog.json("test") =~ "CVE-test"
-        "txt" -> assert capture_io(fn -> FindingLog.print_txt() end) =~ "Details: details"
+        "json" -> assert output =~ "CVE-test"
+        "txt" -> assert output =~ "Details: details"
         "compact" -> assert output =~ "mix.lock:0"
         "flycheck" -> assert output =~ "mix.lock:0: Vuln.CookieRCE:"
-        "quiet" -> assert FindingLog.quiet() =~ "1 finding"
+        "quiet" -> assert output =~ "1 finding"
       end
     end
   end

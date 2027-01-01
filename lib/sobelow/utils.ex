@@ -132,7 +132,7 @@ defmodule Sobelow.Utils do
   @doc "Return the configured project root or an empty prefix when unset."
   @spec get_root() :: Path.t()
   def get_root do
-    root = Sobelow.get_env(:root)
+    root = Sobelow.Scan.option(:root)
     if is_nil(root), do: "", else: root
   end
 end

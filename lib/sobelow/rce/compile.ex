@@ -27,10 +27,6 @@ defmodule Sobelow.RCE.Compile do
   @file_functions [:compile_file, :require_file]
   use Sobelow.Finding.Definition
 
-  @doc "Send findings about runtime compilation to the legacy collector."
-  @spec run(Macro.t(), map()) :: :ok
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do

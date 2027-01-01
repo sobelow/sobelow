@@ -1,7 +1,7 @@
 defmodule Sobelow.FieldSelectionTest do
   use Sobelow.ScanCase, async: false
 
-  alias Sobelow.{FindingLog, Report}
+  alias Sobelow.Report
   alias Sobelow.Parse.Flow.Limits
 
   @app "field_selection"
@@ -144,9 +144,9 @@ defmodule Sobelow.FieldSelectionTest do
     assert duplicate.suppressed == []
   end
 
-  test "fallback skip hashes and source locations survive new SARIF and text paths" do
-    {report, _, stdout, ""} = scan_pair(@app, format: "sarif", router: :none)
-    old = for {_, entries} <- FindingLog.log(), {_, item, _} <- entries, do: item
+  test "skip hashes and locations agree across the CLI, SARIF and text paths" do
+    {report, stdout, ""} = scan_result(@app, format: "sarif", router: :none)
+    {:ok, direct} = Sobelow.scan([root: fixture_path(@app)] ++ @opts)
 
     hashes = fn items ->
       Enum.sort(
@@ -155,11 +155,9 @@ defmodule Sobelow.FieldSelectionTest do
       )
     end
 
-    assert hashes.(old) == hashes.(report.findings)
-    [legacy] = Jason.decode!(stdout)["runs"]
-    assert Enum.count(legacy["results"], & &1["codeFlows"]) == 1
-
-    [run] = Jason.decode!(Report.render(report, "sarif"))["runs"]
+    assert hashes.(direct.findings) == hashes.(report.findings)
+    [run] = Jason.decode!(stdout)["runs"]
+    assert run["results"] == hd(Jason.decode!(Report.render(direct, "sarif"))["runs"])["results"]
     assert length(run["results"]) == length(@sites)
     text = Report.render(report, "txt", verbose: true)
 

@@ -90,8 +90,10 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
     """
 
     path = temp_fixture_file("basic", "lib/tls_fingerprint.ex", original)
-    assert [_] = scan("basic", only: ["Config.TLSVerify"]) |> findings_for("Config.TLSVerify")
-    [{_, old, _}] = Sobelow.FindingLog.log().high
+
+    assert [%{confidence: :high} = old] =
+             scan_report("basic", only: ["Config.TLSVerify"]).findings
+
     temp_fixture_file("basic", ".sobelow-skips", old.fingerprint <> "\n")
 
     assert [] =
@@ -103,11 +105,9 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
       String.replace(original, "HTTPoison.get(url, [], ssl:", "Other.get(url, [], ssl:")
     )
 
-    assert [_] =
-             scan("basic", only: ["Config.TLSVerify"], skip: true)
-             |> findings_for("Config.TLSVerify")
+    assert [%{confidence: :high} = changed] =
+             scan_report("basic", only: ["Config.TLSVerify"], skip: true).findings
 
-    [{_, changed, _}] = Sobelow.FindingLog.log().high
     refute old.fingerprint == changed.fingerprint
 
     File.write!(path, """
@@ -116,11 +116,11 @@ defmodule SobelowTest.E2E.TLSVerifyTest do
     end
     """)
 
-    assert [_, _] =
-             scan("basic", only: ["Config.TLSVerify"], skip: true)
-             |> findings_for("Config.TLSVerify")
+    assert [%{confidence: :high}, %{confidence: :high}] =
+             results =
+             scan_report("basic", only: ["Config.TLSVerify"], skip: true).findings
 
-    fingerprints = Enum.map(Sobelow.FindingLog.log().high, fn {_, f, _} -> f.fingerprint end)
+    fingerprints = Enum.map(results, & &1.fingerprint)
     assert length(Enum.uniq(fingerprints)) == 2
 
     for format <- ["txt", "compact", "flycheck", "github", "sarif"] do

@@ -37,7 +37,7 @@ defmodule Sobelow.Parse.Flow.Limits do
   # Report the first loss of precision once per entry and bound. A later
   # operation with a different count should not create another diagnostic.
   defp report(kind, details, suffix) do
-    if Scan.next?() do
+    if Scan.active?() do
       {file, line} = Process.get(@entry, {nil, nil})
       value = bound(kind)
 

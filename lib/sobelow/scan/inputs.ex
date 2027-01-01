@@ -1,7 +1,7 @@
 defmodule Sobelow.Scan.Inputs do
   @moduledoc false
 
-  # The ordinary engines support linked sources. A verification host instead
+  # Ordinary scans support linked sources. A verification host instead
   # authorizes one root. Observe the scanner's actual reads (including misses)
   # so new templates, config, children and dependencies invalidate old results.
   @key {__MODULE__, :observer}

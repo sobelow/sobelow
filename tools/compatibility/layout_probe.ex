@@ -4,11 +4,6 @@ defmodule Sobelow.XSS.LayoutProbe do
   @finding_type "XSS.LayoutProbe: Input observation"
   use Sobelow.Finding
 
-  def run(fun, meta, root, controller),
-    do: findings(fun, meta, root, controller) |> Print.add_findings(__MODULE__)
-
-  def run(meta), do: findings(meta) |> Print.add_findings(__MODULE__)
-
   def findings(_fun, %{script: body} = meta, _root, _controller) do
     row(meta, [line: 0, column: 0], {:script, body})
   end
@@ -40,8 +35,6 @@ defmodule Sobelow.Config.FileProbe do
   @uid 996
   @finding_type "Config.FileProbe: Input observation"
   use Sobelow.Finding
-
-  def run(dir, names), do: findings(dir, names) |> Print.add_findings(__MODULE__)
 
   def findings(dir, names) do
     for name <- names do

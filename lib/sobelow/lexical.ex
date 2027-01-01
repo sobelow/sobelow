@@ -33,7 +33,7 @@ defmodule Sobelow.Lexical do
     Sobelow.Scan.fetch({:lexical, Path.expand(path)}, storage, fn ->
       Sobelow.Snapshot.derive(:lexical, path, ast, fn ->
         Sobelow.Scan.increment(:lexical_indexes)
-        analysis = analyze(ast, project_modules: Sobelow.Scan.next?())
+        analysis = analyze(ast, project_modules: true)
         %{scopes: scopes(analysis), calls: all_calls(analysis)}
       end)
     end)

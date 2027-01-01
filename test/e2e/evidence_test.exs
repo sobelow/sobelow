@@ -1,6 +1,6 @@
 defmodule Sobelow.EvidenceTest do
   use Sobelow.ScanCase, async: false
-  alias Sobelow.{FindingLog, Report}
+  alias Sobelow.Report
 
   @controller """
   defmodule SamplesWeb.PageController do
@@ -32,11 +32,7 @@ defmodule Sobelow.EvidenceTest do
     temp_fixture_file("no_router", "lib/controller.ex", @controller)
     temp_fixture_file("no_router", "lib/store.ex", @store)
 
-    scan_io("no_router", format: "sarif")
-    legacy = for {_, entries} <- FindingLog.log(), {_, f, _} <- entries, do: f
-    assert Enum.find(legacy, &(&1.fun_name == :fixed)).confidence == :high
-    assert Enum.find(legacy, &(&1.fun_name == :read)).confidence == :low
-
+    cli = scan_report("no_router", format: "sarif")
     assert {:ok, report} = Sobelow.scan(root: fixture_path("no_router"), router: :none)
     assert report.status == :complete
     assert length(report.findings) == 6
@@ -62,7 +58,7 @@ defmodule Sobelow.EvidenceTest do
 
     for key <- [:fingerprint, :legacy_fingerprint] do
       assert Enum.sort(Enum.map(report.findings, &Map.fetch!(&1, key))) ==
-               Enum.sort(Enum.map(legacy, &Map.fetch!(&1, key)))
+               Enum.sort(Enum.map(cli.findings, &Map.fetch!(&1, key)))
     end
 
     assert Report.render(report, "txt", verbose: true) =~ "Argument 1 binds p"

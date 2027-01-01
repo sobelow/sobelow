@@ -48,33 +48,34 @@ defmodule Sobelow.ScanStateTest do
     Scan.with_scan(fn -> assert Sobelow.Vuln.dependency_version(dir, "plug") == nil end)
   end
 
-  test "a competing scan waits for its predecessor, even when the predecessor raises" do
+  test "a second scan can finish while a failing scan is still open" do
     parent = self()
 
     first =
       Task.async(fn ->
         assert_raise RuntimeError, "stop", fn ->
-          Scan.exclusive(fn ->
-            Scan.exclusive(fn -> send(parent, :first_entered) end)
+          Scan.with_scan(fn ->
+            send(parent, {:first_entered, Scan.current()})
             receive do: (:release -> raise "stop")
           end)
         end
+
+        refute Scan.active?()
       end)
 
-    assert_receive :first_entered, 1_000
+    assert_receive {:first_entered, table}, 1_000
 
-    second =
-      Task.async(fn ->
-        send(parent, :second_ready)
-        Scan.exclusive(fn -> send(parent, :second_entered) end)
+    try do
+      Scan.with_scan(fn ->
+        refute Scan.current() == table
+        assert :ets.info(table, :owner) == first.pid
       end)
+    after
+      send(first.pid, :release)
+    end
 
-    assert_receive :second_ready, 1_000
-    refute_receive :second_entered
-    send(first.pid, :release)
     Task.await(first)
-    assert_receive :second_entered, 1_000
-    Task.await(second)
+    assert :ets.info(table) == :undefined
   end
 
   test "parallel preparation retains order, shares cache and restores worker state" do
@@ -92,44 +93,25 @@ defmodule Sobelow.ScanStateTest do
     refute Scan.active?()
   end
 
-  test "worker options and ignored fingerprints use the scan snapshot and then refresh" do
-    original = Application.get_all_env(:sobelow)
+  test "worker options belong to the request and are restored after nested scans" do
+    for root <- ["one", "two"] do
+      Scan.with_scan(fn ->
+        Scan.configure_request(%Sobelow.Request{root: root, skip: true})
 
-    on_exit(fn ->
-      for {key, _} <- Application.get_all_env(:sobelow), do: Application.delete_env(:sobelow, key)
-      for {key, value} <- original, do: Application.put_env(:sobelow, key, value)
-    end)
+        assert Scan.map([1, 2], fn _ ->
+                 assert Scan.option(:skip)
 
-    Application.put_env(:sobelow, :ignored, ["Traversal.FileModule"])
-    Application.put_env(:sobelow, :root, ".")
-    Application.put_env(:sobelow, :threshold, :low)
-    {:ok, _} = Sobelow.Fingerprint.start_link()
-    Sobelow.Fingerprint.put_ignore("legacy")
+                 Scan.with_scan(fn ->
+                   Scan.configure_request(%Sobelow.Request{root: "child"})
+                   refute Scan.option(:skip)
+                 end)
 
-    Scan.with_scan(fn ->
-      Scan.configure([Sobelow.Traversal])
-      Application.put_env(:sobelow, :threshold, :high)
+                 Scan.option(:root)
+               end) == [root, root]
+      end)
 
-      assert Scan.map([1, 2], fn _ ->
-               assert Sobelow.get_env(:threshold) == :low
-               assert Scan.ignored_fingerprint?("legacy")
-               refute Scan.ignored_fingerprint?("new")
-
-               refute Sobelow.Traversal.FileModule in Sobelow.allowed_checks(
-                        Sobelow.Traversal,
-                        Sobelow.Traversal.finding_modules()
-                      )
-
-               :ok
-             end) == [:ok, :ok]
-    end)
-
-    assert Sobelow.get_env(:threshold) == :high
-
-    Scan.with_scan(fn ->
-      Scan.configure([Sobelow.Traversal])
-      assert Sobelow.get_env(:threshold) == :high
-    end)
+      refute Scan.option(:root)
+    end
   end
 
   test "concurrent cache misses return the value that was published" do

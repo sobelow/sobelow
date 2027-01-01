@@ -10,7 +10,7 @@ test matrix, compatibility floor and contribution conventions, see
 | --- | --- |
 | Reproduce the code quality gate or diagnose a failed contract | [Plumbline Type checked](#plumbline-type-checked) |
 | Understand scan phases, evidence, review identity and reuse | [Engine design](ENGINE.md) |
-| Migrate to the default engine or check the fallback | [Migration guide](CUTOVER.md) and [comparison results](COMPARISON.md) |
+| Migrate from v0.20.0 | [Single scanner migration](../README.md#migrating-to-a-single-scanner) |
 | Compare scanner builds or replay earlier revisions | [Compatibility tools](../tools/compatibility/README.md) |
 | Develop a check and compare its results | [Rule evolution](EVOLUTION.md) and [run the example rule pack](../RULE_PACKS.md#experiment-and-compatibility) |
 | Compare two JSON v2 reports for a pull request | [Local review](REVIEW.md) |

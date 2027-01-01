@@ -40,9 +40,11 @@ defmodule Sobelow.ReliabilityTest do
     config :basic, password: "SOBELOW_CANARY", neighbor: "ADJACENT_CANARY"
     """)
 
-    {stdout, stderr} = scan_io("basic", only: ["Config.Secrets"], format: "txt", verbose: true)
+    {report, stdout, stderr} =
+      scan_result("basic", only: ["Config.Secrets"], format: "txt", verbose: true)
+
     assert stdout =~ "Key: password"
-    [{_, finding, _}] = Sobelow.FindingLog.log().high
+    assert [%{confidence: :high} = finding] = report.findings
     refute stdout <> stderr <> inspect(finding) =~ "CANARY"
   end
 
@@ -91,10 +93,8 @@ defmodule Sobelow.ReliabilityTest do
     end
     """)
 
-    scan("no_router")
-    [original] = Sobelow.FindingLog.log().low
-    scan("no_router", skip: true)
-    assert Sobelow.FindingLog.log().low == [original]
+    assert [%{confidence: :low} = original] = scan_report("no_router").findings
+    assert scan_report("no_router", skip: true).findings == [original]
   end
 
   test "deprecated options keep stdout machine-readable and retired rules explain themselves" do
@@ -119,13 +119,11 @@ defmodule Sobelow.ReliabilityTest do
     for mod <- Sobelow.finding_modules(), do: assert(details =~ mod.details())
   end
 
-  test "compact and editor logging preserve the underlying finding and its hash" do
-    for format <- ~w(compact flycheck) do
-      scan_io("basic", format: format)
+  test "compact and editor formats preserve the underlying finding and its hash" do
+    original = scan_report("basic").findings
 
-      for {_, entries} <- Sobelow.FindingLog.log(), {_, finding, _} <- entries do
-        assert finding.fingerprint == Sobelow.Finding.fingerprint(finding)
-      end
+    for format <- ~w(compact flycheck) do
+      assert scan_report("basic", format: format).findings == original
     end
   end
 end

@@ -84,21 +84,19 @@ defmodule Sobelow.CodeFlowTest do
     assert second =~ IO.ANSI.light_magenta() <> "File.read(fixed)"
     refute second =~ "Possible path"
 
-    {plain, _} = scan_io("no_router", [format: "txt"] ++ opts)
+    {report, plain, _} = scan_result("no_router", [format: "txt"] ++ opts)
     refute plain =~ "Possible path"
-    assert Sobelow.FindingLog.counts() == %{low: 2, medium: 0, high: 0}
-    assert Enum.all?(Sobelow.FindingLog.log().low, fn {_, f, _} -> f.code_flows == [] end)
+    assert [%{code_flows: [_]}, %{code_flows: []}] = report.findings
   end
 
   test "verbose preserves each non-text report" do
     for format <- ~w(json sarif github quiet compact flycheck) do
       opts = [format: format, only: ["Traversal.SendFile"]]
       {normal, _} = scan_io("basic", opts)
-      {verbose, _} = scan_io("basic", [verbose: true] ++ opts)
+      {report, verbose, _} = scan_result("basic", [verbose: true] ++ opts)
       assert verbose == normal, format
 
-      [{_, finding, _}] = Sobelow.FindingLog.log().high
-      assert finding.code_flows != [] == (format == "sarif"), format
+      assert [%{confidence: :high, code_flows: [_ | _]}] = report.findings
     end
   end
 
@@ -122,7 +120,7 @@ defmodule Sobelow.CodeFlowTest do
         """)
 
         assert [result] = at(results("Traversal.FileModule"), @controller)
-        assert result["level"] == "error"
+        assert result["level"] == if(traced?, do: "error", else: "warning")
         assert site(hd(result["locations"])) == {@controller, 5}
 
         if traced? do

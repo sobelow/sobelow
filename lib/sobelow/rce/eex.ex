@@ -16,10 +16,6 @@ defmodule Sobelow.RCE.EEx do
   use Sobelow.Finding.Definition
   @eex_funs [:eval_string, :eval_file]
 
-  @doc "Send findings about EEx evaluation to the legacy collector."
-  @spec run(Macro.t(), map()) :: :ok
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do

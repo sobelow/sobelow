@@ -11,27 +11,23 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parent.parent
-FROZEN = "e1b5b89aeec1450c29b5530e3cbe9938dec4d395"
+FROZEN = "075df40d543126ccd01ff7cf50269f4fa9d19bca"
 
 
-def original(scanner):
-    # Use the trusted scanner history only. Discovery runs without any rules.
+def build(scanner, frozen=False):
     scanner.mkdir()
-    archive = subprocess.check_output(
-        ["git", "archive", FROZEN, "lib", "mix.exs", "mix.lock"], cwd=CHECKOUT
-    )
-    subprocess.run(["tar", "-xf", "-"], cwd=scanner, input=archive, check=True)
-    return driver(scanner, "frozen_layout.exs")
-
-
-def build(scanner):
-    scanner.mkdir()
-    for name in ("mix.lock", "mix.exs"):
-        shutil.copyfile(CHECKOUT / name, scanner / name)
-    shutil.copytree(CHECKOUT / "lib", scanner / "lib")
+    if frozen:
+        archive = subprocess.check_output(
+            ["git", "archive", FROZEN, "lib", "mix.exs", "mix.lock"], cwd=CHECKOUT
+        )
+        subprocess.run(["tar", "-xf", "-"], cwd=scanner, input=archive, check=True)
+    else:
+        for name in ("mix.lock", "mix.exs"):
+            shutil.copyfile(CHECKOUT / name, scanner / name)
+        shutil.copytree(CHECKOUT / "lib", scanner / "lib")
     shutil.copyfile(HERE / "layout_probe.ex", scanner / "lib/layout_probe.ex")
 
-    # Replace the whole inventory in a private copy. Both engines must dispatch
+    # Replace the whole inventory in a private copy. Both builds must dispatch
     # only inert probes. The driver also verifies this before opening inputs.
     registry = scanner / "lib/sobelow/registry.ex"
     source = registry.read_text()
@@ -48,10 +44,7 @@ def build(scanner):
     inputs = "  @inputs Map.new(Enum.flat_map(@groups, &elem(&1, 1)))"
     source = source.replace(inputs, "  @inputs Map.merge(@inputs, Map.new(Enum.flat_map(@groups, &elem(&1, 1))))")
     registry.write_text(source[:index] + inputs + "\n" + probe + source[index:])
-    return driver(scanner, "corpus.exs")
 
-
-def driver(scanner, script):
     env = dict(os.environ, MIX_ENV="prod", MIX_DEPS_PATH=str(CHECKOUT / "deps"),
                MIX_BUILD_PATH=str(scanner / "_build/prod"))
     subprocess.run(["mix", "compile"], env=env, cwd=scanner, check=True,
@@ -59,7 +52,7 @@ def driver(scanner, script):
     command = ["elixir"]
     for path in sorted((scanner / "_build/prod/lib").glob("*/ebin")):
         command.extend(["-pa", str(path)])
-    return [*command, str(HERE / script)]
+    return [*command, str(HERE / "corpus.exs")]
 
 
 def sources(cache, root, repo, revision, subdir, offline):
@@ -122,11 +115,10 @@ def main(work):
     scanner = work / "scanner"
     command = build(scanner)
     frozen = work / "frozen"
-    history = original(frozen)
+    history = build(frozen, frozen=True)
     failures = []
     print("project\trevision\tbase_inputs\tdefinitions\ttemplates\tscripts\t"
-          "script_definitions\tscript_bodies\tconfigs\tignored_configs\thidden_files\tscanned\t"
-          "frozen_definitions\tadded_impl\tadded_protocol\tsplit_impl",
+          "script_definitions\tscript_bodies\tconfigs\tignored_configs\thidden_files\tscanned",
           flush=True)
     for pin in (HERE / "corpus.lock").read_text().splitlines():
         repo, revision, subdir, group, files, definitions, templates = pin.split()
@@ -135,14 +127,16 @@ def main(work):
         root = work / "inputs" / repo
         count = sources(args.cache, root, repo, revision, subdir, args.offline)
         print(f"Comparing {repo} at {revision}", file=os.sys.stderr, flush=True)
-        records = work / "frozen.json"
-        subprocess.run([*history, root, records], cwd=frozen, check=True)
-        run = subprocess.run(
-            [*command, root, records, str(count), revision, files, definitions, templates],
-            cwd=scanner
-        )
-        if run.returncode:
+        parameters = [root, str(count), revision, files, definitions, templates]
+        before = subprocess.check_output([*history, *parameters], cwd=frozen)
+        after = subprocess.check_output([*command, *parameters], cwd=scanner)
+        if before != after:
             failures.append(repo)
+            continue
+        columns = after.decode().strip().split("\t")
+        if len(columns) != 13 or not re.fullmatch(r"[A-F0-9]{64}", columns[-1]):
+            raise ValueError(f"invalid result for {repo}")
+        print("\t".join(columns[:-1]), flush=True)
     if failures:
         raise SystemExit("Failed comparison: " + ", ".join(failures))
 

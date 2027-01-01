@@ -30,11 +30,6 @@ defmodule Sobelow.Config.TLSVerify do
   use Sobelow.Finding.Definition
   alias Sobelow.Config.TLSOptions
 
-  @doc "Report calls whose TLS options may disable peer verification."
-  @spec run(Path.t(), [String.t()], [map()]) :: :ok
-  def run(dir_path, configs, files),
-    do: findings(dir_path, configs, files) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t(), [String.t()], [map()]) :: [Sobelow.Finding.t()]
   def findings(dir_path, configs, files) do

@@ -70,8 +70,8 @@ defmodule Sobelow.SourceMemoryTest do
     File.write!(Path.join(root, "lib/store.ex"), source)
 
     Scan.with_scan(fn ->
-      request = Request.new!(root: root, snapshot: true, router: :none)
-      %{files: [file]} = Program.prepare(request, :single)
+      {request, selection} = Request.prepare!(root: root, snapshot: true, router: :none)
+      %{files: [file]} = Program.prepare(request, :single, selection)
       [context] = file.scan_contexts
       expanded = Enum.to_list(context.functions)
       assert length(expanded) == 32

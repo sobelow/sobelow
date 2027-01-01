@@ -1,29 +1,17 @@
 # The isolated analysis engine
 
-The CLI and escript select `next` by default. `--engine legacy` runs
-the fallback. See the [cutover evidence and migration guide](CUTOVER.md).
-[Run the comparison](../tools/compatibility/README.md) from a trusted scanner checkout. The [extension and quality comparison](EVOLUTION.md)
-tests whether a rule, an analysis improvement and a reporting integration
-can be developed independently.
-
-## What is independent
-
-| Path | Purpose | Shares work with `next` |
-| --- | --- | --- |
-| Frozen `e1b5b89` escript | Reference for original user-visible behavior | Nothing from this branch |
-| `--engine legacy` | Verify existing callers and isolate shared fixes | Registry, rules, many parser helpers and renderer code |
-| `--engine next` | Evaluate the new execution and policy model | Same engine as `Sobelow.scan/1` |
-| `Sobelow.scan(snapshot: previous)` | Check that reusing inputs preserves fresh results | All analysis and reporting after file preparation |
-| `Sobelow.scan(incremental: previous)` | Reuse evidence and function results after edits | Discovery, definition index, dependency validation, project passes and policy |
-
-Use the frozen build when asking whether a change in a shared helper
-altered behavior. Both branch paths can make the same mistake. The seven
-legacy output formats and the two historical skip hashes remain separate
-contracts. The new structured format is explicitly versioned.
+The Mix task and escript turn CLI arguments and allowed `.sobelow-conf`
+settings into a request. Library callers supply the same input directly.
+The scanner has no runtime switch, update service or shared collectors.
+`--engine next` remains a CLI spelling and `"next"` remains the `json-v2`
+identifier. See the [compatibility guide](../tools/compatibility/README.md) to compare
+independent builds and verify caller-owned snapshot reuse.
 
 ## From a request to a report
 
-1. `Request.new!/1` validates the root, options and active checks.
+1. `Request.validate!/1` checks the options. Inside the scan deadline,
+   `Request.select!/1` validates the root and selects built-in checks and
+   trusted [rule packs](../RULE_PACKS.md) once per request.
    `Registry` supplies ordered categories, aliases, input kind and fixed
    argument positions. Rules with multiple signatures supply the position
    on the finding. A retired alias can still be looked up for old callers
@@ -31,9 +19,9 @@ contracts. The new structured format is explicitly versioned.
 2. `Workspace.projects/1` plans one project, or the shared root and ordered
    conventional child applications. No project module is compiled or called.
    Each project has its own short-lived ETS table. Workers attach its options
-   and restore the previous context on return. The library bypasses the
-   legacy global lock, named collectors and application environment changes.
-3. `Program.prepare/2` discovers files and prepares module, lexical, script,
+   and restore the previous context on return. Concurrent requests have independent
+   settings, findings, diagnostics and cache lifetimes.
+3. `Program.prepare/3` discovers files and prepares module, lexical, script,
    template, config and dependency inputs. The source parser returns original
    nodes with locations. It associates real comment directives with statements
    and records selected literal coordinates during parsing. The Elixir 1.12
@@ -43,7 +31,7 @@ contracts. The new structured format is explicitly versioned.
 4. `FunctionAnalysis` shares call and pipe indexes for the current definition.
    `Program.Call` retains the original location while computing effective
    arguments for pipes and captures. The checked argument uses zero-based
-   indexing. `findings/N` returns data. Compatibility wrappers keep `run/N`.
+   indexing. `findings/N` returns a list of findings to the caller.
    Workers return shared function source once per group of results.
    A function check can also register a `:project` phase. After the workers
    finish, `project_findings/1` receives the selected files once per project.
@@ -58,8 +46,8 @@ contracts. The new structured format is explicitly versioned.
    Both preserve the path. The check owns the context that merits this
    choice, such as response headers or decoder options.
 6. `Report` partitions suppressions, sorts occurrences and evaluates policy.
-   `Report.render/3` can be called repeatedly. `CLI` owns output and process
-   exit. The library returns `{:error, %Sobelow.ScanError{}}` for an invalid
+   `Report.render/3` can be called repeatedly. `CLI` writes output. The outer
+   Mix task or escript handles process exit. The library returns `{:error, %Sobelow.ScanError{}}` for an invalid
    request or an unreadable requested baseline. A completed scan returns
    `{:ok, report}` even when the decision is nonzero.
 
@@ -148,7 +136,7 @@ file metadata and literal lockfile artifacts can be reused. Failures are
 retried. The returned snapshot drops unused inputs. Nothing is written to
 a shared or on-disk cache.
 
-Every snapshot scan recomputes cross-file links, selections, rule results, legacy
+Every snapshot scan recomputes cross-file links, selections, rule results, historical
 skips, baseline decisions and exits. This trades potential speed for
 simpler invalidation. It can cost more to hash and retain data than to
 parse a small project. A snapshot holds source-derived terms for as long
@@ -167,11 +155,11 @@ See [limits and cancellation](../usage-rules.md#repeated-library-scans).
   LiveView `handle_event/3` and `handle_params/3` callbacks. It follows a
   subset of calls, branches and data structures. It records the first
   supported path for an argument. When both URL and ordinary request paths
-  reach it, `next` retains one of each. The URL path explains the field
+  reach it, Sobelow retains one of each. The URL path explains the field
   selection without raising confidence on its own.
   Dynamic dispatch, macros, multiple clauses and guards can prevent proof.
   Inspect the confidence and location of each change.
-- On `next`, a resolved `Map.take/2` or `Map.drop/2` can retain a field and
+- A resolved `Map.take/2` or `Map.drop/2` can retain a field and
   its nested values across a helper or socket assign. Use a list of literal
   atom, string or numeric keys at the call site. A variable, computed list
   or dynamic element leaves the result unknown. A retained request key
@@ -180,9 +168,10 @@ See [limits and cancellation](../usage-rules.md#repeated-library-scans).
   `Map.fetch!/2`. A later `Map.put/3` can write that key again.
   See the [field comparison](EVOLUTION.md#filtering-request-maps).
 - The ETF handoff pass makes its own bounded decisions using the shared
-  project scope and default argument resolver. It tracks up to five levels
+  project scope and default argument resolver. By default it tracks up to five levels
   of calls, 12 clauses per target, 256 evaluations and 256 branch choices
-  per entry point. A path connects the entry point to the original decoder.
+  per entry point. See [analysis limits](../AGENT_INTEGRATION.md#analysis-limits)
+  to adjust those budgets. A path connects the entry point to the original decoder.
   It omits intermediate steps. An annotation on one caller cannot suppress
   a second caller. The review records a digest of the observed paths and
   ignores line numbers in the display variable.
@@ -220,5 +209,5 @@ finding, new finding, confidence transition, changed hash and CI decision.
 Include projects with skips, malformed inputs, templates, umbrella layouts
 and large source files. Compare elapsed time and memory separately.
 Track confirmed true and false positives, unknowns, coverage failures
-and review effort by rule. Synthetic matches alone cannot establish a
-better default.
+and review effort by rule. Synthetic matches alone cannot establish
+real-world detection quality.

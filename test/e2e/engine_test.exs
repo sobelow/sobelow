@@ -5,67 +5,78 @@ defmodule Sobelow.EngineTest do
 
   for name <- ~w(basic malformed no_router no_router_legacy secrets) do
     @name name
-    test "the isolated request retains the #{@name} legacy locations and skip identities" do
-      scan_io(@name, format: "sarif")
-
-      expected =
-        for {_, values} <- FindingLog.log(), {_, finding, _} <- values, do: contract(finding)
-
+    test "CLI and library agree on #{@name} locations and skip identities" do
+      cli = scan_report(@name, format: "sarif")
       assert {:ok, report} = Sobelow.scan(%Request{root: fixture_path(@name)})
       assert report.status == :complete
       assert report.exit_status == 0
-      assert Enum.sort(expected) == Enum.sort(Enum.map(report.findings, &contract/1))
+      assert cli.findings == report.findings
       assert report.counts.pending == 0
       assert Report.visible(report) == report.findings
       assert Enum.all?(report.findings, &(&1.rule in report.rules))
     end
   end
 
-  defp contract(finding) do
-    Map.take(finding, [
-      :type,
-      :filename,
-      :vuln_line_no,
-      :vuln_col_no,
-      :vuln_variable,
-      :fingerprint,
-      :legacy_fingerprint,
-      :attributes
-    ])
-  end
+  test "stale application options cannot control a scan or redirect its output" do
+    root = fixture_path("basic")
 
-  test "concurrent requests neither wait for nor disturb the legacy lock and named state" do
-    scan("basic", only: ["SQL"])
-    original_env = Application.get_all_env(:sobelow) |> Map.new()
+    conflicting = [
+      root: "not-a-directory",
+      format: "txt",
+      ignored: ["XSS"],
+      threshold: :high,
+      out: root,
+      skip: true
+    ]
 
-    states = fn ->
-      for mod <- [FindingLog, Fingerprint, MetaLog],
-          do: {Process.whereis(mod), :sys.get_state(mod)}
+    for {key, value} <- conflicting do
+      previous = Application.fetch_env(:sobelow, key)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, original} -> Application.put_env(:sobelow, key, original)
+          :error -> Application.delete_env(:sobelow, key)
+        end
+      end)
+
+      Application.put_env(:sobelow, key, value)
     end
 
-    original = states.()
+    {cli, stdout, _} = scan_result("basic", only: ["XSS"])
+    assert Jason.decode!(stdout)["total_findings"] > 0
+    assert {:ok, report} = Sobelow.scan(root: root, only: ["XSS"])
+    assert report.findings == cli.findings
+    assert report.root == root
+    for {key, value} <- conflicting, do: assert(Application.fetch_env!(:sobelow, key) == value)
+  end
 
-    Scan.exclusive(fn ->
-      requests =
-        for i <- 1..24 do
-          if rem(i, 2) == 0, do: {"basic", "XSS.Raw"}, else: {"secrets", "Config.Secrets"}
-        end
+  test "concurrent requests do not register collectors or leak options" do
+    original_env = Map.new(Application.get_all_env(:sobelow))
+    scan("basic", only: ["SQL"])
 
-      requests
-      |> Task.async_stream(
-        fn {name, rule} ->
-          {:ok, report} = Sobelow.scan(root: fixture_path(name), only: [rule])
-          assert report.findings != []
-          assert Enum.all?(report.findings, &(&1.rule == Sobelow.get_mod(rule)))
-          assert report.root == fixture_path(name)
-        end,
-        max_concurrency: 8,
-        timeout: 10_000
-      )
-      |> Enum.each(fn {:ok, _} -> :ok end)
-    end)
+    requests =
+      for i <- 1..24 do
+        if rem(i, 2) == 0, do: {"basic", "XSS.Raw"}, else: {"secrets", "Config.Secrets"}
+      end
 
-    assert original == states.()
+    requests
+    |> Task.async_stream(
+      fn {name, rule} ->
+        {:ok, report} = Sobelow.scan(root: fixture_path(name), only: [rule])
+        assert report.findings != []
+        assert Enum.all?(report.findings, &(&1.rule == Sobelow.get_mod(rule)))
+        assert report.root == fixture_path(name)
+      end,
+      max_concurrency: 8,
+      timeout: 10_000
+    )
+    |> Enum.each(fn {:ok, _} -> :ok end)
+
+    for mod <- [FindingLog, Fingerprint, MetaLog, Sobelow.Scanner, Sobelow.VersionCheck] do
+      refute Code.ensure_loaded?(mod)
+      refute Process.whereis(mod)
+    end
+
     assert original_env == Map.new(Application.get_all_env(:sobelow))
     assert Scan.current() == nil
   end
@@ -101,9 +112,8 @@ defmodule Sobelow.EngineTest do
     Scan.with_scan(fn ->
       table = Scan.current()
 
-      assert_raise RuntimeError, fn ->
-        Scan.protect("demo", :parse, nil, fn -> raise "failed" end)
-      end
+      assert Scan.protect("demo", :parse, nil, fn -> raise "failed" end) == nil
+      assert [%{status: :analysis_error}] = Scan.report().diagnostics
 
       Scan.configure_request(%Request{})
       assert Scan.protect("demo", :parse, [], fn -> raise "CONFIDENTIAL" end) == []

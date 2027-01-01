@@ -1,14 +1,8 @@
 # Compatibility checks
 
-Run these commands from the root of a trusted Sobelow checkout. Use
-[the comparison driver](#compare-the-engines) to compare two builds on
-the same inputs. The historical replays also require Git history.
-
-For rule authoring, confidence, evidence and review compatibility, see
-[the extension and quality comparison](../../guides/EVOLUTION.md). Run
-`bash tools/compatibility/evolution.sh` after `mix deps.get`. It uses the same labeled
-input on three revisions and compares the work required to register a
-check that reports a trace.
+Run these commands from the root of a trusted Sobelow checkout. Start
+with `mix deps.get`. Compare the same inputs, rule selection and exit
+policy in two independent builds. Keep reports and diagnostics private.
 
 ## Qualify a project
 
@@ -39,167 +33,75 @@ prints aggregate JSON lines and omits paths, source and finding records.
 Use the [integration tests](../../test/integration/README.md#offline-replay)
 to check edits on disposable inputs.
 
-## Replay the historical fixtures
+## Compare scanner builds
 
-Use a trusted checkout with both reference commits in its history, Git,
-tar, Python 3.9 or newer and Elixir 1.20.
+Build the production escript with `MIX_ENV=prod mix escript.build`. Set
+`REFERENCE` to the path of a separate trusted escript that supports JSON v2.
 
 ```sh
-mix deps.get
-python3 tools/compatibility/historical.py         # Original scanner at e1b5b89
-python3 tools/compatibility/historical.py --main  # Merged scanner at a83fb57
+elixir -pa '_build/prod/lib/*/ebin' tools/compatibility/compare.exs \
+  --reference "$REFERENCE" --candidate ./sobelow --fail-on-change --strict \
+  test/fixtures/apps/basic
 ```
 
-The [driver](historical.py) stages the original tests
-and each scanner in turn at the same temporary path. It removes the
-directory on exit. Test logs go to stderr. The JSON summary goes to stdout.
+The driver passes `--private --no-config`, records both executable digests
+and compares JSON, SARIF results, v2 decisions, diagnostics, evidence,
+suppressions and process exits. It preserves duplicate occurrences.
+Use `--only`, `--skip`, `--no-router`, `--include-scripts`, `--include-mix-tasks`,
+`--threshold` and `--exit` to mirror the options under review. Use `--out PATH`
+to save the comparison. Check umbrella children as separate roots.
 
-The [recorder](historical.ex) pairs completed fixture calls by test,
-invocation number, fixture and format. It compares occurrence counts
-including duplicates, locations, variables, source expressions, both
-historical skip hashes and existing traces. The gate also checks the
-distribution of confidence changes, coverage counts, decoded JSON
-stdout, editor output lines, quiet output and GitHub annotations.
-The `--main` replay also compares the fallback's sorted rows, confidence,
-traces and captured output digests to that independent build. For the
-default engine, the recorder derives one expected confidence-group change
-from the merged controller fixture. Both current engines also resolve
-a literal module returned by a default helper. The recorder checks that
-single new finding against the expected file, line, variable, grade and
-rule. The two engines must agree on the site and both fingerprints.
-The default engine also supplies a trace. Every other JSON field must agree.
-Text and SARIF can include new evidence and changed grades. See the
-[reviewed differences](../../guides/COMPARISON.md#historical-fixtures) and packaged
-checks for those formats. The fixtures are synthetic. This command does
-not need the public source cache.
+| Exit | Meaning |
+| --- | --- |
+| 0 | Complete reports, with no change when `--fail-on-change` was supplied |
+| 1 | A complete comparison found changes with `--fail-on-change` |
+| 2 | Missing, incomplete or inconsistent reports, or no independent executable |
+
+## Replay the historical fixtures
+
+Use a checkout containing [v0.20.0 at `075df40`](https://github.com/sobelow/sobelow/blob/075df40d543126ccd01ff7cf50269f4fa9d19bca/guides/CUTOVER.md),
+Git, tar, Python 3.9 or newer and Elixir 1.20.5 with OTP 29. The pinned
+reference runs the default scanner from that release.
+
+```sh
+bash tools/compatibility/evolution.sh
+python3 tools/compatibility/historical.py
+```
+
+- [The escript comparison](evolution.sh) builds both scanners in temporary
+  directories and checks 47 rules, 48 occurrences and 18 traces. It reads
+  skip files and v2 reviews in both directions, exercises 3,840 field cases
+  and compares SARIF results against [19 independent labels](../../test/support/quality_cases.exs).
+- [The fixture replay](historical.py) adds one hook to the archived test
+  harness. For each captured request, a separate VM loads the candidate
+  build and reads the same paths and bytes before the fixture changes.
+  It compares all report fields except statistics and the snapshot. The
+  [recorder](historical.ex) also compares all eight renderers, decoding
+  JSON and SARIF before hashing. The v0.20.0 suite exercises 878 such requests
+  across 803 complete, 21 partial and 54 empty reports.
+
+See [rule evolution](../../guides/EVOLUTION.md) for the labeled examples,
+[the integration suite](../../test/integration/README.md) for packaged CLI
+checks and [the engine guide](../../guides/ENGINE.md) for the scan phases.
 
 ## Replay public source layouts
 
-Use a trusted Sobelow checkout containing `e1b5b89`, Git, tar, Python 3.9
-or newer and Elixir 1.20. The first replay downloads pinned Git objects.
-The second uses that cache without network access.
-
 ```sh
-mix deps.get
 cache=$(mktemp -d)
-python3 tools/compatibility/corpus.py --cache "$cache"
+python3 tools/compatibility/corpus.py --cache "$cache" > "$cache/first.tsv"
 python3 tools/compatibility/corpus.py --cache "$cache" --offline > "$cache/replay.tsv"
-diff -u bench/results/corpus.tsv "$cache/replay.tsv"
+diff -u bench/results/corpus.tsv "$cache/first.tsv"
+diff -u "$cache/first.tsv" "$cache/replay.tsv"
 ```
 
-The [manifest](corpus.lock) records repository, commit, subdirectory,
-group and expected counts of inputs, definition sites and templates.
-Use `--group initial` or `--group holdout` to replay a subset. The
-holdout group first ran after the protocol and map fixes. All 17 are
-regression cases now. Keep future evaluation projects separate.
+The first run fetches missing Git objects for the 17 revisions in
+[the manifest](corpus.lock). Supply an existing cache with `--offline` to
+avoid network access. Use `--group initial` or `--group holdout` for a subset.
 
-The runner reads regular source blobs under `lib`, `web`, `priv` and
-`scripts` plus `.html.eex` and `.html.heex` under the first two directories
-and direct `config/*.exs` files. It reads `mix.exs` only for metadata.
-It never checks out or runs a target or installs its dependencies.
-Each project gets two fresh VMs.
-
-1. [Original discovery](frozen_layout.exs) runs on the unmodified scanner
-   at `e1b5b89` with an empty category list. It records locations and
-   digests of definitions with their controller context, templates and
-   parsed configuration. No checks run.
-2. In a temporary branch build the runner replaces all selectable checks
-   with two [input probes](layout_probe.ex). The [driver](corpus.exs)
-   verifies the inventory. Both CLI invocations enable Mix task sources
-   and scripts. The default must agree with the library using new and
-   reused inputs. The only extra observations allowed on the default are
-   independently enumerated top-level script bodies.
-
-The driver checks the old and new inputs against a separate syntax walk.
-It requires every original location and verifies the syntax of each new
-definition inside its protocol or implementation. Only a nested `defimpl`
-moving into its own scope can change an existing digest. The driver
-reconstructs both versions of the enclosing expression to check that
-difference. A controller classification change fails this comparison.
-
-The [recorded TSV](../../bench/results/corpus.tsv) includes the base input count
-(`.ex` files and HTML templates), `def` and `defp` sites including multiple
-clauses and protocol declarations, and separate script and config counts.
-The scanned count sums base inputs, visible scripts and selected configs.
-The eight excluded configs are for development or tests. Hidden files
-are outside discovery. Project descriptors are outside the file totals.
-
-`frozen_definitions` includes script definitions. Add `added_impl` and
-`added_protocol` to this column to get `definitions` plus `script_definitions`
-on the branch. `split_impl` counts changed enclosing expressions. It does
-not add to the definition total.
-
-The replay also fails on a missing or extra branch probe observation,
-changed probe inputs or historical hashes between the two CLI engines,
-different JSON rows, incomplete analysis, or different fresh and reused
-reports. It exercises real source shapes and dispatch. It gives no
-estimate of vulnerability prevalence, detection accuracy or production
-scan speed. Use the labeled fixtures below for
-rule behavior.
-
-## Compare the engines
-
-Start with a trusted checkout of this branch. Use the same immutable project
-roots for both engines. The comparison runs escripts with `--private` and
-`--no-config`, never writes a skip file and keeps scanner diagnostics on
-stderr. The report contains file names, rule IDs and summaries. Treat it
-and the diagnostics as potentially private.
-
-```sh
-mix deps.get
-MIX_ENV=prod mix escript.build
-MIX_ENV=test mix run --no-start tools/compatibility/compare.exs test/fixtures/apps/*
-```
-
-This selects the branch's `legacy` and `next` engines explicitly. Shared fixes affect
-both. To measure changes relative to the original, build the exact base in
-a separate directory. Retain the comparison JSON with the executable hashes.
-
-```sh
-# Use the merged main for the current matrix. For the original packaged
-# comparison, set base=e1b5b89aeec1450c29b5530e3cbe9938dec4d395 instead.
-base=a83fb57cc61427adb2fd904e8a0f445c248d5e53
-comparison_dir=$(mktemp -d)
-mkdir "$comparison_dir/base"
-git archive "$base" | tar -x -C "$comparison_dir/base"
-(
-  cd "$comparison_dir/base"
-  mix deps.get
-  MIX_ENV=prod mix escript.build
-)
-MIX_ENV=test mix run --no-start tools/compatibility/compare.exs \
-  --reference "$comparison_dir/base/sobelow" \
-  --out "$comparison_dir/difference.json" test/fixtures/apps/*
-```
-
-Supply one or more project roots as positional arguments. Use `--candidate`
-to specify a different trusted build. `--skip`, `--only`, `--include-scripts`,
-`--include-mix-tasks`, `--threshold`, `--exit` and `--strict` apply to both
-scanners. Compare conventional umbrella children as separate roots here.
-Check the aggregate `--workspace` behavior separately.
-
-The tool compares JSON occurrences and SARIF result multisets. It reports
-added and removed findings, changed confidence and possible line moves.
-A possible move pairs a single unmatched occurrence on each side with the
-same file, rule and other JSON fields. Ambiguous changes stay separate.
-It also compares locations, historical SARIF fingerprints and traces,
-including duplicate counts. It checks candidate SARIF keys against v2 and
-reports coverage, evidence, suppressions and both scanners' exit codes.
-
-| Comparison status | Exit |
-| --- | --- |
-| Complete comparison, including differences by default | 0 |
-| Complete with differences and `--fail-on-change` | 1 |
-| A report is missing, inconsistent, empty or partial | 2 |
-
-A scan with zero findings and complete coverage is a valid comparison.
-The reference has no v2 coverage counters. `reference_coverage.status` is
-`reported` when it produced consistent counts and exits with no recorded
-failures. A SARIF parse or read failure makes the comparison partial even
-if the reference marked the invocation successful. Silent omissions in
-older builds still require review.
-A reference that halts before rendering has no comparable findings.
-The candidate still runs and its policy and coverage remain in the report.
-
-Read [the engine design](../../guides/ENGINE.md) and the [measured comparison](../../guides/COMPARISON.md)
-before deciding what to run on a broader corpus.
+Each build replaces the registry in a temporary scanner with two inert
+[input probes](layout_probe.ex). The [driver](corpus.exs) checks that
+inventory before reading inputs. It copies regular source blobs as data
+and never runs target projects. It compares input locations and digests,
+discovery counts, CLI output, fresh reports and snapshot reuse. The
+[recorded TSV](../../bench/results/corpus.tsv) contains aggregate counts.
+This exercise measures discovery and parsing only.

@@ -160,8 +160,7 @@ defmodule Sobelow.Registry do
   @spec checks(module()) :: [module()]
   def checks(category), do: Enum.map(Keyword.fetch!(@groups, category), &elem(&1, 0))
 
-  # A project phase supplements the ordinary per-definition check. Both
-  # engines use this inventory after category, --only and --ignore selection.
+  # A project phase supplements the ordinary per-definition check.
   @doc "Select checks for a phase, including supplemental project passes."
   @spec with_input([module()], input() | :project) :: [module()]
   def with_input(checks, :project),
@@ -169,9 +168,17 @@ defmodule Sobelow.Registry do
 
   def with_input(checks, input), do: Enum.filter(checks, &(input(&1) == input))
 
-  @doc "Expand selections and explicit ignores into the modules to skip."
-  @spec ignored([String.t()], [String.t()]) :: [module()]
-  def ignored(only, ignore) do
+  @type selection :: %{categories: [module()], rules: [module()]}
+
+  @doc "Select categories and their active rules in registry order, applying explicit ignores."
+  @spec selection([String.t()], [String.t()]) :: selection()
+  def selection(only, ignore) do
+    ignored = ignored(only, ignore)
+    categories = @categories -- ignored
+    %{categories: categories, rules: Enum.flat_map(categories, &(checks(&1) -- ignored))}
+  end
+
+  defp ignored(only, ignore) do
     ignored = Enum.map(ignore, &lookup/1)
 
     case Enum.map(only, &lookup/1) do

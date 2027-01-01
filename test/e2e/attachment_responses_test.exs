@@ -1,6 +1,6 @@
 defmodule Sobelow.AttachmentResponsesTest do
   use Sobelow.ScanCase, async: false
-  alias Sobelow.{Finding, FindingLog, Lexical}
+  alias Sobelow.{Finding, Lexical}
   alias Sobelow.XSS.SendResp
 
   @source """
@@ -16,21 +16,20 @@ defmodule Sobelow.AttachmentResponsesTest do
   test "only the proven document download is suppressed, with stable remaining findings and skips" do
     path = temp_fixture_file("basic", "lib/basic_web/controllers/download_controller.ex", @source)
 
+    {report, output, _} = scan_result("basic", only: ["XSS.SendResp"])
+
     assert [
              %{"line" => 4, "confidence" => "low"},
              %{"line" => 5, "confidence" => "high"},
              %{"line" => 6, "confidence" => "low"}
            ] =
-             scan("basic", only: ["XSS.SendResp"])
+             Jason.decode!(output)
              |> findings_for("XSS.SendResp")
              |> Enum.filter(&(&1["file"] == path))
              |> Enum.sort_by(& &1["line"])
 
     inline =
-      FindingLog.log()
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.map(&elem(&1, 1))
+      report.findings
       |> Enum.find(&(&1.filename == path and &1.fun_name == :inline))
 
     fun =
@@ -43,9 +42,8 @@ defmodule Sobelow.AttachmentResponsesTest do
     [expected] =
       Finding.init("XSS.SendResp: XSS in `send_resp`", path, :low)
       |> Finding.multi_from_def(fun, SendResp.parse_def(fun))
-      |> Enum.map(&Finding.fetch_fingerprint/1)
 
-    assert inline == expected
+    assert_original("basic", inline, expected)
 
     {sarif, _stderr} = scan_io("basic", only: ["XSS.SendResp"], format: "sarif")
     [run] = Jason.decode!(sarif)["runs"]
@@ -62,13 +60,8 @@ defmodule Sobelow.AttachmentResponsesTest do
 
     fingerprints =
       for format <- ["txt", "compact", "flycheck", "json", "sarif", "github", "quiet"] do
-        scan_io("basic", only: ["XSS.SendResp"], format: format)
-
         found =
-          FindingLog.log()
-          |> Map.values()
-          |> List.flatten()
-          |> Enum.map(&elem(&1, 1))
+          scan_report("basic", only: ["XSS.SendResp"], format: format).findings
           |> Enum.filter(&(&1.filename == path))
 
         assert Enum.sort(Enum.map(found, & &1.vuln_line_no)) == [4, 5, 6]

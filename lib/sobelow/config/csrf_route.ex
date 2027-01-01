@@ -32,10 +32,6 @@ defmodule Sobelow.Config.CSRFRoute do
 
   @state_changing_methods [:post, :put, :patch, :delete]
 
-  @doc "Report GET routes that share an action with a state-changing route."
-  @spec run(Path.t()) :: :ok
-  def run(router), do: findings(router) |> Print.add_findings(__MODULE__)
-
   @doc false
   @spec findings(Path.t()) :: [Sobelow.Finding.t()]
   def findings(router) do

@@ -6,20 +6,25 @@ defmodule Sobelow.CompatibilityTest do
   @captured_parser String.starts_with?(System.version(), "1.20.")
   @parser_family System.version() |> String.split(".") |> Enum.take(2) |> Enum.join(".")
 
-  test "existing facade functions and traversal callbacks remain callable" do
-    # Captured before the module extraction; additions are allowed.
-    "test/fixtures/compatibility/public_api.json"
-    |> File.read!()
-    |> Jason.decode!()
-    |> Enum.each(fn {name, functions} ->
-      module = String.to_existing_atom(name)
-      assert Code.ensure_loaded?(module)
+  # Keep the original inventory unchanged. Only functions tied to the retired
+  # implicit scanner, log collectors and updater are allowed to disappear.
+  @retired ~w(allowed_checks/2 allowed_checks/3 details/0 format/0 get_env/1
+    get_ignored/0 last_version_check/1 log_finding/1 log_finding/2 loggable?/2
+    meets_threshold?/1 output_format/0 parse_remote_version/1 run/0 save_config/1
+    version_check_file/0)
 
-      for [name, arity] <- functions do
-        assert function_exported?(module, String.to_existing_atom(name), arity),
-               "#{inspect(module)}.#{name}/#{arity} is missing"
-      end
-    end)
+  test "all parser callbacks and independent facade functions remain callable" do
+    inventory = "test/fixtures/compatibility/public_api.json" |> File.read!() |> Jason.decode!()
+
+    for {name, functions} <- inventory do
+      module = String.to_existing_atom(name)
+      original = for [name, arity] <- functions, do: "#{name}/#{arity}"
+      current = for {name, arity} <- module.__info__(:functions), do: "#{name}/#{arity}"
+      removed = if module == Sobelow, do: @retired, else: []
+      assert Enum.sort(original -- current) == Enum.sort(removed)
+    end
+
+    assert function_exported?(Sobelow, :scan, 1)
   end
 
   test "existing findings retain the 0.15.0 output and fingerprint contracts" do
@@ -28,13 +33,12 @@ defmodule Sobelow.CompatibilityTest do
     expected_report =
       Map.put(expected["report"], "sobelow_version", to_string(Application.spec(:sobelow, :vsn)))
 
-    assert scan("basic") == expected_report
+    {report, stdout, _} = scan_result("basic")
+    assert Jason.decode!(stdout) == expected_report
 
     contracts =
-      Sobelow.FindingLog.log()
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.map(fn {_details, finding, _} ->
+      report.findings
+      |> Enum.map(fn finding ->
         Map.take(Map.from_struct(finding), [
           :type,
           :filename,

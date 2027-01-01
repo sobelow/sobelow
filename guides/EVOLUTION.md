@@ -1,30 +1,9 @@
-# Can we improve Sobelow without changing the whole scanner?
+# Testing rule and analysis changes
 
-One shared analysis change improved explanations across four checks and
-reopened exactly the seven reviews whose evidence changed. The [cutover
-checks](CUTOVER.md) extend this experiment to the default CLI, old skip
-files and source layouts from open-source projects.
-
-## Reproduce the comparison
-
-Use a trusted checkout with the history of this branch. The command uses the
-locked dependencies and temporary production builds. It writes a JSON score
-to stdout and build and test progress to stderr.
-
-```sh
-mix deps.get
-bash tools/compatibility/evolution.sh
-```
-
-[The script](../tools/compatibility/evolution.sh) builds the frozen scanner at `e1b5b89`, the
-rebased draft at `72dc5d1` and the current checkout. It pins the draft by
-its Git tree so a rebase merge that preserves its contents can replay it.
-The original draft `65303a5` supplied the historical IDs and reviews below.
-The rebased draft reproduces those IDs and the same labeled results.
-The script captures the unmodified results before patching the temporary
-base. Both engines at `562e671` reproduced the [recorded scores](../bench/results/evolution-elixir-1.20.5-otp-29.json)
-on Elixir 1.20.5 and OTP 29. Timing is a
-[separate comparison](COMPARISON.md).
+Use the [compatibility tools](../tools/compatibility/README.md) to compare
+the current checkout with the default scanner from v0.20.0. The
+[original comparison](https://github.com/sobelow/sobelow/blob/075df40d543126ccd01ff7cf50269f4fa9d19bca/guides/EVOLUTION.md)
+records the earlier experiments with the two engines.
 
 ## Add a check
 
@@ -37,26 +16,12 @@ adds [three checks](../test/fixtures/extensions/checks.ex) and inserts one row p
 | Function | Find the second argument of a piped call in a helper, trace it from a controller, honor an inline skip and decide the exit status. Keep a medium grade for preview mode even with a request path. |
 | Rendering | Hand a second check the controller and complete EEx and HEEx expressions even in templates without `raw`. Ignore a fixed literal. |
 | Router | Run on the selected pipeline. Omit the rule when there is no router. |
-| Combined | Support selection and category exclusions in both engines, with SARIF rule IDs, help, locations and fingerprints. |
+| Combined | Support selection and category exclusions, with SARIF rule IDs, help, locations and fingerprints. |
 
-**Cost of the same function check.** The [base patch](../tools/compatibility/base-probe.patch)
-uses the original rule API. After adding the check and editing the category,
-lookup and CLI help, it reported the right call but supplied no path. A fourth
-edit to the flow evaluator indexed the second argument. With that edit,
-the entire SARIF result matched `next`, including the four-step path. Both
-honored the skip. On `next`, the rule and its one registration were enough.
-This counts edits to existing files. We did not measure developer time.
-
-**What the exercise exposed.** Only one of the seven current extension tests
-passed when run against `65303a5`. The dispatchers assumed a single rendering
-check, router filtering listed individual checks, and generic grading could
-overwrite a check's decision. Those problems led to [input-based dispatch](../lib/sobelow/program.ex),
-router selection by registered input and [per-finding confidence policies](../lib/sobelow/evidence.ex).
-All seven run in the escript smoke suite. The optional base comparison adds
-an eighth test. A new input kind, language or category can still require
-changes to discovery, planning and legacy dispatch. The same smoke test also
-builds the separate example package against an unmodified scanner and compares
-its results. See the [rule pack guide](../RULE_PACKS.md) for that API.
+The disposable scanner uses the same `findings/N` callbacks as the built-in
+checks. The test compares its results with a separately compiled example
+package using an unmodified scanner. See the [rule pack guide](../RULE_PACKS.md)
+for that API.
 
 ## Improve a shared analysis
 
@@ -68,17 +33,9 @@ origin, destination and argument. It rejects incomplete scans. The
 [engine test](../test/e2e/refinement_test.exs) also checks exact confidence,
 evidence basis, paths, individual selection, snapshot replay and skip hashes.
 
-| Observation | Frozen | Initial draft `next` | Current `legacy` | Current `next` |
-| --- | ---: | ---: | ---: | ---: |
-| Request sites graded high with a trace | 2/7 | 3/7 | 2/7 | 7/7 |
-| Other review sites graded high | 8/8 | 1/8 | 8/8 | 0/8 |
-| Path claimed after a known missing key raises | 1/1 | 1/1 | 1/1 | 0/1 |
-| Findings on clean controls | 0/4 | 0/4 | 0/4 | 0/4 |
-| Total findings | 15 | 15 | 15 | 15 |
-
-A trace and a high grade are separate observations. The frozen scan graded
-five of seven request sites high and traced three. Only two met both tests.
-All four runs agreed on the 15 locations and SARIF primary fingerprints.
+The fixture has seven high-confidence request paths, eight other findings
+and four clean controls. The comparison checks both builds against the labels
+and requires their SARIF results to match.
 
 [The field selection change](https://github.com/sobelow/sobelow/commit/f42b0c32d78dc8e61b5bca84a3692fafae368751)
 touched three production modules, all under `Parse.Flow`. A resolved
@@ -106,8 +63,8 @@ The labels were fixed before the first run of this grid.
 | Unknown key or missing field | 384 | Unresolved | Medium without a path |
 
 The smoke suite checks every case and a digest of all 1,152 file and ID
-pairs captured from `65303a5` on OTP 29. The history-based comparison also
-runs the earlier scanner and checks both historical fingerprints by file.
+pairs captured from `65303a5` on OTP 29. The compatibility script also
+checks the full findings against the v0.20.0 default scanner.
 These are variations of six examples. They measure consistency under small
 edits and cannot establish accuracy across projects.
 
@@ -155,7 +112,7 @@ budget. At 128 distinct keys the new build reported one field limit per
 entry point, kept all five findings and exited 2 under `--strict`. The old
 build did no field filtering and reported no limit.
 
-Elapsed times in milliseconds for 11 repetitions of the command below
+Elapsed times in milliseconds for 11 repetitions of the original comparison
 on Elixir 1.20.5 and OTP 29 with four schedulers. Each cell shows the median
 and range for 1,344 files. The candidate ran first in each pair.
 
@@ -169,18 +126,12 @@ paths. Fixture generation and decoding are outside the timer. Both medians
 increased and the ranges overlap. These synthetic runs cannot isolate
 analysis cost or predict performance on an application.
 
-Run the comparison from a trusted checkout with locked dependencies.
+To check the current build against the labels and the v0.20.0 default, run
 
 ```sh
 mix deps.get
 mix test test/e2e/field_selection_test.exs test/flow_analysis_test.exs
-MIX_ENV=prod mix escript.build
-base=$(mktemp -d)
-git archive 187f7ced9bf310f45aefd7156dc0176e8596de6a | tar -x -C "$base"
-(cd "$base" && MIX_DEPS_PATH="$OLDPWD/deps" MIX_ENV=prod mix escript.build)
-ERL_FLAGS="+S 4:4" elixir -pa _build/prod/lib/jason/ebin test/integration/field_matrix.exs \
-  --filters ./sobelow "$base/sobelow"
-rm -rf "$base"
+bash tools/compatibility/evolution.sh
 ```
 
 ## Use the result outside the scanner

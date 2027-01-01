@@ -1,7 +1,5 @@
 defmodule Sobelow.Benchmark do
   @moduledoc false
-  # This same harness also runs against the frozen tree without the new API.
-  @compile {:no_warn_undefined, [Sobelow.Report, {Sobelow, :scan, 1}]}
   @profiles ~w(mixed config phoenix pipelines large-functions small-files heex)
   @formats ~w(quiet json sarif)
   # The base revision serialized these fields. New metadata is checked in
@@ -9,12 +7,10 @@ defmodule Sobelow.Benchmark do
   @contract ~w(type confidence filename vuln_line_no vuln_col_no vuln_variable vuln_source fun_name fun_line_no fun_source fingerprint legacy_fingerprint code_flows)a
 
   def run(args) do
-    {:ok, _} = Application.ensure_all_started(:ex_unit)
-
     {opts, rest, invalid} =
       OptionParser.parse(args,
         strict: [
-          engine: :string,
+          reuse: :boolean,
           profile: :string,
           format: :string,
           files: :integer,
@@ -28,8 +24,7 @@ defmodule Sobelow.Benchmark do
       )
 
     if rest != [] or invalid != [], do: raise("invalid benchmark arguments")
-    engine = Keyword.get(opts, :engine, "legacy")
-    if engine not in ~w(legacy next reuse), do: raise("unknown engine: #{engine}")
+    reuse = Keyword.get(opts, :reuse, false)
     profiles = select(Keyword.get(opts, :profile, "mixed"), @profiles)
     formats = select(Keyword.get(opts, :format, "quiet"), @formats)
     runs = Keyword.get(opts, :runs, 5)
@@ -50,7 +45,7 @@ defmodule Sobelow.Benchmark do
           dimensions = fixture(root, profile, opts)
           # Warm module loading outside the timed region. Reuse starts each
           # iteration with the very same immutable input snapshot.
-          run = runner(root, format, engine)
+          run = runner(root, format, reuse)
           run.()
           measurements = for _ <- 1..runs, do: measure(root, format, run)
           signatures = Enum.map(measurements, & &1.signature) |> Enum.uniq()
@@ -86,13 +81,12 @@ defmodule Sobelow.Benchmark do
             sampled_memory: memory
           }
         after
-          stop_state()
           File.rm_rf!(root)
         end
       end
 
     report = %{
-      engine: engine,
+      reuse: reuse,
       runtime: runtime,
       runs: runs,
       results: results,
@@ -105,14 +99,11 @@ defmodule Sobelow.Benchmark do
     if opts[:save_reference] do
       contracts = Map.new(results, &{&1.key, &1.signature})
 
-      data = %{runtime: runtime, contracts: contracts}
-
-      data =
-        if engine == "legacy" do
-          data
-        else
-          Map.put(data, :evidence, Map.new(results, &{&1.key, &1.evidence_sha256}))
-        end
+      data = %{
+        runtime: runtime,
+        contracts: contracts,
+        evidence: Map.new(results, &{&1.key, &1.evidence_sha256})
+      }
 
       File.write!(opts[:save_reference], Jason.encode!(data, pretty: true))
     end
@@ -128,13 +119,11 @@ defmodule Sobelow.Benchmark do
     [choice]
   end
 
-  defp runner(root, format, "legacy"), do: fn -> {scan(root, format), nil} end
-
-  defp runner(root, format, engine) do
+  defp runner(root, format, reuse) do
     opts = [root: root, router: :none]
 
     snapshot =
-      if engine == "reuse" do
+      if reuse do
         {:ok, report} = Sobelow.scan([snapshot: true] ++ opts)
         report.snapshot
       else
@@ -155,69 +144,30 @@ defmodule Sobelow.Benchmark do
   end
 
   defp measure(root, format, run) do
-    stop_state()
     {before, _} = :erlang.statistics(:reductions)
     {elapsed, {output, report}} = :timer.tc(run)
     {after_scan, _} = :erlang.statistics(:reductions)
 
-    if report && report.status != :complete, do: raise("incomplete #{format} benchmark")
+    if report.status != :complete, do: raise("incomplete #{format} benchmark")
 
     evidence =
-      if report do
-        report |> Sobelow.Report.render("json-v2") |> Jason.decode!() |> canonical() |> digest()
-      end
+      report |> Sobelow.Report.render("json-v2") |> Jason.decode!() |> canonical() |> digest()
 
     %{
       ms: elapsed / 1000,
       reductions: after_scan - before,
       signature: signature(root, output, format, report),
       evidence_sha256: evidence,
-      analysis:
-        if(report,
-          do: %{
-            status: report.status,
-            exit_status: report.exit_status,
-            diagnostics: Enum.frequencies_by(report.diagnostics, & &1.status),
-            stats: report.stats
-          }
-        )
+      analysis: %{
+        status: report.status,
+        exit_status: report.exit_status,
+        diagnostics: Enum.frequencies_by(report.diagnostics, & &1.status),
+        stats: report.stats
+      }
     }
   end
 
-  defp scan(root, format) do
-    stop_state()
-
-    ExUnit.CaptureIO.capture_io(:stderr, fn ->
-      output =
-        ExUnit.CaptureIO.capture_io(fn ->
-          # The frozen checkout predates --engine. The branch default may
-          # change, so always select the named reference when available.
-          engine =
-            if Code.ensure_loaded?(Sobelow) and function_exported?(Sobelow, :scan, 1),
-              do: ["--engine", "legacy"],
-              else: []
-
-          Mix.Tasks.Sobelow.run(
-            engine ++ ["--private", "--root", root, "--no-router", "--format", format]
-          )
-        end)
-
-      send(self(), {:benchmark_output, output})
-    end)
-
-    receive do
-      {:benchmark_output, output} -> output
-    end
-  end
-
-  defp signature(root, output, format, report) do
-    findings =
-      if report do
-        report.findings
-      else
-        for {_, rows} <- Sobelow.FindingLog.log(), {_, finding, _} <- rows, do: finding
-      end
-
+  defp signature(root, output, format, %{findings: findings}) do
     contracts =
       Enum.map(findings, fn finding ->
         finding
@@ -295,7 +245,6 @@ defmodule Sobelow.Benchmark do
   defp normalize(term, _root), do: term
 
   defp measure_memory(run) do
-    stop_state()
     :erlang.garbage_collect()
     baseline = :erlang.memory(:total)
     owner = self()
@@ -321,12 +270,6 @@ defmodule Sobelow.Benchmark do
       :stop -> send(owner, {:peak_memory, max(peak, :erlang.memory(:total))})
     after
       5 -> sample_memory(owner, peak)
-    end
-  end
-
-  defp stop_state do
-    for module <- [Sobelow.FindingLog, Sobelow.Fingerprint, Sobelow.MetaLog] do
-      if pid = Process.whereis(module), do: GenServer.stop(pid, :normal)
     end
   end
 

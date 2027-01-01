@@ -42,16 +42,6 @@ defmodule Sobelow.Traversal.FileModule do
   @double_file_funcs [:cp, :copy, :cp!, :copy!, :cp_r, :cp_r!, :ln, :ln!, :ln_s, :ln_s!]
 
   @doc false
-  @spec path_indexes(atom()) :: [non_neg_integer()]
-  def path_indexes(name) when name in @file_funcs, do: [0]
-  def path_indexes(name) when name in @double_file_funcs, do: [0, 1]
-  def path_indexes(_), do: []
-
-  @doc "Send findings about filesystem paths to the legacy collector."
-  @spec run(Macro.t(), map()) :: :ok
-  def run(fun, meta_file), do: findings(fun, meta_file) |> Print.add_findings(__MODULE__)
-
-  @doc false
   @spec findings(Macro.t(), map()) :: [Sobelow.Finding.t()]
   def findings(fun, meta_file) do
     confidence = if !meta_file.controller?, do: :low

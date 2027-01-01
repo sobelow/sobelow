@@ -2,23 +2,21 @@ defmodule SobelowTest.Config.HstsTest do
   use Sobelow.CoverageCase, async: false
   alias Sobelow.Config.HSTS
 
-  setup do
-    Application.put_env(:sobelow, :app_name, "phoenix_app")
-    :ok
+  defp findings(name) do
+    with_scan([app_name: "phoenix_app"], fn ->
+      HSTS.findings("./test/fixtures/hsts/", [name])
+    end)
   end
 
   test "complains when force_ssl is missing in prod.exs" do
-    HSTS.run("./test/fixtures/hsts/", ["missing_prod.exs"])
-    assert Sobelow.FindingLog.json("1") =~ "Config.HSTS: HSTS Not Enabled"
+    assert [%Finding{type: "Config.HSTS: HSTS Not Enabled"}] = findings("missing_prod.exs")
   end
 
   test "does not complain when force_ssl is present in prod.exs" do
-    HSTS.run("./test/fixtures/hsts/", ["present_prod.exs"])
-    refute Sobelow.FindingLog.json("1") =~ "Config.HSTS: HSTS Not Enabled"
+    assert [] = findings("present_prod.exs")
   end
 
   test "does not complain when force_ssl is missing in runtime.exs" do
-    HSTS.run("./test/fixtures/hsts/", ["runtime.exs"])
-    refute Sobelow.FindingLog.json("1") =~ "Config.HSTS: HSTS Not Enabled"
+    assert [] = findings("runtime.exs")
   end
 end

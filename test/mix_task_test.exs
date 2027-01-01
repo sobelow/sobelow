@@ -1,49 +1,11 @@
 defmodule SobelowTest.MixTaskTest do
-  @moduledoc """
-  Covers option parsing in `Mix.Tasks.Sobelow`.
-
-  The parse helper uses `--engine legacy --version` to observe the shared
-  option parser through the fallback's environment. CutoverTest checks the
-  default without global state.
-  """
-
-  # The legacy parser publishes settings such as :strict to the application
-  # environment. Restore them even when an assertion or a CLI action fails.
   use Sobelow.ScanCase, async: false
 
   import ExUnit.CaptureIO
 
   @conf_fixture "test/fixtures/conf/with_config"
 
-  @env_keys [
-    :details,
-    :exit_on,
-    :format,
-    :ignored,
-    :ignored_files,
-    :include_mix_tasks,
-    :include_scripts,
-    :legacy_skips,
-    :only,
-    :out,
-    :private,
-    :root,
-    :router,
-    :skip,
-    :strict,
-    :summary,
-    :threshold,
-    :verbose
-  ]
-
-  defp parse(argv) do
-    # Inspect the legacy environment after the common CLI parser has run.
-    capture_io(fn ->
-      Mix.Tasks.Sobelow.run(argv ++ ["--engine", "legacy", "--version", "--private"])
-    end)
-
-    Map.new(@env_keys, &{&1, Application.get_env(:sobelow, &1)})
-  end
+  defp parse(argv), do: Mix.Tasks.Sobelow.parse(argv).settings
 
   describe "--no-router" do
     test "is normalised to a :none router, so it round-trips through --save-config" do
@@ -224,9 +186,9 @@ defmodule SobelowTest.MixTaskTest do
 
   @tag :tmp_dir
   test "a missing project root fails the scan", %{tmp_dir: tmp_dir} do
-    assert_raise Mix.Error, ~r/Phoenix application/, fn ->
+    assert_raise Mix.Error, ~r/Expected a mix.exs/, fn ->
       capture_io(:stderr, fn ->
-        Mix.Tasks.Sobelow.run(["--engine", "legacy", "--private", "--root", tmp_dir])
+        Mix.Tasks.Sobelow.run(["--root", tmp_dir])
       end)
     end
   end
@@ -239,18 +201,13 @@ defmodule SobelowTest.MixTaskTest do
     end
     """)
 
-    assert_raise Mix.Error, ~r/No source files/, fn ->
+    stderr =
       capture_io(:stderr, fn ->
-        Mix.Tasks.Sobelow.run([
-          "--engine",
-          "legacy",
-          "--private",
-          "--root",
-          tmp_dir,
-          "--no-router"
-        ])
+        assert %Sobelow.Report{status: :empty, exit_status: 2} =
+                 Mix.Tasks.Sobelow.execute(["--root", tmp_dir, "--no-router", "--quiet"])
       end)
-    end
+
+    assert stderr =~ "Scan summary (empty)"
   end
 
   @tag :tmp_dir
@@ -396,28 +353,16 @@ defmodule SobelowTest.MixTaskTest do
       assert stderr == ""
     end
 
-    # The cases above call `config_settings/1` directly, which leaves the wiring
-    # untested. `--all-details` terminates the task's `cond` before the `version`
-    # branch, so the env is observable without running a scan: had the file been
-    # honoured, `:version` would be `true` here and every run in the project
-    # would print the version and exit 0.
-    test "are not reachable through the task itself", %{tmp_dir: tmp_dir} do
+    test "the task still tries to scan when a project config asks for the version", %{
+      tmp_dir: tmp_dir
+    } do
       conf(tmp_dir, ~s([version: true]))
 
-      capture_io(:stderr, fn ->
-        capture_io(fn ->
-          Mix.Tasks.Sobelow.run([
-            "--engine",
-            "legacy",
-            "--root",
-            tmp_dir,
-            "--private",
-            "--all-details"
-          ])
-        end)
-      end)
-
-      assert Application.get_env(:sobelow, :version) == false
+      assert capture_io(:stderr, fn ->
+               assert_raise Mix.Error, ~r/Expected a mix.exs/, fn ->
+                 Mix.Tasks.Sobelow.run(["--root", tmp_dir])
+               end
+             end) =~ "Ignoring `version`"
     end
 
     test "leave genuine settings untouched", %{tmp_dir: tmp_dir} do
@@ -464,11 +409,16 @@ defmodule SobelowTest.MixTaskTest do
     File.write!(config, "[clear_skip: true, mark_skip_all: true, strict: true]")
     File.write!(skips, "keep\n")
 
-    stderr = capture_io(:stderr, fn -> assert parse(["--root", dir]).strict end)
+    stderr =
+      capture_io(:stderr, fn ->
+        settings = parse(["--root", dir])
+        assert settings.strict
+        refute settings.clear_skip
+        refute settings.mark_skip_all
+      end)
+
     assert stderr =~ "--clear-skip"
     assert stderr =~ "--mark-skip-all"
-    refute Application.get_env(:sobelow, :clear_skip)
-    refute Application.get_env(:sobelow, :mark_skip_all)
     assert File.read!(skips) == "keep\n"
   end
 
@@ -476,13 +426,12 @@ defmodule SobelowTest.MixTaskTest do
   test "a stale save confirmation cannot overwrite a changed config", %{tmp_dir: dir} do
     path = Path.join(dir, ".sobelow-conf")
     File.write!(path, "[private: true]")
-    snapshot = File.read(path)
+    command = Mix.Tasks.Sobelow.parse(["--root", dir, "--save-config"])
     File.write!(path, "[summary: true]")
-    parse([])
 
     capture_io("y\n", fn ->
       assert_raise Sobelow.ScanError, ~r/changed while preparing the save/, fn ->
-        Sobelow.save_config(path, snapshot)
+        Sobelow.CLI.run(command)
       end
     end)
 

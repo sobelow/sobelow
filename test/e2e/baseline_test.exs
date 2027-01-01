@@ -199,10 +199,11 @@ defmodule Sobelow.BaselineTest do
            } = Jason.decode!(Report.render(report, "json-v2"))
   end
 
-  test "the CLI never replaces a review, writes by default, or accepts v2 options on legacy", %{
-    root: root,
-    review_file: file
-  } do
+  test "the CLI never replaces a review, writes by default, or silently redirects a retired engine",
+       %{
+         root: root,
+         review_file: file
+       } do
     args = ["--engine", "next", "--root", root, "--format", "json-v2", "--no-router"]
 
     create =
@@ -231,7 +232,7 @@ defmodule Sobelow.BaselineTest do
     end
 
     for extra <- [~w(--format json-v2), ~w(--baseline example.json)] do
-      assert_raise Mix.Error, ~r/--engine next/, fn ->
+      assert_raise Mix.Error, ~r/legacy engine has been removed/, fn ->
         Mix.Tasks.Sobelow.run(["--engine", "legacy" | extra])
       end
     end
@@ -270,8 +271,7 @@ defmodule Sobelow.BaselineTest do
 
     assert Enum.all?(a.findings, &String.starts_with?(&1.path, ["lib/", "config/"]))
 
-    scan_io("all_rules", format: "sarif")
-    original = for {_, entries} <- Sobelow.FindingLog.log(), {_, row, _} <- entries, do: row
+    original = scan_report("all_rules", format: "sarif").findings
     project = if Path.type(fixture_path("all_rules")) == :absolute, do: b, else: a
 
     assert Enum.sort(Enum.map(project.findings, & &1.fingerprint)) ==

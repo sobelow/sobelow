@@ -46,7 +46,7 @@ defmodule Sobelow.Mixfile do
   end
 
   def application do
-    [extra_applications: [:logger, :eex, :inets, :public_key]]
+    [extra_applications: [:logger, :eex, :crypto]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
