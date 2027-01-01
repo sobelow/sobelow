@@ -3,6 +3,8 @@ defmodule Sobelow.IO do
   IO helpers. Mostly mirror Mix.Shell.IO, but Mix will not always be available
   to Sobelow.
   """
+  alias Sobelow.Scan.Inputs
+
   # Project inputs can be links. Follow links to regular files while
   # keeping pipes and devices out of the synchronous read path.
   @doc false
@@ -36,21 +38,35 @@ defmodule Sobelow.IO do
   @doc "Identify a file or directory independently of the links in its path."
   @spec identity(Path.t(), File.Stat.t()) :: tuple() | String.t()
   def identity(path, %{inode: 0}) do
-    path
-    |> Path.expand()
-    |> Path.split()
-    |> Enum.reduce(fn part, parent ->
-      path = Path.join(parent, part)
+    path = Path.expand(path)
 
-      case File.read_link(path) do
-        {:ok, target} -> Path.expand(target, parent)
-        _ -> path
-      end
-    end)
-    |> String.downcase()
+    # Verification already rejects linked directories. Do not inspect links
+    # above its workspace or follow a second path outside the observer.
+    resolved = if Inputs.observer(), do: path, else: resolve(path, 40)
+    if match?({:win32, _}, :os.type()), do: String.downcase(resolved), else: resolved
   end
 
   def identity(_path, stat), do: {stat.major_device, stat.minor_device, stat.inode}
+
+  # A target can name another link, including in one of its parent directories.
+  # Bound the walk in case links change after the successful stat.
+  defp resolve(path, 0), do: path
+
+  defp resolve(path, remaining) do
+    [root | parts] = Path.split(path)
+    resolve(root, parts, remaining)
+  end
+
+  defp resolve(parent, [], _remaining), do: parent
+
+  defp resolve(parent, [part | rest], remaining) do
+    path = Path.join(parent, part)
+
+    case File.read_link(path) do
+      {:ok, target} -> resolve(Path.join([Path.expand(target, parent) | rest]), remaining - 1)
+      _ -> resolve(path, rest, remaining)
+    end
+  end
 
   @doc "Print an error on standard error in both Mix and escript sessions."
   @spec error(IO.ANSI.ansidata()) :: :ok

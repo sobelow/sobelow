@@ -39,11 +39,18 @@ defmodule Sobelow.SafeWrite do
   end
 
   defp same_destination?({:ok, left, _}, {:ok, right, _}) do
-    Path.basename(left) == Path.basename(right) and
+    basename(left) == basename(right) and
       same_identity?(Path.dirname(left), Path.dirname(right))
   end
 
   defp same_destination?(_, _), do: false
+
+  # A new target has no file identity yet. Compare its name on the same
+  # basis as its parent when the Windows filesystem folds case.
+  defp basename(path) do
+    name = Path.basename(path)
+    if match?({:win32, _}, :os.type()), do: String.downcase(name), else: name
+  end
 
   defp same_identity?(left, right) do
     with {:ok, a} <- File.stat(left), {:ok, b} <- File.stat(right) do
