@@ -298,6 +298,17 @@ defmodule Sobelow.CustomRulesTest do
     end
   end
 
+  test "custom rule errors use the actual source path for relative roots", %{tmp_dir: root} do
+    relative = Path.relative_to_cwd(root)
+    assert Path.type(relative) == :relative
+
+    assert {:ok, report} =
+             Sobelow.scan(root: relative, only: ["BrokenPack"], rule_packs: [BrokenPack])
+
+    assert [%{file: file}] = report.diagnostics
+    assert file == Path.join(root, "lib/page_controller.ex")
+  end
+
   test "failed invocations are redacted and strict coverage fails while other rules continue", %{
     tmp_dir: root
   } do
@@ -313,6 +324,7 @@ defmodule Sobelow.CustomRulesTest do
     assert length(partial.findings) == 2
 
     assert [%{status: :analysis_error, rule_id: "BrokenPack/failure"}] = partial.diagnostics
+    assert hd(partial.diagnostics).file == Path.join(root, "lib/page_controller.ex")
     refute Report.render(partial, "json-v2") =~ "private"
     refute Report.render(partial, "sarif") =~ "private"
 
