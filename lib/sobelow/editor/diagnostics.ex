@@ -212,7 +212,10 @@ defmodule Sobelow.Editor.Diagnostics do
 
   @doc "Encode a filesystem path as a file URI while preserving its separators."
   @spec uri(Path.t()) :: String.t()
-  def uri(path), do: "file://" <> URI.encode(path, &(&1 == ?/ or URI.char_unreserved?(&1)))
+  def uri(path) do
+    path = if String.starts_with?(path, "/"), do: path, else: "/" <> path
+    "file://" <> URI.encode(path, &(&1 == ?/ or URI.char_unreserved?(&1)))
+  end
 
   defp diagnostic(entry, lines) do
     diagnostic = %{

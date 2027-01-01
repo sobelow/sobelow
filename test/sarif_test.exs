@@ -130,6 +130,6 @@ defmodule SobelowTest.SarifTest do
     assert [result] = Sobelow.FindingLog.sarif_results()
 
     assert get_in(result, [:locations, Access.at(0), :physicalLocation, :artifactLocation, :uri]) ==
-             "file://" <> URI.encode(outside)
+             Sobelow.Editor.Diagnostics.uri(outside)
   end
 end

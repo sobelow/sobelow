@@ -270,7 +270,7 @@ defmodule Sobelow.Render.Machine do
         String.replace_prefix(filename, root <> "/", "")
       end
 
-    if relative == filename and File.regular?("/" <> filename) do
+    if relative == filename and File.regular?(Path.expand(filename, "/")) do
       "file:///" <> encode_path(filename)
     else
       encode_path(relative)
