@@ -60,12 +60,14 @@ defmodule Sobelow.Utils do
   defp alias_of?([], _module), do: false
   defp alias_of?(aliases, module), do: Enum.take(module, -length(aliases)) == aliases
 
+  # Windows expands relative and rooted paths onto the current drive. Remove that
+  # drive so filenames and skip hashes match Unix. An absolute path keeps its own.
   @doc "Expand a path and remove its leading slash for historical finding filenames."
   @spec normalize_path(Path.t()) :: Path.t()
   def normalize_path(filename) do
-    filename
-    |> Path.expand("")
-    |> String.replace_prefix("/", "")
+    path = Path.expand(filename, "/")
+    root = if Path.type(filename) == :absolute, do: "/", else: path |> Path.split() |> hd()
+    String.replace_prefix(path, root, "")
   end
 
   @doc "List selected Elixir sources under a root, excluding templates."
