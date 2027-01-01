@@ -26,6 +26,10 @@ defmodule SobelowTest.UtilsTest do
       end
     end
 
+    test "an empty root retains the current directory prefix" do
+      assert Sobelow.Utils.normalize_path("") == Sobelow.Utils.normalize_path(File.cwd!())
+    end
+
     test "keeps the location of an absolute path" do
       path = Path.expand("lib/a.ex")
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+  * Fix missing findings on Windows and use project-relative paths for skip
+    hashes. Windows users may need to mark skips again if they were created
+    with a drive prefix. Custom rule errors now point to the source file
+    when scanning from a relative root.
+
 ## v0.20.0
 
 The Mix task and escript now use the offline `next` engine by default.

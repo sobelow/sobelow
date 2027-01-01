@@ -64,6 +64,8 @@ defmodule Sobelow.Utils do
   # drive so filenames and skip hashes match Unix. An absolute path keeps its own.
   @doc "Expand a path and remove its leading slash for historical finding filenames."
   @spec normalize_path(Path.t()) :: Path.t()
+  def normalize_path(""), do: normalize_path(Path.expand("."))
+
   def normalize_path(filename) do
     path = Path.expand(filename, "/")
     root = if Path.type(filename) == :absolute, do: "/", else: path |> Path.split() |> hd()
