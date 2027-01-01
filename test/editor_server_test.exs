@@ -60,6 +60,11 @@ defmodule Sobelow.EditorServerTest do
            ] = packets
   end
 
+  test "file URIs keep an empty host for paths with a drive letter" do
+    assert Diagnostics.uri("/app/lib/a b.ex") == "file:///app/lib/a%20b.ex"
+    assert Diagnostics.uri("c:/app/lib/a.ex") == "file:///c%3A/app/lib/a.ex"
+  end
+
   @tag :tmp_dir
   test "registers file watches and accepts local folders and file operations", %{tmp_dir: root} do
     uri = Diagnostics.uri(root)
