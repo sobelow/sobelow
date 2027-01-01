@@ -31,6 +31,27 @@ defmodule Sobelow.IO do
     end
   end
 
+  # Erlang reports inode 0 for every file on Windows. A resolved path still
+  # identifies links, but not hard links. Ignore case, as Windows does.
+  @doc "Identify a file or directory independently of the links in its path."
+  @spec identity(Path.t(), File.Stat.t()) :: tuple() | String.t()
+  def identity(path, %{inode: 0}) do
+    path
+    |> Path.expand()
+    |> Path.split()
+    |> Enum.reduce(fn part, parent ->
+      path = Path.join(parent, part)
+
+      case File.read_link(path) do
+        {:ok, target} -> Path.expand(target, parent)
+        _ -> path
+      end
+    end)
+    |> String.downcase()
+  end
+
+  def identity(_path, stat), do: {stat.major_device, stat.minor_device, stat.inode}
+
   @doc "Print an error on standard error in both Mix and escript sessions."
   @spec error(IO.ANSI.ansidata()) :: :ok
   def error(message) do

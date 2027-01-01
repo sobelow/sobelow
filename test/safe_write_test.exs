@@ -28,6 +28,18 @@ defmodule Sobelow.SafeWriteTest do
   end
 
   @tag :tmp_dir
+  test "files without an inode are identified by their resolved path", %{tmp_dir: dir} do
+    physical = Path.join(dir, "physical")
+    File.mkdir!(physical)
+    File.ln_s!(physical, Path.join(dir, "alias"))
+    stat = %File.Stat{inode: 0}
+    identity = Sobelow.IO.identity(Path.join(physical, "a.ex"), stat)
+
+    assert Sobelow.IO.identity(Path.join(dir, "alias/a.ex"), stat) == identity
+    refute Sobelow.IO.identity(Path.join(physical, "b.ex"), stat) == identity
+  end
+
+  @tag :tmp_dir
   test "symlink cycles return an error without leaving replacement files", %{tmp_dir: dir} do
     path = Path.join(dir, "cycle")
     File.ln_s!("cycle", path)
