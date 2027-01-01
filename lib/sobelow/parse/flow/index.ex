@@ -16,7 +16,7 @@ defmodule Sobelow.Parse.Flow.Index do
   @spec with_functions([map()], (storage() -> result)) :: result when result: term()
   def with_functions(files, run) do
     if Scan.next?() do
-      table = :ets.new(__MODULE__, [:private])
+      table = :ets.new(__MODULE__, [:protected, read_concurrency: true])
 
       try do
         run.(build(files, table))

@@ -2,6 +2,7 @@ defmodule Sobelow.SourceMemoryTest do
   use Sobelow.ScanCase, async: false
 
   alias Sobelow.{Lexical, Parse, Program, Request, Scan, Snapshot}
+  alias Sobelow.Parse.Flow
   alias Sobelow.Parse.Flow.Index
 
   @moduletag :tmp_dir
@@ -43,7 +44,7 @@ defmodule Sobelow.SourceMemoryTest do
 
       assert_raise RuntimeError, "stop", fn ->
         Index.with_functions(files, fn index ->
-          assert :ets.info(index, :protection) == :private
+          assert :ets.info(index, :protection) == :protected
           send(self(), {:index, index})
           raise "stop"
         end)
@@ -51,6 +52,24 @@ defmodule Sobelow.SourceMemoryTest do
 
       assert_received {:index, failed}
       assert :ets.info(failed) == :undefined
+    end)
+  end
+
+  test "a crash in a flow worker reaches the caller that reports it", %{tmp_dir: root} do
+    # A controller action without its parameters raises inside the evaluator.
+    action = %{visibility: :def, body: {:ok, nil}, kind: :controller, arity: 2}
+
+    broken = fn file ->
+      entry = %{module: [:Web], name: :show, arities: 2..2, entry: {file, 1, 1}, value: action}
+      %{filename: file, scan_contexts: [], flow_definitions: [entry]}
+    end
+
+    files = Enum.map(["lib/a.ex", "lib/b.ex"], broken)
+
+    Scan.with_scan(fn ->
+      Scan.configure_request(Request.new!(root: root))
+      assert Scan.protect(root, :flow, :fallback, fn -> Flow.attach(files, %{}) end) == :fallback
+      assert [%{status: :analysis_error, message: "flow failed" <> _}] = Scan.report().diagnostics
     end)
   end
 
