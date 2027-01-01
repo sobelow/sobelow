@@ -199,14 +199,35 @@ defmodule Sobelow.Parse.Flow do
     Index.with_functions(files, fn functions ->
       entries = Enum.sort_by(entries, & &1.entry)
 
-      if Sobelow.Scan.incremental?() and Incremental.reliable?() do
-        Flows.evaluate(files, entries, functions)
-      else
-        Enum.reduce(entries, {%{}, %{}}, fn fun, acc ->
-          Eval.entry(Packed.read(fun.value), functions, acc)
-        end)
+      cond do
+        Sobelow.Scan.incremental?() and Incremental.reliable?() ->
+          Flows.evaluate(files, entries, functions)
+
+        Sobelow.Scan.next?() ->
+          entries
+          |> Enum.chunk_by(&elem(&1.entry, 0))
+          |> Sobelow.Scan.map(&observe(&1, functions))
+          |> Enum.reduce({%{}, %{}}, fn
+            {:ok, {events, assigns}}, {flows, sockets} ->
+              {Eval.replay(events, flows), Map.merge(sockets, assigns)}
+
+            {:error, error, stacktrace}, _ ->
+              reraise error, stacktrace
+          end)
+
+        true ->
+          Enum.reduce(entries, {%{}, %{}}, fn fun, acc ->
+            Eval.entry(Packed.read(fun.value), functions, acc)
+          end)
       end
     end)
+  end
+
+  # An exit from a linked worker would bypass the caller's failure diagnostic.
+  defp observe(group, functions) do
+    {:ok, Eval.observations(group, functions)}
+  rescue
+    error -> {:error, error, __STACKTRACE__}
   end
 
   defp renders(_, sockets) when map_size(sockets) == 0, do: []
