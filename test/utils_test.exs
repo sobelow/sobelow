@@ -19,6 +19,20 @@ defmodule SobelowTest.UtilsTest do
              "test"
   end
 
+  describe "Utils.normalize_path/1" do
+    test "removes the root from relative and rooted paths on every platform" do
+      for path <- ["lib/a.ex", "./lib/a.ex", "lib/b/../a.ex", "/lib/a.ex"] do
+        assert Sobelow.Utils.normalize_path(path) == "lib/a.ex"
+      end
+    end
+
+    test "keeps the location of an absolute path" do
+      path = Path.expand("lib/a.ex")
+
+      assert Sobelow.Utils.normalize_path(path) == String.replace_prefix(path, "/", "")
+    end
+  end
+
   describe "Utils.imports?/2 and Utils.uses?/2" do
     defp meta_funs(source) do
       {:ok, ast} = Code.string_to_quoted(source)
