@@ -65,6 +65,21 @@ defmodule Sobelow.ReportOutputTest do
       end
     end
 
+    test "#{label} protects skipped findings even when the new report would be empty", %{
+      root: root
+    } do
+      skips = Path.join(root, ".sobelow-skips")
+      File.write!(skips, "reviewed\n")
+
+      for format <- ~w(quiet github) do
+        assert_raise Mix.Error, ~r/Reserve/, fn ->
+          scan_to(root, @engine, ["--format", format, "--only", "SQL.Stream", "--out", skips])
+        end
+
+        assert File.read!(skips) == "reviewed\n"
+      end
+    end
+
     test "#{label} requires an explicit destination even with a configured path", %{
       root: root,
       out: out
