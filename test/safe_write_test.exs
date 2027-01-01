@@ -32,11 +32,22 @@ defmodule Sobelow.SafeWriteTest do
     physical = Path.join(dir, "physical")
     File.mkdir!(physical)
     File.ln_s!(physical, Path.join(dir, "alias"))
+    File.ln_s!(Path.join(dir, "alias"), Path.join(dir, "chain"))
     stat = %File.Stat{inode: 0}
     identity = Sobelow.IO.identity(Path.join(physical, "a.ex"), stat)
 
     assert Sobelow.IO.identity(Path.join(dir, "alias/a.ex"), stat) == identity
+    assert Sobelow.IO.identity(Path.join(dir, "chain/a.ex"), stat) == identity
     refute Sobelow.IO.identity(Path.join(physical, "b.ex"), stat) == identity
+
+    assert {:ok, verified, []} =
+             Sobelow.Scan.Inputs.capture(dir, fn observer ->
+               Sobelow.Scan.Inputs.track(observer, fn ->
+                 Sobelow.IO.identity(Path.join(dir, "alias/a.ex"), stat)
+               end)
+             end)
+
+    refute verified == identity
   end
 
   @tag :tmp_dir

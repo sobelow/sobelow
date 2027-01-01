@@ -200,24 +200,48 @@ defmodule Sobelow.CutoverTest do
     refute File.exists?(Path.join(root, "review.json"))
   end
 
+  test "a new baseline cannot be replaced through a dangling report link", %{root: root} do
+    path = Path.join(root, "pending.json")
+    link = Path.join(root, "output.json")
+    target = if match?({:win32, _}, :os.type()), do: path, else: "pending.json"
+    File.ln_s!(target, link)
+    create = ~w(--write-baseline pending.json --baseline-owner team --baseline-reason keep)
+
+    assert_raise Mix.Error, ~r/different paths/, fn ->
+      cli(root, "next", create ++ ["--out", link])
+    end
+
+    # Windows may only expose the link after the new baseline exists.
+    if File.exists?(path) do
+      assert match?({:win32, _}, :os.type())
+      assert {:ok, report} = Sobelow.scan(root: root, baseline: "pending.json")
+      assert report.findings == []
+      assert report.baseline.matched != []
+    end
+  end
+
+  test "new destinations follow the platform's case convention", %{root: root} do
+    left = Path.join(root, "new.json")
+    right = Path.join(root, "NEW.json")
+    assert Sobelow.SafeWrite.same_file?(left, right) == match?({:win32, _}, :os.type())
+  end
+
   test "a baseline cannot also be the report through an alias",
        %{root: root, tmp_dir: dir} do
     alias_dir = Path.join(dir, "alias")
     File.ln_s!(root, alias_dir)
     path = Path.join(root, "review.json")
     link = Path.join(root, "out.json")
-    File.ln_s!("review.json", link)
     create = ~w(--write-baseline review.json --baseline-owner owner --baseline-reason checked)
 
-    for out <- [link, Path.join(alias_dir, "review.json")] do
-      assert_raise Mix.Error, ~r/different paths/, fn ->
-        cli(root, "next", create ++ ["--out", out])
-      end
+    assert_raise Mix.Error, ~r/different paths/, fn ->
+      cli(root, "next", create ++ ["--out", Path.join(alias_dir, "review.json")])
     end
 
     refute File.exists?(path)
     cli(root, "next", create)
     bytes = File.read!(path)
+    File.ln_s!(path, link)
 
     assert_raise Mix.Error, ~r/different paths/, fn ->
       cli(root, "next", ["--baseline", "review.json", "--out", link])
