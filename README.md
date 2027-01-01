@@ -142,7 +142,7 @@ suppressions and the CI decision together.
 
 Existing `.sobelow-skips` files work with `--skip`. To try the fallback,
 use `--engine legacy --private --format json` on an individual application
-and omit the workspace and v2 review options. The default requires `--out`
+and omit the workspace and v2 review options. Both engines require `--out`
 on the command line for each report file. Move any configured `out:` path
 to the invocation. Review unknown module names in `--ignore` and `--only`.
 
@@ -236,7 +236,9 @@ can use absolute paths.
   * `--private` - Skip update checks on the legacy engine. The default is offline.
 
   * `--out PATH` - Write a machine-readable report to a file. Specify this
-  on the command line each time. The default engine leaves it out of saved settings.
+  on the command line each time. Both engines omit the path from saved settings.
+  Choose a new path if Windows reports multiple hard links and Sobelow
+  cannot tell whether the file also holds settings, skips or a baseline.
 
   * `--diff FILE` - Compare a scan with a saved report in the same format.
   The default compares the current output. The fallback starts a separate Mix task.

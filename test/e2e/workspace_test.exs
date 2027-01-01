@@ -236,6 +236,7 @@ defmodule Sobelow.WorkspaceTest do
     assert Enum.any?(report.findings, &(&1.path == "apps/alpha/lib/shared.ex"))
   end
 
+  @tag :windows
   test "a workspace cannot write a report or baseline over a child's config or skips", %{
     root: root
   } do

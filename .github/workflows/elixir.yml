@@ -13,6 +13,40 @@ env:
   MIX_ENV: test
 
 jobs:
+  windows:
+    name: Windows paths and report writes
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Preserve fixture line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: 29
+          elixir-version: "1.20.x"
+
+      - run: mix local.hex --force
+      - run: mix local.rebar --force
+      - run: mix deps.get --only test --check-locked
+      - run: mix compile --warnings-as-errors
+
+      - name: Check paths, scan results and report writes on both engines
+        run: >
+          mix test test/utils_test.exs test/e2e/custom_rules_test.exs
+          test/editor_server_test.exs test/e2e/editor_test.exs test/e2e/editor_compiler_test.exs
+          test/sarif_test.exs test/e2e/source_memory_test.exs test/e2e/project_flow_test.exs
+          test/e2e/code_flow_test.exs test/e2e/report_output_test.exs
+
+      - name: Check links, junctions, skips and baselines
+        run: >
+          mix test --only windows test/e2e/cutover_test.exs test/e2e/discovery_contract_test.exs
+          test/e2e/workspace_test.exs test/safe_write_test.exs
+
   plumbline:
     name: Plumbline (Type checked)
     runs-on: ubuntu-24.04

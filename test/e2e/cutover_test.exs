@@ -20,6 +20,7 @@ defmodule Sobelow.CutoverTest do
     end)
   end
 
+  @tag :windows
   test "the default is the isolated next engine for Mix and escript callers", %{root: root} do
     before = Map.new(Application.get_all_env(:sobelow))
 
@@ -84,6 +85,7 @@ defmodule Sobelow.CutoverTest do
     end
   end
 
+  @tag :windows
   test "each engine reads the other's skip file, including legacy append mode",
        %{root: root, skips: path} do
     args = ~w(--no-config --format json)
@@ -173,6 +175,7 @@ defmodule Sobelow.CutoverTest do
     end
   end
 
+  @tag :windows
   test "conflicting actions cannot edit or overwrite review files",
        %{root: root, config: config, skips: skips} do
     File.write!(config, "[private: true]")
@@ -200,6 +203,7 @@ defmodule Sobelow.CutoverTest do
     refute File.exists?(Path.join(root, "review.json"))
   end
 
+  @tag :windows
   test "a new baseline cannot be replaced through a dangling report link", %{root: root} do
     path = Path.join(root, "pending.json")
     link = Path.join(root, "output.json")
@@ -220,12 +224,14 @@ defmodule Sobelow.CutoverTest do
     end
   end
 
+  @tag :windows
   test "new destinations follow the platform's case convention", %{root: root} do
     left = Path.join(root, "new.json")
     right = Path.join(root, "NEW.json")
     assert Sobelow.SafeWrite.same_file?(left, right) == match?({:win32, _}, :os.type())
   end
 
+  @tag :windows
   test "a baseline cannot also be the report through an alias",
        %{root: root, tmp_dir: dir} do
     alias_dir = Path.join(dir, "alias")
@@ -250,6 +256,7 @@ defmodule Sobelow.CutoverTest do
     assert File.read!(path) == bytes
   end
 
+  @tag :windows
   test "a baseline cannot also be the report through a hard link", %{root: root} do
     path = Path.join(root, "review.json")
     hard = Path.join(root, "another.json")
@@ -257,10 +264,13 @@ defmodule Sobelow.CutoverTest do
     bytes = File.read!(path)
     File.ln!(path, hard)
 
-    assert_raise Mix.Error, ~r/different paths/, fn ->
+    expected = if File.stat!(hard).inode == 0, do: ~r/hard links/, else: ~r/different paths/
+
+    assert_raise Mix.Error, expected, fn ->
       cli(root, "next", ["--baseline", "review.json", "--out", hard])
     end
 
+    assert File.read!(hard) == bytes
     assert File.read!(path) == bytes
   end
 

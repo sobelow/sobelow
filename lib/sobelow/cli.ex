@@ -1,7 +1,7 @@
 defmodule Sobelow.CLI do
   @moduledoc false
 
-  alias Sobelow.{Baseline, Report, Request, SafeWrite, ScanError, SkipFile}
+  alias Sobelow.{Baseline, Report, ReportOutput, Request, ScanError, SkipFile}
   alias Sobelow.Parse.UncheckedTerms.Limits
 
   @doc """
@@ -17,11 +17,7 @@ defmodule Sobelow.CLI do
         # A saved selection must also be valid on the next invocation.
         Request.new!(request(settings, opts))
 
-        if settings.out not in [nil, ""] do
-          Sobelow.IO.warn("Pass --out on each scan. The output path will not be saved.")
-        end
-
-        Sobelow.save_config(conf_file, snapshot, %{settings | out: nil})
+        save_config(settings, conf_file, snapshot)
 
       opts[:all_details] ->
         Sobelow.all_details()
@@ -35,13 +31,20 @@ defmodule Sobelow.CLI do
       settings.clear_skip ->
         SkipFile.clear(settings.root)
 
-      settings.out not in [nil, ""] and is_nil(explicit_out) ->
-        raise ScanError,
-              "The next engine requires an explicit --out. Pass --no-config to print to stdout."
-
       true ->
+        ReportOutput.require_explicit!(settings.out, explicit_out)
         scan(settings, opts)
     end
+  end
+
+  @doc "Save reusable settings without persisting the report destination."
+  @spec save_config(map(), Path.t(), {:ok, binary()} | {:error, atom()}) :: :ok | nil
+  def save_config(settings, conf_file, snapshot) do
+    if settings.out not in [nil, ""] do
+      Sobelow.IO.warn("Pass --out on each scan. The output path will not be saved.")
+    end
+
+    Sobelow.save_config(conf_file, snapshot, %{settings | out: nil})
   end
 
   @doc "Print text or JSON rule documentation without starting a scan."
@@ -83,9 +86,6 @@ defmodule Sobelow.CLI do
       is_nil(opts[:write_baseline]) and Keyword.take(opts, review) != [] ->
         raise ScanError, "Review options require --write-baseline"
 
-      opts[:diff] && opts[:out] not in [nil, ""] ->
-        raise ScanError, "Choose either --diff or --out"
-
       true ->
         :ok
     end
@@ -124,20 +124,18 @@ defmodule Sobelow.CLI do
   """
   @spec scan(map(), keyword()) :: nil
   def scan(settings, opts) do
-    targets = validate_paths!(settings, opts)
+    baseline = baseline_path!(settings, opts)
 
     case Sobelow.scan(request(settings, opts)) do
       {:ok, report} ->
-        reserve_settings!(report, targets)
+        roots = Enum.map(report.projects, &Path.join(report.root, &1.path))
 
-        if opts[:write_baseline] do
-          create_baseline!(report, opts)
-          # On Windows a dangling output link may only resolve once the
-          # baseline exists. Recheck before the report can replace it.
-          validate_paths!(settings, opts)
-        end
+        # Always protect baseline paths, even for stdout and --diff.
+        # Recheck the report at write time when a dangling link may resolve.
+        if baseline, do: ReportOutput.validate!(settings.out, baseline, roots)
+        if opts[:write_baseline], do: create_baseline!(report, opts)
 
-        render(report, settings, opts)
+        render(report, settings, opts, roots, baseline)
 
         if settings.mark_skip_all do
           if report.status == :complete do
@@ -158,11 +156,7 @@ defmodule Sobelow.CLI do
   defp router(""), do: nil
   defp router(path), do: path
 
-  defp validate_paths!(settings, opts) do
-    baseline = opts[:write_baseline] || opts[:baseline]
-    path = if baseline, do: Path.expand(baseline, settings.root)
-    out = if settings.out not in [nil, ""], do: settings.out
-
+  defp baseline_path!(settings, opts) do
     cond do
       opts[:write_baseline] && opts[:baseline] ->
         raise ScanError, "Choose either --write-baseline or --baseline"
@@ -170,22 +164,11 @@ defmodule Sobelow.CLI do
       opts[:write_baseline] == "" ->
         raise ScanError, "Expected a path for --write-baseline"
 
-      path && out && SafeWrite.same_file?(path, out) ->
-        raise ScanError, "A report and its baseline must have different paths"
+      path = opts[:write_baseline] || opts[:baseline] ->
+        Path.expand(path, settings.root)
 
       true ->
-        Enum.reject([path, out], &is_nil/1)
-    end
-  end
-
-  # Use the projects that were actually scanned, including umbrella children.
-  # Check every destination before either the baseline or report is written.
-  defp reserve_settings!(report, targets) do
-    for target <- targets,
-        project <- report.projects,
-        name <- [".sobelow-conf", ".sobelow-skips"],
-        SafeWrite.same_file?(Path.join([report.root, project.path, name]), target) do
-      raise ScanError, "Reserve .sobelow-conf and .sobelow-skips for project settings and skips"
+        nil
     end
   end
 
@@ -211,14 +194,19 @@ defmodule Sobelow.CLI do
     end
   end
 
-  defp render(report, settings, opts) do
+  defp render(report, settings, opts, roots, baseline) do
     options = [verbose: settings.verbose, github_workspace: workspace()]
     output = Report.render(report, settings.format, options)
 
-    if target = opts[:diff] do
-      diff(target, if(output, do: output <> "\n", else: ""))
-    else
-      write(settings.out, output)
+    cond do
+      target = opts[:diff] ->
+        diff(target, if(output, do: output <> "\n", else: ""))
+
+      settings.out in [nil, ""] ->
+        if output, do: IO.puts(output)
+
+      true ->
+        ReportOutput.write!(settings.out, output || "", roots, baseline)
     end
 
     for diagnostic <- report.diagnostics do
@@ -240,12 +228,6 @@ defmodule Sobelow.CLI do
       path -> path
     end
   end
-
-  defp write(path, output) when path in [nil, ""] do
-    if output, do: IO.puts(output)
-  end
-
-  defp write(path, output), do: SafeWrite.write!(path, output || "")
 
   # Launching Mix from an escript could load a different scanner or
   # execute a target's mix.exs. Compare the actual output of this scan.
