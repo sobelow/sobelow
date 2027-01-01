@@ -92,6 +92,8 @@ defmodule Sobelow.HEExTest do
 
   test "multiline expressions preserve each parser's original columns for skip hashes" do
     expressions = [
+      "# escaped \\} brace\n  raw(@input)",
+      "raw(@input) # trailing",
       "raw(\n  @name\n)",
       "Phoenix.HTML.\n  raw(@name)",
       ~S/raw("""
