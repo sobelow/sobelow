@@ -28,6 +28,7 @@ defmodule Sobelow.SafeWriteTest do
   end
 
   @tag :tmp_dir
+  @tag :windows
   test "files without an inode are identified by their resolved path", %{tmp_dir: dir} do
     physical = Path.join(dir, "physical")
     File.mkdir!(physical)

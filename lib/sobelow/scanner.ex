@@ -6,6 +6,7 @@ defmodule Sobelow.Scanner do
   alias Sobelow.Fingerprint
   alias Sobelow.MetaLog
   alias Sobelow.Registry
+  alias Sobelow.ReportOutput
   alias Sobelow.Scan
   alias Sobelow.Scan.Discovery
   alias Sobelow.SkipFile
@@ -145,20 +146,8 @@ defmodule Sobelow.Scanner do
 
   defp print_std_or_file(details) do
     case Sobelow.get_env(:out) do
-      nil ->
-        IO.puts(details)
-
-      "" ->
-        IO.puts(details)
-
-      out ->
-        case File.write(out, details) do
-          :ok ->
-            :ok
-
-          {:error, reason} ->
-            raise Sobelow.ScanError, "Could not write #{out}: #{:file.format_error(reason)}"
-        end
+      out when out in [nil, ""] -> IO.puts(details)
+      out -> ReportOutput.write!(out, details, [Sobelow.get_env(:root)])
     end
   end
 

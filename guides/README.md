@@ -22,6 +22,15 @@ test matrix, compatibility floor and contribution conventions, see
 | Check feedback and fresh verification on a project | [Project qualification](../tools/compatibility/README.md#qualify-a-project) |
 | Compare local models on synthetic edits | [Agent evaluation](../tools/evaluation/README.md) |
 
+## Windows path checks
+
+The [Windows job](../.github/workflows/elixir.yml) runs focused tests on
+Elixir 1.20 and OTP 29. It exercises both CLI engines, real hard links and
+symlinks, junction loops, skips, baselines and workspace destinations.
+Add `@tag :windows` to individual cases in mixed-platform test files and
+include the file in the job's `mix test --only windows` command. The full
+Linux matrix still runs all portable cases.
+
 ## Plumbline Type checked
 
 Use Elixir 1.20 and OTP 29. Fetch all dependencies so the unused-lock check

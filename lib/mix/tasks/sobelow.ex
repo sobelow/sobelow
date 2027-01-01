@@ -261,7 +261,9 @@ defmodule Mix.Tasks.Sobelow do
         fail("Use --engine next for workspaces, v2 reporting and baselines, or ETF budgets.")
       end
 
-      Sobelow.Scan.exclusive(fn -> legacy(settings, opts, argv, conf_file, snapshot) end)
+      Sobelow.Scan.exclusive(fn ->
+        legacy(settings, opts, argv, conf_file, snapshot, explicit_out)
+      end)
     end
   rescue
     error in Sobelow.ScanError -> fail(Exception.message(error))
@@ -273,7 +275,7 @@ defmodule Mix.Tasks.Sobelow do
 
   defp legacy_v2_scan?(_, _), do: false
 
-  defp legacy(settings, opts, argv, conf_file, snapshot) do
+  defp legacy(settings, opts, argv, conf_file, snapshot, explicit_out) do
     Enum.each(settings, fn {key, value} -> set_env(key, value) end)
 
     if function_exported?(Mix, :ensure_application!, 1) do
@@ -291,7 +293,7 @@ defmodule Mix.Tasks.Sobelow do
       # coveralls-ignore-stop
 
       opts[:save_config] ->
-        Sobelow.save_config(conf_file, snapshot)
+        Sobelow.CLI.save_config(settings, conf_file, snapshot)
 
       opts[:all_details] ->
         Sobelow.all_details()
@@ -303,6 +305,9 @@ defmodule Mix.Tasks.Sobelow do
         Sobelow.version()
 
       true ->
+        unless settings.clear_skip,
+          do: Sobelow.ReportOutput.require_explicit!(settings.out, explicit_out)
+
         Sobelow.run()
     end
   end
@@ -339,6 +344,10 @@ defmodule Mix.Tasks.Sobelow do
     # contain AST nodes. Validate the merged values before expanding paths.
     for {key, value} <- opts, not valid_setting?(key, value) do
       fail("Invalid value for --#{String.replace(to_string(key), "_", "-")} in scan settings.")
+    end
+
+    if opts[:diff] && opts[:out] not in [nil, ""] do
+      fail("Choose either --diff or --out")
     end
 
     validate_choice!(opts, :engine, [], ["legacy", "next"])

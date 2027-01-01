@@ -284,7 +284,7 @@ Precedence rules:
 
 The file holds settings only. Supply the engine, workspace, baseline, ETF budgets,
 skip-file edits, version, details, save and diff actions on the command
-line. The default also requires any report path on the command line.
+line. Both engines require any report path on the command line.
 If a legacy file contains `out:`, move the destination to `--out` or
 pass `--no-config` to bypass all file settings. Unknown module names in
 `--ignore` or `--only` are errors on the default engine.
@@ -316,6 +316,8 @@ mix sobelow --format github       # GitHub Actions workflow annotations
 ```
 
 `--out` implies a machine-readable format. Text output becomes `json`.
+If Sobelow cannot verify the identity of a file with multiple hard links
+on Windows, choose a new report path or redirect stdout to a new file.
 
 The `github` format emits warning annotations with confidence levels in the
 messages. It uses `GITHUB_WORKSPACE` for repository-relative file locations,

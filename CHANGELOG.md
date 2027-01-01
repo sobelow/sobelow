@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+  * Protect reports on both engines. When Windows reports multiple hard links
+    without a usable file ID, choose a new `--out` path. The legacy engine now
+    replaces report files atomically, reserves settings and skips, and rejects
+    `--diff` with `--out`. Move any legacy `out:` setting to the command line.
+    Both engines leave the destination out of saved settings.
+
   * Fix missing findings on Windows and use project-relative paths for skip
     hashes. Windows users may need to mark skips again if they were created
     with a drive prefix. Custom rule errors now point to the source file

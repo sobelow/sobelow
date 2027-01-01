@@ -3,6 +3,31 @@ defmodule Sobelow.DiscoveryContractTest do
 
   @moduletag :tmp_dir
 
+  if match?({:win32, _}, :os.type()) do
+    @tag :windows
+    test "a junction to an ancestor is reported once and preserves findings", %{tmp_dir: root} do
+      File.cp_r!(fixture_path("basic"), root)
+      opts = [root: root, strict: true]
+      assert {:ok, clean} = Sobelow.scan(opts)
+      assert clean.status == :complete
+      assert clean.findings != []
+
+      lib = Path.join(root, "lib")
+      assert {_, 0} = System.cmd("cmd.exe", ~w(/d /c mklink /J loop .), cd: lib)
+
+      try do
+        assert {:ok, report} = Sobelow.scan(opts)
+        assert report.status == :partial
+        assert report.exit_status == 2
+        assert [%{file: file, status: :unreadable}] = report.diagnostics
+        assert Path.basename(file) == "loop"
+        assert report.findings == clean.findings
+      after
+        assert {_, 0} = System.cmd("cmd.exe", ~w(/d /c rmdir loop), cd: lib)
+      end
+    end
+  end
+
   test "a mix/tasks segment above the project cannot hide the entire project", %{tmp_dir: dir} do
     root = Path.join([dir, "mix", "tasks", "sample"])
     File.mkdir_p!(Path.join(root, "lib/mix/tasks"))
